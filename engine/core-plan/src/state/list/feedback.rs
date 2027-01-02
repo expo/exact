@@ -412,9 +412,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.edges_at(slot, pos, inside)
     }
 
-    /// The same for the row that holds an item of a listbox or a tree.
+    /// The same for the row containing a keyboard choice.
     pub fn choice_edges(&self, item: SlotId) -> Option<(SlotId, [f64; 2], [f64; 2])> {
-        let (slot, pos) = self.choice_row(item)?;
+        let (slot, pos) =
+            core::iter::successors(Some(item), |&node| self.core.layout_output(node)?.parent)
+                .find_map(|node| self.choice_row(node))?;
         self.edges_at(slot, pos, None)
     }
 

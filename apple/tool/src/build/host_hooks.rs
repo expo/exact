@@ -118,6 +118,15 @@ extension FocusGroup {
             writeln!(swift, "let windowChoices = {}", self.window_choices).unwrap();
             files.swift(true, "scene/ChoiceKeys");
             files.swift(true, "keyboard/ChoiceCommands");
+            if self.window_choices {
+                files.swift(true, "keyboard/WindowChoices");
+            } else {
+                swift.push_str(
+                    r#"
+@MainActor func seekChoice(_: SessionView, _: Snapshot, _: FocusStop, _: String) -> Bool { false }
+"#,
+                );
+            }
         }
         if !(self.shortcuts || self.accessibility_actions || self.paragraph_selection) {
             files.swift(true, "keyboard/CommandTarget");

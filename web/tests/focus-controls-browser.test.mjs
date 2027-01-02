@@ -1473,3 +1473,19 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
 }
 
 registerWindowedListbox(published);
+
+// Use the complete DOM order as the reference for the native windows.
+const windowKeys = suffix => readFileSync(join(import.meta.dir, '../../engine/core-engine/tests/contract/window-keys.' + suffix), 'utf8');
+published('chromium logical window keys', 'window-keys',
+  windowKeys('contract').replaceAll('virtualized=true', 'virtualized=false').replaceAll(' estimated-item-height=32', ''), '/', async page => {
+    let picked = 'None';
+    for (const line of windowKeys('txt').trim().split('\n')) {
+      const [key, label, selection] = line.split(' ');
+      if (key === 'Focus') await page.getByText(label, {exact:true}).first().evaluate(n => n.closest('button').focus());
+      else if (key === 'ze') await page.keyboard.type(key);
+      else await page.keyboard.press(key);
+      expect(await page.locator(':focus').textContent(), line).toBe(label);
+      picked = selection ?? picked;
+      expect(await page.locator('[data-testid=picked]').textContent(), line).toBe(picked);
+    }
+  }, [], {}, 'chromium');

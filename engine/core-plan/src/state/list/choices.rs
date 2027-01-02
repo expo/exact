@@ -1,5 +1,4 @@
-//! The options or tree items of a list's rows, which the keys of a listbox or a tree reach before
-//! the list mounts them (LLP 1172.011 E6).
+//! Focusable items and labels in a row before it mounts (LLP 1172.015 E11).
 use super::*;
 use crate::visibility::{word, VISIBILITY_COLUMN};
 use crate::vocab::{NodeType, PropId};
@@ -135,7 +134,11 @@ impl Reader<'_> {
         }
         let off = off || undisplayed(node) || on(node, &OFF);
         let visible = visibility(node).unwrap_or(visible);
-        if has_role_token(role, self.role) {
+        if has_role_token(role, self.role)
+            || self.role == "menuitem"
+                && (has_role_token(role, "menuitemcheckbox")
+                    || has_role_token(role, "menuitemradio"))
+        {
             if !off && visible && self.focusable(node) {
                 let mut name = Name::default();
                 self.name(node, false, &mut name);
@@ -165,7 +168,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (!list.sections.grouped()).then_some((rows, list.len()))
     }
 
-    /// The items of a row, mounted or not, that take the focus. `role` is `option` or `treeitem`.
+    /// The items of a row, mounted or not, that take the focus. Menu items include checkboxes and radio items.
     pub fn row_items(&self, id: SlotId, row: usize, role: &str) -> Option<Vec<RowItem>> {
         let list = self.list(id)?;
         list.get_row(row)?;

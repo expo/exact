@@ -66,3 +66,39 @@ struct FocusGroup {
     return order.prefix(count).map { members[$0] }
   }
 }
+
+extension SceneRole {
+  func acceptsChoice(_ member: SceneRole) -> Bool {
+    switch self {
+    case .listbox: return member == .option
+    case .tree: return member == .treeitem
+    case .menu: return [.menuitem, .menuitemradio, .menuitemcheckbox].contains(member)
+    case .tablist: return member == .tab
+    default: return false
+    }
+  }
+}
+
+extension Snapshot {
+  func choiceWindow(_ id: UInt32) -> Bool {
+    guard node(id)?.kind == SceneKind.scroll.rawValue,
+      let row: ExactSceneAuthored = row(id, .authored)
+    else { return false }
+    return row.value & 2 != 0
+  }
+
+  func choiceGroup(_ id: UInt32) -> Bool {
+    switch role(id) {
+    case .listbox, .tree: return true
+    case .menu, .tablist: return choiceWindow(id)
+    default: return false
+    }
+  }
+
+  func choicePage(_ root: UInt32, _ stop: FocusStop) -> Bool {
+    guard [.listbox, .tree].contains(role(root)), choiceWindow(root),
+      let row = UInt32(exactly: parent(stop.id)), role(row) == .listitem
+    else { return false }
+    return UInt32(exactly: parent(row)) == root
+  }
+}

@@ -1245,7 +1245,18 @@ impl<const SELECT: u32> Sites<SELECT> {
         if matches!(
             exact_scene::Role::of(role),
             Some(exact_scene::Role::Listbox | exact_scene::Role::Tree)
-        ) {
+        ) || (kind == Kind::Scroll
+            && matches!(
+                exact_scene::Role::of(role),
+                Some(
+                    exact_scene::Role::Menu
+                        | exact_scene::Role::Tablist
+                        | exact_scene::Role::Group
+                        | exact_scene::Role::List
+                        | exact_scene::Role::None
+                )
+            ))
+        {
             // LAYOUTRTL on a scroller describes overflow. Key direction belongs to the group.
             state.1 = u32::from(
                 row.layout
@@ -1259,10 +1270,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             {
                 state.1 |= 2;
             }
+            let orientation =
+                carried_ref.and_then(|s| carried::column_text(s, PropId::AccessibilityOrientation));
             if role == exact_scene::Role::Listbox as u32
-                && carried_ref
-                    .and_then(|s| carried::column_text(s, PropId::AccessibilityOrientation))
-                    .is_some_and(|s| s.with_str(|word| word == "horizontal"))
+                && orientation.is_some_and(|s| s.with_str(|word| word == "horizontal"))
+                || role == exact_scene::Role::Tablist as u32
+                    && orientation.is_none_or(|s| s.with_str(|word| word != "vertical"))
             {
                 state.0 |= exact_scene::state::HORIZONTALGROUP;
             }
@@ -1284,7 +1297,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         let placed = carried_ref.is_some_and(carried::places_touch);
         #[cfg(not(all(exact_access_options, not(exact_host_appkit))))]
         let placed = false;
-        if authored.is_some() || state.0 != 0 || placed {
+        let window = cfg!(exact_choice_keys) && kind == Kind::Scroll && state.1 & 2 != 0;
+        if authored.is_some() || state.0 != 0 || placed || window {
             #[cfg(exact_native)]
             if (cfg!(any(exact_host_appkit, exact_bar_groups)) || crate::native::UIKIT_BAR_MENUS)
                 && role == exact_scene::Role::Group as u32

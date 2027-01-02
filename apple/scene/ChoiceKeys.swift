@@ -40,12 +40,25 @@ func choiceHidden(_ scene: Snapshot, _ id: UInt32, _ root: UInt32) -> Bool {
   if prefix.target != nil { prefix.target = stop }
 }
 
-func choiceList(_ scene: Snapshot, _ root: UInt32, _ stop: FocusStop) -> Bool {
-  guard windowChoices, let row = UInt32(exactly: scene.parent(stop.id)),
-    scene.role(row) == .listitem, UInt32(exactly: scene.parent(row)) == root,
-    let group: ExactSceneAuthored = scene.row(root, .authored), group.value & 2 != 0
-  else { return false }
-  return true
+func choiceList(_ scene: Snapshot, _ root: UInt32) -> Bool {
+  guard windowChoices else { return false }
+  if scene.choiceWindow(root) { return true }
+  // A tree branch can have focus while the list of its children is scrolled away.
+  var pending = scene.children(root)
+  var found = false
+  while let id = pending.popLast() {
+    switch scene.role(id) {
+    case .grid, .tree, .listbox, .toolbar, .tablist, .radiogroup, .menu, .dialog: continue
+    default: break
+    }
+    if scene.choiceWindow(id) {
+      if found { return false }
+      found = true
+    } else {
+      pending.append(contentsOf: scene.children(id))
+    }
+  }
+  return found
 }
 
 @MainActor func choiceMove(
@@ -65,7 +78,7 @@ func choiceList(_ scene: Snapshot, _ root: UInt32, _ stop: FocusStop) -> Bool {
     prefix.text = ""
   }
   if windowChoices, typing || key == "Home" || key == "End" || key == "PageUp" || key == "PageDown",
-    choiceList(scene, group.id, stop)
+    choiceList(scene, group.id)
   {
     let move = typing ? "type \(prefix.text)" : key
     return seekChoice(host, scene, stop, "choice \(move)")
@@ -82,12 +95,14 @@ func choiceList(_ scene: Snapshot, _ root: UInt32, _ stop: FocusStop) -> Bool {
   let next = FocusStop(id: id, generation: node.generation)
   // The scene has already rejected arrows on the wrong axis. Search beyond
   // the window only when no mounted neighbour takes this arrow.
-  if next == stop, choiceList(scene, group.id, stop) {
+  if next == stop || !scene.choiceWindow(group.id), choiceList(scene, group.id),
+    scene.role(group.id) != .tree || key == "ArrowUp" || key == "ArrowDown"
+  {
     let forward: Bool
     switch key {
     case "ArrowUp", "ArrowDown": forward = key == "ArrowDown"
     case "ArrowLeft", "ArrowRight":
-      guard scene.role(group.id) == .listbox,
+      guard [.listbox, .tablist].contains(scene.role(group.id)),
         let row: ExactSceneAuthored = scene.row(group.id, .authored)
       else { return true }
       forward = (key == "ArrowRight") != (row.value & 1 != 0)

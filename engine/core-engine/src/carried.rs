@@ -1237,7 +1237,10 @@ pub(super) fn publish_combo_reference(
     props: &Properties,
 ) -> Result<(), exact_core::CoreFault> {
     use exact_scene::{ComboReference, Kind, Role};
-    let group = matches!(Role::of(role), Some(Role::Listbox | Role::Tree));
+    let group = matches!(
+        Role::of(role),
+        Some(Role::Listbox | Role::Tree | Role::Menu | Role::Tablist)
+    );
     let field = kind == Kind::Field && role == Role::Combobox as u32;
     let controls = owned_text(props, PropId::AccessibilityControls);
     let active = (group || field)

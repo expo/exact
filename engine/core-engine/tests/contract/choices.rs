@@ -137,10 +137,49 @@ fn list_and_tree_keys_match_the_browser() {
 }
 
 #[cfg(all(exact_native, exact_choice_keys))]
+fn move_window(
+    engine: &mut exact_core_engine::CoreEngine,
+    scene: &mut Snapshot,
+    focused: u32,
+    key: &str,
+) -> u32 {
+    use exact_core_engine::HostCommand;
+    use exact_scene::{NativeEvent, Target};
+    let target = Target::new(
+        scene.header.revision,
+        focused,
+        scene.item(focused).unwrap().node.generation,
+    );
+    assert_eq!(
+        engine.post(Event::Native {
+            target,
+            kind: NativeEvent::ControlChange,
+            request: 0,
+            value: format!("choice {key}"),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let commands = if let Some(revision) = engine.take_revision().unwrap() {
+        scene.apply(&revision).unwrap();
+        let shown = receipt(scene.header);
+        assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+        engine.take_acknowledged_host_commands(shown)
+    } else {
+        // A page key can land on a row that is already in view.
+        engine.take_host_commands()
+    };
+    let [HostCommand::Reveal(id, _), HostCommand::ChoiceFocus(next)] = commands.as_slice() else {
+        panic!("{key}: {commands:?}")
+    };
+    assert_eq!(id, next);
+    *next
+}
+
+#[cfg(all(exact_native, exact_choice_keys))]
 #[test]
 fn virtual_choices_use_logical_order() {
-    use exact_core_engine::HostCommand;
-    use exact_scene::{NativeEvent, Role, Target};
+    use exact_scene::Role;
     for (role, member) in [("listbox", "option"), ("tree", "treeitem")] {
         let plan = contract::compile(&format!(r#"component App:
   state picked = 0
@@ -172,36 +211,7 @@ fn virtual_choices_use_logical_order() {
             ("End", "498"),
             ("type Z", "Zoom"),
         ] {
-            let target = Target::new(
-                scene.header.revision,
-                focused,
-                scene.item(focused).unwrap().node.generation,
-            );
-            assert_eq!(
-                engine.post(Event::Native {
-                    target,
-                    kind: NativeEvent::ControlChange,
-                    request: 0,
-                    value: format!("choice {key}"),
-                }),
-                Verdict::Queued
-            );
-            assert_eq!(engine.run(), Verdict::Accepted);
-            let commands = if let Some(revision) = engine.take_revision().unwrap() {
-                scene.apply(&revision).unwrap();
-                let shown = receipt(scene.header);
-                assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
-                engine.take_acknowledged_host_commands(shown)
-            } else {
-                // A page key can land on a row that is already in view.
-                engine.take_host_commands()
-            };
-            let [HostCommand::Reveal(id, _), HostCommand::ChoiceFocus(next)] = commands.as_slice()
-            else {
-                panic!("{role} {key}: {commands:?}")
-            };
-            assert_eq!(id, next);
-            focused = *next;
+            focused = move_window(&mut engine, &mut scene, focused, key);
             assert_eq!(
                 scene.name(focused).as_deref(),
                 Some(expected),
@@ -353,4 +363,111 @@ fn listener_after_list_seek() {
     }
     present(&mut engine, &mut scene);
     text_row(&scene, "Enditem-499");
+}
+
+#[cfg(all(exact_native, exact_choice_keys, not(exact_android_canvas)))]
+#[test]
+fn window_keys_match_the_browser() {
+    use exact_scene::{
+        choices::{choice_key, Choice},
+        Role,
+    };
+    let plan = contract::compile(include_str!("window-keys.contract")).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let mut at = 0;
+    for line in include_str!("window-keys.txt").lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let (key, expected) = (fields[0], fields[1]);
+        if key == "Focus" {
+            at = scene
+                .reading_order()
+                .into_iter()
+                .find(|&id| {
+                    matches!(
+                        scene.role(id),
+                        Some(Role::Treeitem | Role::Option | Role::Tab | Role::Menuitem)
+                    ) && scene.name(id).as_deref() == Some(expected)
+                })
+                .unwrap();
+            continue;
+        }
+        let owner = core::iter::successors(scene.parent(at), |&id| scene.parent(id))
+            .find(|&id| {
+                matches!(
+                    scene.role(id),
+                    Some(Role::Listbox | Role::Tree | Role::Menu | Role::Tablist)
+                )
+            })
+            .unwrap();
+        let choose = |key| choice_key(&scene, owner, &[at], at, key, false);
+        if fields.len() == 3 {
+            assert_eq!(choose(key), Choice::Press);
+            assert_eq!(engine.post(Event::Press { node: at }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            present(&mut engine, &mut scene);
+            text_row(&scene, fields[2]);
+        } else if key == "ze" {
+            at = move_window(&mut engine, &mut scene, at, "type z");
+            assert_eq!(scene.name(at).as_deref(), Some("Zoom"));
+            at = move_window(&mut engine, &mut scene, at, "type ze");
+        } else {
+            assert_eq!(choose(key), Choice::Focus(at), "{line}");
+            if matches!(scene.role(owner), Some(Role::Tablist | Role::Menu)) {
+                assert_eq!(choose("ArrowRight"), Choice::Ignore);
+            }
+            let movement = match key {
+                "ArrowDown" => "Next",
+                "ArrowUp" => "Previous",
+                _ => key,
+            };
+            at = move_window(&mut engine, &mut scene, at, movement);
+        }
+        assert_eq!(scene.name(at).as_deref(), Some(expected), "{line}");
+        assert!(scene.reading_order().len() < 500);
+    }
+    let last = move_window(&mut engine, &mut scene, at, "End");
+    assert_eq!(scene.name(last).as_deref(), Some("Tab499"));
+    let first = move_window(&mut engine, &mut scene, last, "Home");
+    assert_eq!(scene.name(first).as_deref(), Some("Tab0"));
+}
+
+#[cfg(all(exact_native, exact_choice_keys))]
+#[test]
+fn a_horizontal_tab_list_follows_the_writing_direction() {
+    use exact_scene::{
+        choices::{choice_key, Choice},
+        Role,
+    };
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column width="100%":
+      list role="tablist" direction="rtl" virtualized=true height=96 estimated-item-height=32:
+        for n in range(500) key=n:
+          button `Tab${n}` role="tab" height=32
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let order = scene.reading_order();
+    let group = *order
+        .iter()
+        .find(|&&id| scene.role(id) == Some(Role::Tablist))
+        .unwrap();
+    let tabs: Vec<_> = order
+        .into_iter()
+        .filter(|&id| scene.role(id) == Some(Role::Tab))
+        .collect();
+    let choose = |key| choice_key(&scene, group, &tabs, tabs[0], key, false);
+    assert_eq!(choose("ArrowDown"), Choice::Ignore);
+    assert_eq!(choose("ArrowLeft"), Choice::Focus(tabs[1]));
+    assert_eq!(choose("ArrowRight"), Choice::Focus(tabs[0]));
+    let last = move_window(&mut engine, &mut scene, tabs[0], "Previous");
+    assert_eq!(scene.name(last).as_deref(), Some("Tab499"));
 }
