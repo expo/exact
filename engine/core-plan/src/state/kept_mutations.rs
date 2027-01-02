@@ -13,12 +13,14 @@ pub enum Intent {
 pub(super) struct Local {
     pub intents: Vec<(Intent, String)>,
     pub projecting: bool,
+    /// What the operations show. Unlike the app's assignments, these writes clear no failure.
+    pub projected: Vec<(SlotsId, Value)>,
 }
 
 pub(super) fn collect(
     plan: &Plan,
     sends: Vec<exact_core_data::Send>,
-    writes: &[(SlotsId, Value)],
+    writes: &mut Vec<(SlotsId, Value)>,
     collecting: bool,
     mut ordered: Vec<Intent>,
     owners: &BTreeMap<usize, String>,
@@ -60,7 +62,11 @@ pub(super) fn collect(
     }
     for intent in ordered {
         let index = match &intent {
-            Intent::Send { index, .. } => *index,
+            Intent::Send { index, .. } => {
+                // A send clears the last answer and failure, as an assignment of `none` does.
+                writes.push((plan.mutations[*index].slot, Value::NONE));
+                *index
+            }
             Intent::Forget(index) => *index,
         };
         out.push((intent, owners.get(&index).cloned().unwrap_or_default()));
@@ -116,12 +122,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         flags: Vec<(usize, bool)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         self.kept_mutations.projecting = true;
+        self.kept_mutations.projected = writes;
         let result = self.settle_intents(ActionIntents {
-            writes,
             kept_flags: flags,
             ..Default::default()
         });
         self.kept_mutations.projecting = false;
+        self.kept_mutations.projected.clear();
         result
     }
     pub fn kept_transport(

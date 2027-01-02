@@ -758,43 +758,39 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             Outcome::Lost => Err(exact_core_plan::WorkFailure::retired()),
                         };
                         self.project_kept(&operations);
-                        let result = if lost || unreadable {
-                            None
-                        } else {
-                            let issued = self.session.as_mut().unwrap().prepare_kept_reply(index);
-                            let cap = match issued {
-                                Ok(cap) => cap,
-                                Err(_) => {
-                                    if let Some(runtime) =
-                                        app.kept_mutations.0.lock().unwrap().as_mut()
-                                    {
-                                        runtime
-                                            .events
-                                            .entry(window)
-                                            .or_default()
-                                            .push(Effect::Tell { id, outcome: retry });
-                                    }
-                                    self.kept_mutations.tell_retry =
-                                        Some(self.kept_mutations.sampled_engine + 1000.);
-                                    continue;
+                        // A retired answer runs no handler, but the server may have applied the
+                        // write, so its turn asks the resources of `refreshes` again.
+                        let issued = self.session.as_mut().unwrap().prepare_kept_reply(index);
+                        let cap = match issued {
+                            Ok(cap) => cap,
+                            Err(_) => {
+                                if let Some(runtime) = app.kept_mutations.0.lock().unwrap().as_mut()
+                                {
+                                    runtime
+                                        .events
+                                        .entry(window)
+                                        .or_default()
+                                        .push(Effect::Tell { id, outcome: retry });
                                 }
-                            };
-                            let delivered = self
+                                self.kept_mutations.tell_retry =
+                                    Some(self.kept_mutations.sampled_engine + 1000.);
+                                continue;
+                            }
+                        };
+                        let delivered = self
+                            .session
+                            .as_mut()
+                            .unwrap()
+                            .deliver_answer_at(cap, answer, None);
+                        if delivered.is_err() {
+                            let _ = self
                                 .session
                                 .as_mut()
                                 .unwrap()
-                                .deliver_answer_at(cap, answer, None);
-                            if delivered.is_err() {
-                                let _ = self
-                                    .session
-                                    .as_mut()
-                                    .unwrap()
-                                    .kept_transport(None, Some(cap));
-                            }
-                            Some(delivered)
-                        };
-                        match result {
-                            Some(Ok(receipt)) => {
+                                .kept_transport(None, Some(cap));
+                        }
+                        match delivered {
+                            Ok(receipt) => {
                                 let turn = self.recorded();
                                 self.record_root_state(Ok(receipt.writes));
                                 if let Some((action, error)) = receipt.refused {
@@ -802,10 +798,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                     self.log.refused.push((turn, reason));
                                 }
                                 #[cfg(exact_engine_development)]
-                                self.observe_kept_handler(&id, index, &actor, failure);
+                                if !lost && !unreadable {
+                                    self.observe_kept_handler(&id, index, &actor, failure);
+                                }
                             }
-                            None => {}
-                            Some(Err(error)) => {
+                            Err(error) => {
                                 self.record_root_state(Err(error));
                             }
                         }

@@ -521,10 +521,12 @@ test('account freeze yields its lease and resume confirms the account',()=>gener
   };
 }),15000);
 
-test('Lost only changes pending and the operation slot, and none forgets it',()=>generated('release-page-lost',{mode:'lost'},async(page)=>{
+test('Lost runs no handler but reads the resources again, and none forgets it',()=>generated('release-page-lost',{mode:'lost'},async(page,state)=>{
   await page.clock.install();await page.getByTestId('buy').click();
   await page.getByTestId('phase').filter({hasText:'checking'}).waitFor();
+  state.stock=6;
   await page.clock.fastForward(1100);await page.getByTestId('phase').filter({hasText:'lost'}).waitFor();
+  await page.getByTestId('stock').filter({hasText:'6'}).waitFor({timeout:5000});
   assert.equal(await page.getByTestId('message').textContent(),'');
   assert.equal(await page.getByTestId('pending').textContent(),'idle');
   assert.equal(await page.getByTestId('answer').textContent(),'');

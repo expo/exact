@@ -333,7 +333,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let sends = kept_mutations::collect(
                 &self.plan,
                 sends,
-                &writes,
+                &mut writes,
                 collecting_kept,
                 kept_order,
                 &kept_owners,
@@ -359,6 +359,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             } else {
                 None
             };
+            #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+            writes.append(&mut self.kept_mutations.projected);
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
                 writes.extend(mutations.value.clone());
                 demands.extend(
