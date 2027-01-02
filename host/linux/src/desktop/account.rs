@@ -19,6 +19,11 @@ mod pictures;
 mod product;
 #[path = "account_requests.rs"]
 mod requests;
+#[path = "account_seat.rs"]
+mod seat;
+#[cfg(feature = "collection-windows")]
+#[path = "account_windows.rs"]
+mod several;
 #[cfg(feature = "event-streams")]
 #[path = "account_streams.rs"]
 mod streams;
@@ -39,6 +44,10 @@ pub use product::run_app_code;
 pub(super) use product::run_linked as run_linked_product;
 #[cfg(feature = "script")]
 pub use product::run_script as run_script_product;
+use seat::{Alone, Seat};
+#[cfg(feature = "collection-windows")]
+pub(super) use several::Left;
+use std::future::Future;
 use std::sync::{mpsc::Receiver, Arc};
 use std::time::Duration;
 
@@ -49,7 +58,7 @@ fn launch(wall: &WallPoll, window: &Cell<WindowState>) -> Launch {
     language::launch(wall, true, window.get().hours)
 }
 
-pub(super) fn wait(
+pub(super) async fn wait(
     events: &Receiver<Action>,
     frames: &UnboundedSender<Result<Frame, String>>,
     host: &mut impl Backend,
@@ -64,10 +73,9 @@ pub(super) fn wait(
             return Action::End;
         }
     }
-    let Some(at) = host.deadline() else {
-        return events.recv().unwrap_or(Action::End);
-    };
-    match events.recv_timeout(Duration::from_secs_f64(((at - now) / 1000.).max(0.))) {
+    let at = host.deadline();
+    let within = at.map(|at| Duration::from_secs_f64(((at - now) / 1000.).max(0.)));
+    match host.next(events, within).await {
         Ok(event) => event,
         Err(mpsc::RecvTimeoutError::Timeout) => Action::Wake,
         Err(_) => Action::End,
@@ -264,9 +272,10 @@ struct WindowState {
     hours: Option<language::Hours>,
 }
 
-struct Session<'a, B: LeasedBackend + 'static> {
+struct Session<'a, B: LeasedBackend + 'static, S: Seat<'a, B> = Alone<'a, B>> {
+    of: std::marker::PhantomData<&'a B>,
     calls: Calls,
-    door: AccountDoor<'a, B>,
+    door: S,
     born: Option<(u64, Arc<()>)>,
     view: origin::Display,
     window: Rc<Cell<WindowState>>,
@@ -280,7 +289,6 @@ struct Session<'a, B: LeasedBackend + 'static> {
     transport: Arc<ServiceTransport>,
     issuer: String,
     agent: ureq::Agent,
-    lanes: requests::Lanes,
     /// What fetches the pictures of an app that shows some.
     pictures: Option<reads::Reads>,
     /// Whether a page can have pictures or drawings, from the package or from a request.
@@ -292,14 +300,9 @@ struct Session<'a, B: LeasedBackend + 'static> {
     streams: Option<Box<streams::Streams>>,
 }
 
-impl<B: LeasedBackend + 'static> Session<'_, B> {
-    fn task(&self, run: impl FnOnce() -> Answer + Send + 'static) -> std::thread::JoinHandle<()> {
-        let (send, input) = (self.send.clone(), self.input.clone());
-        std::thread::spawn(move || {
-            if send.send(run()).is_ok() {
-                let _ = input.send(Action::Wake);
-            }
-        })
+impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Session<'a, B, S> {
+    fn task(&self, run: impl FnOnce() -> Answer + Send + 'static) {
+        self.hears().task(run, || {});
     }
 
     fn dispatch_calls(
@@ -337,7 +340,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                 Answer::Exchange(ticket, reply) => self.door.exchanged(&ticket, reply),
                 Answer::Refresh(ticket, reply) => self.door.refreshed(&ticket, reply),
                 Answer::Reply(cap, wrote, reply) => {
-                    self.lanes.landed(&cap, wrote);
+                    self.door.landed(&cap, wrote);
                     self.door.deliver(&cap, reply)
                 }
                 Answer::Picture(cap, reply) => self.door.deliver(&cap, reply),
@@ -424,17 +427,17 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             });
         }
         let mut again = false;
-        self.lanes.follow(self.door.generation());
+        let generation = self.door.generation();
+        self.door.lanes().follow(generation);
         for work in outbound.requests {
             if work.picture().is_some() {
                 again |= !self.show(work);
                 continue;
             }
-            self.lanes.push(work);
+            let hears = self.hears();
+            self.door.lanes().push(work, hears);
         }
-        again |= self.send_waiting();
-        // Dispatch can start a refresh or deliver a refusal synchronously.
-        // A busy store already has its own retry deadline.
+        self.send_waiting();
         if again {
             let _ = self.input.send(Action::Wake);
         }
@@ -443,8 +446,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             return Err("Cannot open the account view".into());
         }
         let generation = self.door.generation();
-        if self.born.as_ref().is_some_and(|(g, _)| *g != generation)
-            || self.door.engine_ref().is_none()
+        if self.born.as_ref().is_some_and(|(g, _)| *g != generation) || self.door.engine().is_none()
         {
             self.born = None;
             self.view = origin::Display::showing(self.shows);
@@ -469,7 +471,29 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
     }
 }
 
-impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
+impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Backend for Session<'a, B, S> {
+    fn next(
+        &mut self,
+        events: &Receiver<Action>,
+        within: Option<Duration>,
+    ) -> impl Future<Output = Result<Action, mpsc::RecvTimeoutError>> {
+        let shown = self.born.as_ref().map(|(generation, _)| *generation);
+        self.door.next(events, within, shown)
+    }
+
+    #[cfg(feature = "collection-windows")]
+    fn left(&mut self) -> Option<Arc<Left>> {
+        self.door.left()
+    }
+
+    #[cfg(feature = "collection-windows")]
+    fn report(&mut self, port: &mut super::windows::Port) {
+        if let Some(engine) = self.door.engine().filter(|_| self.born.is_some()) {
+            let engine = engine.engine_mut();
+            port.report_login(&engine.url(), engine.take_window_intents());
+        }
+    }
+
     fn recovery(&mut self) -> Option<origin::startup::Prompt> {
         let why = self.door.refused_start()?;
         if self.retry_generation.is_some() {
@@ -665,6 +689,14 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
             }
             return Ok(());
         }
+        #[cfg(feature = "collection-windows")]
+        if let Action::Open(_, url) = &action {
+            if let Some(engine) = self.door.engine() {
+                launching_with(launch(&self.wall, &self.window), || engine.open(url))
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            return self.settle();
+        }
         let mut window = self.window.get();
         #[cfg(feature = "providers")]
         let press = matches!(self.calls, Calls::Linked(_)) && action.presses();
@@ -726,10 +758,10 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         drop(self.calls);
         #[cfg(feature = "event-streams")]
         drop(self.streams);
-        let closing = self.door.begin_close();
-        let closed = closing.map_or(Ok(()), |closing| origin::drain(closing, events));
-        self.lanes.finish();
-        closed
+        if let Some((_, ended)) = self.asking {
+            ended.cancel();
+        }
+        self.door.end(events)
     }
 }
 
@@ -742,17 +774,10 @@ fn present<const MOTION: bool>(
     answers: Answers,
     turns: bool,
 ) -> Result<(), String> {
-    let Browser {
-        route,
-        window: target,
-    } = browser;
     let (send, notices) = unbounded();
-    let dialogs = browser::listen(target.clone(), notices);
-    let title = name.clone();
-    let authorize: Authorize = Arc::new(move |step, cancel| match step {
-        SignInStep::Authorize { url } => route.authorize(url, &send).map(Proof::Callback),
-        _ => route.ask(&title, &send, cancel),
-    });
+    let target = browser.window.clone();
+    let dialogs = browser::listen(target.clone(), target.clone(), notices);
+    let authorize = browser.authorize(&name, send);
     let dev = options.dev;
     let result = window(
         name,
@@ -804,28 +829,47 @@ fn open_at_size<T>(
     }
 }
 
+/// The engine of window `id`, which measures with `font`.
+fn open_engine(
+    id: u64,
+    selection: exact_engine_origin::SelectedCollection,
+    launched: exact_origin_start::Launched,
+    font: &text::Font,
+    window: WindowState,
+    #[cfg(feature = "event-streams")] rows: &str,
+) -> Result<exact_auth_door::AccountEngine, String> {
+    let links = api::account::links(selection.plan().plan());
+    let mut engine = origin::open_collecting(
+        selection,
+        id,
+        font,
+        window.size,
+        links,
+        launched,
+        #[cfg(test)]
+        |_| {},
+    )?;
+    #[cfg(feature = "event-streams")]
+    engine.declare_event_streams(rows);
+    window.facts.tell(&mut engine);
+    Ok(engine)
+}
+
 fn opener(
     font: text::Font,
     window: Rc<Cell<WindowState>>,
     #[cfg(feature = "event-streams")] rows: String,
 ) -> exact_auth_door::Opener {
-    Rc::new(move |selection, launch| {
-        let links = api::account::links(selection.plan().plan());
-        let window = window.get();
-        let mut engine = origin::open_collecting(
-            selection,
+    Rc::new(move |selection, launched| {
+        open_engine(
             1,
+            selection,
+            launched,
             &font,
-            window.size,
-            links,
-            launch,
-            #[cfg(test)]
-            |_| {},
-        )?;
-        #[cfg(feature = "event-streams")]
-        engine.declare_event_streams(&rows);
-        window.facts.tell(&mut engine);
-        Ok(engine)
+            window.get(),
+            #[cfg(feature = "event-streams")]
+            &rows,
+        )
     })
 }
 
@@ -838,21 +882,13 @@ fn start<'a, B: LeasedBackend + 'static>(
     channels: &mut worker::Channels,
     size: (u32, u32),
     dev: bool,
-    mut answers: Answers,
+    answers: Answers,
 ) -> Result<Session<'a, B>, String> {
     Transport::for_issuer(&config.auth.issuer)?;
-    let pictures = answers.pictures.take().map(|open| open()).transpose()?;
-    let shows = pictures.is_some() || answers.shows;
-    let calls = answers.open(&channels.input)?;
-    let transport = Arc::new(ServiceTransport::new(&config.auth));
-    let issuer = config.auth.issuer.clone();
-    let wall = WallPoll::start(wall::read)?;
-    #[cfg(feature = "event-streams")]
-    let streams = streams::Streams::new(std::mem::take(&mut channels.streams));
-    #[cfg(feature = "event-streams")]
-    let rows = streams
-        .as_ref()
-        .map_or_else(String::new, |s| s.rows.clone());
+    let server = (
+        config.auth.issuer.clone(),
+        Arc::new(ServiceTransport::new(&config.auth)),
+    );
     let window = Rc::new(Cell::new(WindowState {
         size,
         facts: channels.seen.facts(),
@@ -862,71 +898,84 @@ fn start<'a, B: LeasedBackend + 'static>(
         font,
         window.clone(),
         #[cfg(feature = "event-streams")]
-        rows,
+        channels.streams.clone(),
     );
     let tx = channels.input.clone();
     let wake = Arc::new(move || {
         let _ = tx.send(Action::Wake);
     });
-    let door = launching_with(launch(&wall, &window), || {
-        AccountDoor::open(config, store, opener, wake)
-    })?;
-    let (send, answers) = mpsc::channel();
-    let mut session = Session {
-        calls,
-        door,
-        born: None,
-        view: origin::Display::showing(shows),
-        pictures,
-        shows,
-        window,
-        wall,
-        timed: false,
-        answers,
-        send,
-        input: channels.input.clone(),
-        authorize,
-        asking: None,
-        transport,
-        issuer,
-        agent: reads::agent(),
-        lanes: Default::default(),
-        dev,
-        prompt: 0,
-        retry_generation: None,
-        #[cfg(feature = "event-streams")]
-        streams,
+    let shown = window.clone();
+    let open = move |wall: &WallPoll| {
+        let door = || AccountDoor::open(config, store, opener, wake);
+        launching_with(launch(wall, &shown), door).map(Alone::new)
     };
-    session.settle()?;
-    Ok(session)
+    Session::open(open, server, authorize, channels, window, dev, answers)
 }
 
-fn run<const MOTION: bool, B: LeasedBackend + 'static>(
-    config: DoorConfig,
-    store: &SharedStore<B>,
-    authorize: Authorize,
-    font: text::Font,
+/// The issuer of the account, and the way to its token service.
+type Server = (String, Arc<ServiceTransport>);
+
+impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Session<'a, B, S> {
+    fn open(
+        seat: impl FnOnce(&WallPoll) -> Result<S, String>,
+        (issuer, transport): Server,
+        authorize: Authorize,
+        channels: &mut worker::Channels,
+        window: Rc<Cell<WindowState>>,
+        dev: bool,
+        mut answers: Answers,
+    ) -> Result<Self, String> {
+        let pictures = answers.pictures.take().map(|open| open()).transpose()?;
+        let shows = pictures.is_some() || answers.shows;
+        let calls = answers.open(&channels.input)?;
+        let wall = WallPoll::start(wall::read)?;
+        #[cfg(feature = "event-streams")]
+        let streams = streams::Streams::new(&channels.streams);
+        let door = seat(&wall)?;
+        let (send, answers) = mpsc::channel();
+        let mut session = Self {
+            of: std::marker::PhantomData,
+            calls,
+            door,
+            born: None,
+            view: origin::Display::showing(shows),
+            pictures,
+            shows,
+            window,
+            wall,
+            timed: false,
+            answers,
+            send,
+            input: channels.input.clone(),
+            authorize,
+            asking: None,
+            transport,
+            issuer,
+            agent: reads::agent(),
+            dev,
+            prompt: 0,
+            retry_generation: None,
+            #[cfg(feature = "event-streams")]
+            streams,
+        };
+        session.settle()?;
+        Ok(session)
+    }
+}
+
+/// Show the account in one window until it closes. `start` opens its session.
+async fn show<'a, const MOTION: bool, B: LeasedBackend + 'static, S: Seat<'a, B>>(
+    start: impl FnOnce(&mut worker::Channels, Answers) -> Result<Session<'a, B, S>, String>,
+    row: f32,
     mut channels: worker::Channels,
-    size: (u32, u32),
-    dev: bool,
     mut answers: Answers,
 ) -> Result<(), String> {
-    let row = font.row;
     let images = std::mem::take(&mut answers.images);
     let catalogue = std::mem::take(&mut answers.catalogue);
     answers.shows = !images.empty() || !catalogue.is_empty();
-    let session = start(
-        config,
-        store,
-        authorize,
-        font,
-        &mut channels,
-        size,
-        dev,
-        answers,
-    )?;
+    let session = start(&mut channels, answers)?;
     let zero = session.wall.origin;
-    worker::drive::<MOTION, _>(
+    worker::run::<MOTION, _>(
         session,
         Default::default(),
         catalogue,
@@ -937,6 +986,26 @@ fn run<const MOTION: bool, B: LeasedBackend + 'static>(
         #[cfg(feature = "signed-live")]
         None,
     )
+    .await
+}
+
+fn run<const MOTION: bool, B: LeasedBackend + 'static>(
+    config: DoorConfig,
+    store: &SharedStore<B>,
+    authorize: Authorize,
+    font: text::Font,
+    channels: worker::Channels,
+    size: (u32, u32),
+    dev: bool,
+    answers: Answers,
+) -> Result<(), String> {
+    let row = font.row;
+    worker::alone(show::<MOTION, _, _>(
+        |channels, answers| start(config, store, authorize, font, channels, size, dev, answers),
+        row,
+        channels,
+        answers,
+    ))
 }
 
 #[cfg(test)]

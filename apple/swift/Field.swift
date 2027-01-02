@@ -218,7 +218,9 @@ extension UITextField: TextInputView {
   }
   var textInputIsEditing: Bool { isEditing }
   var textInputIsEnabled: Bool { isEnabled }
-  var textInputHost: SessionView? { delegate as? SessionView ?? searchFieldOwner(self) }
+  var textInputHost: SessionView? {
+    delegate as? SessionView ?? searchFieldOwner(self) ?? listSearchOwner(self)
+  }
   var textInputIsSecure: Bool { isSecureTextEntry }
   func textInputRetireDelegate() { delegate = nil }
   func textInputApplyStyle(
@@ -776,6 +778,7 @@ extension SessionView: UITextFieldDelegate {
 @inline(__always) private func watchCombobox(_: some UIView, _: UITextField) {}
 @inline(__always) private func settleFocusLoss<T>(_: T) {}
 
+private func listSearchOwner(_: some UIView) -> SessionView? { nil }
 @inline(__always) private func fitSearchLine<T>(_ input: T) {}
 @inline(__always) private func recycleSearch(_: some UIView, _: TextInputView) {}
 @inline(__always) private func retireSearchTokens<T>(_: T) {}

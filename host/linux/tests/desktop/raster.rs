@@ -862,7 +862,7 @@ fn seeded_an_svg_without_a_size_has_its_view_box_or_300_by_150() {
 #[cfg(feature = "commands")]
 #[test]
 fn seeded_collection_files_ignore_retired_decodes_even_for_reused_handles() {
-    let (send, _events) = std::sync::mpsc::channel();
+    let (send, _events) = mpsc::channel();
     let mut cache = Cache::new(api::Images::default(), send);
     let url = "app:/tmp/picked/test/0".to_string();
     cache.current.insert(url.clone(), State::Pending(1));
@@ -890,7 +890,7 @@ fn seeded_collection_files_ignore_retired_decodes_even_for_reused_handles() {
 #[cfg(feature = "commands")]
 #[test]
 fn seeded_photo_that_the_person_picked_reaches_the_computers_decoder() {
-    let (send, events) = std::sync::mpsc::channel();
+    let (send, events) = mpsc::channel();
     let codec = heif::Codec::decoding(|bytes, edge| {
         // A panic on this thread would leave the test waiting, so refuse instead.
         if bytes != include_bytes!("../photos/quarters.heic") || edge != 1024 {
@@ -931,7 +931,7 @@ fn a_pasted_picture_shows_in_its_own_window() {
     let picture = api::pasted::Picture::save(&png, folder.path(), "one").unwrap();
     let url = pasted.keep("one", picture).unwrap();
     for (pasted, shown) in [(Some(pasted), true), (Some(Default::default()), false)] {
-        let (send, events) = std::sync::mpsc::channel();
+        let (send, events) = mpsc::channel();
         let mut inputs = api::Images::default();
         inputs.pasted = pasted;
         let mut cache = Cache::new(inputs, send);
@@ -957,7 +957,7 @@ fn seeded_picked_photos_keep_to_the_limit_of_their_format() {
     heic.resize((8 << 20) + 1, 0);
     let jpeg = photos::padded(&photos::jpeg(4000, 3000), 9 << 20);
     for (bytes, fails) in [(jpeg, None), (heic, Some("8 MiB"))] {
-        let (send, events) = std::sync::mpsc::channel();
+        let (send, events) = mpsc::channel();
         let codec = heif::Codec::decoding(|_, _| Err("the decoder was asked".into()));
         let mut cache = Cache::with_codec(api::Images::default(), send, codec);
         let url = "app:/tmp/picked/test/0".to_string();

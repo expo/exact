@@ -555,16 +555,8 @@ impl Parser<'_> {
                 let expr = self.expr()?;
                 let none = matches!(expr, Expr::None(_));
                 self.type_annotation(w, &name, if none { "as none" } else { "as" })?;
-                let restore = self.at_ident("restore");
-                let persist = self.persist_word(w, &name)?;
+                c.persist.extend(self.persist_word(w, &name)?);
                 self.item_end()?;
-                if let Some(span) = persist {
-                    c.persist.push(Persist {
-                        restore,
-                        name: name.clone(),
-                        span,
-                    });
-                }
                 let expr = match declared {
                     Some(ty) => Expr::Typed(Box::new(expr), ty, span),
                     None => expr,

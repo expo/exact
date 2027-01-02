@@ -154,6 +154,8 @@ pub struct Archive {
     pub bottom_bar: bool,
     /// A guarded reset can revoke pending mutations in other windows.
     pub fenced_sends: bool,
+    /// Discard drafts and waiting sends when a login ends.
+    pub reset_inputs: bool,
     /// Place inline flex containers alongside other boxes on a line.
     pub inline_flex: bool,
     /// Read bodies that share a shape.
@@ -161,7 +163,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 37] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 38] {
         [
             (&mut self.resource_pages, "+resource-pages"),
             (&mut self.mutation_failures, "+mutation-failures"),
@@ -200,6 +202,7 @@ impl Archive {
             (&mut self.pointer_capture, "+pointer-capture"),
             (&mut self.fenced_sends, "+fenced-sends"),
             (&mut self.inline_flex, "+inline-flex"),
+            (&mut self.reset_inputs, "+reset-inputs"),
         ]
     }
 
@@ -246,6 +249,7 @@ impl Archive {
             ACTION_CALLS => self.action_calls,
             BOTTOM_BAR => self.bottom_bar,
             FENCED_SENDS => self.fenced_sends,
+            RESET_INPUTS => self.reset_inputs,
             INLINE_FLEX => self.inline_flex,
             SKIPPED_LISTS => self.skipped_lists,
             RESOURCE_PAGES => self.resource_pages,
@@ -455,6 +459,8 @@ pub const RESTORATION_STATE: &str = "// restoration state\n";
 
 /// A guarded app with mutations can have sends waiting in another window.
 pub const FENCED_SENDS: &str = "// fenced sends\n";
+/// Clear field inputs and ordinary queues at a reset.
+pub const RESET_INPUTS: &str = "// reset inputs\n";
 
 /// Fixed products decode kept operations only when their plan declares them.
 pub const KEPT_MUTATIONS: &str = "// kept mutations\n";

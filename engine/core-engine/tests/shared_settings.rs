@@ -791,3 +791,204 @@ component App:
         assert!(window.engine.take_work().is_empty());
     }
 }
+
+impl Window {
+    fn edit_draft(&mut self, text: &str) {
+        let node = self.node("draft");
+        self.engine.post(Event::Text {
+            node,
+            text: text.into(),
+        });
+        assert_eq!(self.engine.run(), Verdict::Accepted);
+    }
+
+    fn advance(&mut self, ms: f64) {
+        self.engine.post(Event::Clock { by_ms: Some(ms) });
+        while self.engine.run() == Verdict::Accepted {}
+    }
+}
+
+fn switch_with_draft(sibling: bool, guarded: bool, submitted: bool) {
+    let mut source = include_str!("shared_settings/drafts.contract").to_owned();
+    if guarded {
+        source = source.replace(r#"state draft = """#, r#"state draft = "" persist"#);
+        source = source.replace(
+            "  login",
+            "    when token != \"\" else redirect login\n  login",
+        );
+    }
+    let app = ExactApp::new(contract::compile(&source).unwrap());
+    let store = Arc::new(Store::default());
+    let mut window = Window::open(&app, &store, 1);
+    window.engine.set_plain_clock();
+    answer(&mut window, r#""ready""#);
+    window.edit_draft("private");
+    if submitted {
+        window.advance(100.);
+        let search = window.engine.take_work();
+        assert_eq!(search.len(), 1);
+        assert!(search[0].url.ends_with("/private"));
+    }
+    window.press("enqueue");
+    window.press("enqueue");
+    let held = window.engine.take_work();
+    assert_eq!(held.len(), 1);
+    assert!(held[0].url.ends_with("/save"));
+    if sibling {
+        Window::open(&app, &store, 2).press("switch");
+        window.wake();
+    } else {
+        window.press("switch");
+    }
+    assert_eq!(window.text("token"), "new");
+    window.engine.deliver(
+        &held[0].capability,
+        Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: br#""saved""#.to_vec(),
+        },
+    );
+    window.advance(200.);
+    let requests = window.engine.take_work();
+    let sent: Vec<_> = requests
+        .iter()
+        .map(|r| {
+            (
+                r.url.as_str(),
+                r.headers[0].1.as_str(),
+                String::from_utf8_lossy(&r.body),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [(
+            "https://draft.example/search/inbox",
+            "Bearer new",
+            "".into()
+        )]
+    );
+    assert_eq!(window.text("status"), "idle");
+    window.edit_draft("fresh");
+    window.advance(200.);
+    let fresh = window.engine.take_work();
+    assert_eq!(fresh.len(), 2);
+    assert!(fresh.iter().all(|r| r.headers[0].1 == "Bearer new"));
+    assert!(fresh.iter().any(|r| r.url.ends_with("/fresh")));
+    assert!(fresh
+        .iter()
+        .any(|r| String::from_utf8_lossy(&r.body).contains("fresh")));
+}
+
+#[test]
+fn drafts_end_on_a_local_reset() {
+    switch_with_draft(false, false, false);
+    switch_with_draft(false, true, true);
+}
+
+#[test]
+fn drafts_end_on_a_sibling_reset() {
+    switch_with_draft(true, false, true);
+    switch_with_draft(true, true, false);
+}
+
+#[test]
+fn a_sibling_that_keeps_its_visit_ends_its_autosave() {
+    let source = include_str!("shared_settings/auto.contract")
+        .replace("source save", "source lookup(term: string) -> string:\n  url \"https://draft.example/search/{term}\"\nsource save")
+        .replace("  mutation saved", "  resource hits = lookup(draft) when draft != \"\" as shape string\n  mutation saved")
+        .replace("    input bind", "    column:\n      text hits\n      input bind");
+    let plan = contract::compile(&source).unwrap();
+    assert_eq!(plan.visit_inputs.len(), 1);
+    check_visit(plan, true);
+}
+
+#[test]
+fn a_sibling_initializes_the_visit_with_the_next_login() {
+    let source = include_str!("shared_settings/auto.contract")
+        .replace("draft = \"\"", "draft = token + \"!\"")
+        .replace("draft != \"\"", "draft != token + \"!\"");
+    check_visit(contract::compile(&source).unwrap(), false);
+}
+
+fn check_visit(plan: Plan, search: bool) {
+    let app = ExactApp::new(plan);
+    let store = Arc::new(Store::default());
+    let mut window = Window::open(&app, &store, 1);
+    window.engine.set_plain_clock();
+    window.edit_draft("private");
+    if search {
+        let asked = window.engine.take_work();
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].url.ends_with("/private"));
+    }
+    let mut other = Window::open(&app, &store, 2);
+    other.press("switch");
+    window.wake();
+    assert_eq!(window.text("token"), "new");
+    window.advance(100.);
+    assert!(window.engine.take_work().is_empty());
+    window.edit_draft("fresh");
+    window.advance(100.);
+    let mut sent = window.engine.take_work();
+    if search {
+        assert!(sent.remove(0).url.ends_with("/fresh"));
+        // A cookie can change without a single root write in this window.
+        window.edit_draft("later");
+        assert_eq!(window.engine.take_work().len(), 1);
+        other.press("switch");
+        window.wake();
+        window.advance(100.);
+        assert!(window.engine.take_work().is_empty());
+    }
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].headers[0].1, "Bearer new");
+    assert!(String::from_utf8_lossy(&sent[0].body).contains("fresh"));
+}
+
+#[test]
+fn a_waking_window_cannot_erase_the_next_persons_saved_edit() {
+    let source = include_str!("shared_settings/drafts.contract")
+        .replace("draft = \"\"", "draft = \"\" persist");
+    for guard in ["", "    when token != \"\" else redirect login\n"] {
+        let source = source.replace("  login", &format!("{guard}  login"));
+        let app = ExactApp::new(contract::compile(&source).unwrap());
+        let store = Arc::new(Store::default());
+        let mut window = Window::open(&app, &store, 1);
+        window.edit_draft("private");
+        let mut other = Window::open(&app, &store, 2);
+        other.press("switch");
+        other.edit_draft("fresh");
+        let saves = store.saves.load(Ordering::SeqCst);
+        window.wake();
+        assert_eq!(store.text("draft"), "fresh");
+        assert_eq!(store.saves.load(Ordering::SeqCst), saves);
+    }
+}
+
+#[test]
+fn an_edit_forwarded_by_a_shared_field_ends_on_reset() {
+    let source = include_str!("shared_settings/drafts.contract").replace(
+        r#"input value=draft input=edit aria-label="Draft" testId="draft""#,
+        r#"Field(id="draft", onEdit=edit)
+      Field(id="next", onEdit=edit)"#,
+    ) + r#"
+component Field(id: string, onEdit: action(string)):
+  view:
+    view:
+      input input=onEdit aria-label=id testId=id
+"#;
+    let plan = contract::compile_at_tier(&source, contract::ComponentTier::Frames).unwrap();
+    assert!(plan.uses_frames_format());
+    let app = ExactApp::new(plan);
+    let mut window = Window::open(&app, &Arc::new(Store::default()), 1);
+    window.engine.set_plain_clock();
+    answer(&mut window, r#""ready""#);
+    window.edit_draft("private");
+    window.press("switch");
+    window.advance(200.);
+    let asked = window.engine.take_work();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].url.ends_with("/inbox"));
+}
