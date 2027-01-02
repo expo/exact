@@ -3485,16 +3485,15 @@ can write in its container. Access outside it needs separate permission.
 
 #### Hash a picked file
 
-A server that stores uploads can ask for the SHA-256 of a file before it takes
-the file. On iOS, neither Contract nor `app.ts` can read the bytes of a file
-picked with `input type="file"` unless you write a module for it. On macOS,
-`app.ts` can read a range of them with the installed
-[`local/files`](#keep-files-between-launches) module.
+An upload server may ask for the SHA-256 of a file picked with
+`input type="file"`. On macOS, [install `local/files`](#keep-files-between-launches)
+to read up to 1 MiB at a time from `app.ts` with
+`await readFile({ path, start, end })`. On iOS, use a Swift provider to read
+the pick.
 
-To hash a file of any size on either host, use a module of your own. Declare an
-operation such as `async fileHash(path: string) -> string` beside
-`importDictionary`, and add it to the provider. It reads the file in parts, so a
-video of several gigabytes needs no more memory than a small one.
+To hash a large file on either host, declare
+`async fileHash(path: string) -> string` beside `importDictionary` and add
+this method to the same Swift provider. It reads the file in 1 MiB chunks.
 
 ```swift
 import CryptoKit
