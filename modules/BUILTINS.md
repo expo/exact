@@ -441,7 +441,9 @@ component App:
   task that runs when [`visibilityState`](#page-fields) changes to `"hidden"`
   reads the new counts. They hold no content, screen names or times.
 
-Each platform sets its own deadline. Keep the two sets of counts separate.
+Each platform sets its own deadline. Keep the two sets of counts separate. To
+measure one window on iOS or macOS with a budget ratio and the time late, [read
+it from a Swift module](AUTHORING.md#time-a-windows-commits-from-swift).
 
 - On iOS, [UIUpdateLink](https://developer.apple.com/documentation/uikit/uiupdatelink)
   reports each update. An update is late if its last commit finishes after
@@ -782,7 +784,8 @@ Except on Windows, you can put `"#id"` pictures between them.
 Use regular files under `app:/data/`, `app:/cache/` or `app:/tmp/`. Windows reads only `app:/data/`. On iOS and macOS a Swift
 provider can write the export as follows, passing the app's bundle identifier
 on macOS and `nil` on iOS. [`local/storage`](AUTHORING.md#keep-files-between-launches)
-keeps its files in a separate folder. Write the export to the app’s data folder.
+keeps its files in a separate folder. Write the export to the app’s data folder. For compiled
+app code, see [where `app:/data/` is](../docs/site/pages/rust.md#read-and-write-files).
 
 ```swift
 import Foundation
