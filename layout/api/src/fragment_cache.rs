@@ -425,6 +425,11 @@ impl NodeCache {
 
     #[inline]
     fn insert_slot(&mut self, kind: CacheKind, solver: crate::Solver, key: &Key, id: FragmentId) {
+        debug_assert!(
+            kind != CacheKind::Layout || self.arena.is_laid_out(id),
+            "{:?} was only measured",
+            self.node
+        );
         let entry = CacheEntry::new(solver, key, id);
         let evicted = if kind == CacheKind::Layout {
             let tag = entry.solver_and_digest;
@@ -515,6 +520,7 @@ impl NodeCache {
         space: SpaceId,
         epoch: Epoch,
         evict_older: bool,
+        general: bool,
     ) -> (HeightProof, Option<EstimateRevision>) {
         if evict_older && epoch.0 != 0 {
             self.evict_older_epochs(epoch);
@@ -526,6 +532,7 @@ impl NodeCache {
             assert_eq!(f.key, (space, epoch));
             let proof = f.proof;
             let prov = f.provisional;
+            f.measured |= general && kind == CacheKind::Measure;
             if prov.is_none() {
                 *refs += 1;
             }
