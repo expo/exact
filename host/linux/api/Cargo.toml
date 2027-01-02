@@ -27,6 +27,7 @@ reader = ["exact-core-plan/frame-moves", "web-links"]
 event-streams = []
 socket-streams = ["event-streams"]
 surfaces = []
+surface-models = ["surfaces"]
 videos = ["exact-core-plan/gtk-video"]
 sounds = ["exact-core-plan/window-sounds"]
 # Keep the original pictures below `assets/`, for the calls that hand them to other apps.

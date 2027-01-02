@@ -1250,6 +1250,9 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     if app.surfaces.is_some() {
         features.push_str(r#"", "surfaces"#);
     }
+    if api::surfaces::models(app) {
+        features.push_str(r#"", "surface-models"#);
+    }
     if !app.streams.is_empty() {
         features.push_str(r#"", "event-streams"#);
     }

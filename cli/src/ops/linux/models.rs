@@ -1,30 +1,53 @@
 //! The `loadModel` and `unloadModel` that the game of a Linux window answers (LLP 1183.007 L6).
 use super::api;
+use exact_apple_tool::build;
 use exact_plan::Plan;
+use exact_plan_analysis::arguments::model_call;
 use std::path::Path;
 
 /// Refuses a call that no game of the window can answer.
 pub(super) fn check(root: &Path, plan: &Plan) -> Result<(), String> {
-    let game = || api::provided(&contract::Manifest::read(root)?.json);
-    exact_plan_analysis::arguments::model_call(plan, "linux", |call, canvas| {
+    let calls = model_call(plan, "linux", |_, _| Ok(()))?;
+    if calls.is_none() {
+        return Ok(());
+    }
+    let manifest = contract::Manifest::read(root)?;
+    let Some(game) = api::provided(&manifest.json)? else {
+        let rows = build::worlds(&manifest.json).map_err(|e| e.to_string())?;
+        return build::check_model_calls(root, plan, &rows, "linux").map(drop);
+    };
+    let game = game.descriptor();
+    model_call(plan, "linux", |call, canvas| {
         if canvas != "world" {
             return Err(format!(
                 "A Linux window loads models into a game that Exact provides, on the canvas surface=world(). Write \"world\" in place of \"{canvas}\" in {call}, or leave {call} out of the Linux entry."
             ));
         }
-        if game()?.is_some_and(|game| game.descriptor().models) {
+        if game.models {
             return Ok(());
         }
         Err(format!(
-            "{call} needs a Linux game with places for models, and an app's own game has none on Linux. Name \"exact-game-animated-preview\" alone under worlds in app.json, as \"world\", or leave {call} out of the Linux entry."
+            "{call} needs a game with places for models, and {} has none. Name \"exact-game-animated-preview\" or a game of your own under worlds in app.json, or leave {call} out of the Linux entry.",
+            game.world
         ))
     })
     .map(drop)
 }
 
+/// Keeps for the window and its library whether a call runs on Linux.
+pub(super) fn note(app: &mut api::App, plan: &Plan) -> Result<(), String> {
+    if let Some(surfaces) = app.surfaces.as_mut().filter(|surfaces| surfaces.models) {
+        surfaces.models = model_call(plan, "linux", |_, _| Ok(()))?.is_some();
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::{api::Provider, compile};
+    use super::super::{
+        api::{self, Provider},
+        compile,
+    };
     use std::fs;
 
     const PAGE: &str = r#"component App:
@@ -53,17 +76,60 @@ mod tests {
             why.contains(r#"Write "world" in place of "stage""#),
             "{why}"
         );
-        let named = |game: &str| format!(r#", "worlds": {{"world": "{game}"}}"#);
-        let two = r#", "worlds": {"world": "exact-game-animated-preview", "arena": "my-game"}"#;
-        for worlds in [
-            "".into(),
-            named("chronobounce"),
-            named("my-game"),
-            two.into(),
+        for (worlds, expected) in [
+            ("", "Declare the game for unloadModel under worlds.world"),
+            (
+                r#", "worlds": {"world": "chronobounce"}"#,
+                "chronobounce has none",
+            ),
+            (
+                r#", "worlds": {"stage": "exact-game-starter-2d"}"#,
+                "Declare the game for unloadModel under worlds.world",
+            ),
         ] {
-            let why = build(PAGE, &worlds).unwrap_err();
-            assert!(why.contains("needs a Linux game with places"), "{why}");
+            let why = build(PAGE, worlds).unwrap_err();
+            assert!(why.contains(expected), "{why}");
         }
+    }
+
+    /// A page that calls `calls` on an own game, whose canvas is `arena`.
+    fn own(calls: &str, package: &str) -> Result<api::App, String> {
+        let app = tempfile::tempdir().unwrap();
+        let worlds = format!(r#""worlds": {{"arena": "{package}"}}"#);
+        let id = r#""app": {"id": "org.example.own", "name": "Own"}"#;
+        fs::write(app.path().join("app.json"), format!("{{{id}, {worlds}}}")).unwrap();
+        let page = format!(
+            r#"type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  mutation model as shape bool
+  action change:
+{calls}
+  view:
+    column:
+      canvas surface=arena() width=100 height=40
+      button "Change" press=change
+"#
+        );
+        fs::write(app.path().join("app.contract"), page).unwrap();
+        compile(app.path(), false, None).map(|(app, ..)| app)
+    }
+
+    #[test]
+    fn a_build_reads_the_places_of_an_own_game() {
+        let load =
+            r#"    send model = loadModel("arena", "stage", "https://example.org/fox.model")"#;
+        let app = own(load, "exact-game-model-preview").unwrap();
+        assert!(api::surfaces::models(&app));
+        for call in [load, r#"    send model = unloadModel("arena", "stage")"#] {
+            let why = own(call, "exact-game-starter-2d").unwrap_err();
+            let needs = "install model places in exact-game-starter-2d and set models = true";
+            assert!(why.contains(needs), "{why}");
+        }
+        // The program links nothing for a call that runs on other hosts only.
+        let elsewhere = format!("    if page.platform == \"web\":\n  {load}");
+        let app = own(&elsewhere, "exact-game-starter-2d").unwrap();
+        assert!(!api::surfaces::models(&app));
     }
 
     /// The window alone, and beside each part of an app that the Linux build admits with a canvas.

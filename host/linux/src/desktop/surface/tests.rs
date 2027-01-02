@@ -89,7 +89,7 @@ impl Window<'_> {
     }
     fn says(&self, (key, name): &(Key, String), said: Said) {
         let name = name.as_str().into();
-        let event = Box::new(Event {
+        let event = Box::new(Event::Said {
             key: *key,
             name,
             said,
@@ -118,6 +118,8 @@ impl Window<'_> {
             Pass::Close(key) => format!("close {key:?}"),
             Pass::Args(key, _) => format!("args {key:?}"),
             Pass::Text(name, text) => format!("{name} {text}"),
+            #[cfg(feature = "surface-models")]
+            Pass::Model(key, _) => format!("model {key:?}"),
         });
         words.collect()
     }

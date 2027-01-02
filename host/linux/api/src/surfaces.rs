@@ -15,6 +15,11 @@ pub const PART: &str = "+surface";
 pub const REPAIR: &str =
     "This presenter was built without app surfaces. Install it again with the `surfaces` Cargo feature.";
 
+/// Ends the protocol of a presenter that loads models into the games of an app.
+pub const MODELS: &str = "+models";
+pub const MODELS_REPAIR: &str =
+    "This presenter was built without the models of an app's own game. Install it again with the `surface-models` Cargo feature.";
+
 pub const REFUSAL: &str = "This Linux window has no app surface. An app has none with an account, live activities, build facts, signed updates, server regions or a game that Exact provides. Leave the canvas out of the Linux entry.";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +28,10 @@ pub struct Surfaces {
     pub names: BTreeSet<String>,
     /// The digest of [`FILE`], which the build fills in.
     pub sha256: String,
+    /// Whether the page loads or unloads a model of a game. The build clears it if no such call
+    /// runs on Linux.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub models: bool,
 }
 
 fn digest(file: &Path) -> Result<String, String> {
@@ -42,6 +51,7 @@ impl Surfaces {
         (!names.is_empty() && !plan.surfaces.is_empty()).then(|| Self {
             names,
             sha256: String::new(),
+            models: plan.sources.iter().any(|s| loads(plan.str(s.name))),
         })
     }
 
@@ -63,10 +73,24 @@ impl Surfaces {
     }
 }
 
-/// Whether a window with the app's canvases supplies `source`: the record of a canvas, and the answer
-/// that this host has no motion sensor.
+/// Whether a window with the app's canvases supplies `source`: the record of a canvas, the models of
+/// its game, and the answer that this host has no motion sensor.
 pub(super) fn answers(source: &str) -> bool {
-    matches!(source, "exactSurface" | exact_plan::PERMISSION_SEND)
+    matches!(source, "exactSurface" | exact_plan::PERMISSION_SEND) || loads(source)
+}
+
+fn loads(source: &str) -> bool {
+    matches!(
+        source,
+        exact_plan::LOAD_MODEL_SEND | exact_plan::UNLOAD_MODEL_SEND
+    )
+}
+
+/// Whether the page loads or unloads the models of a game that the app brings.
+pub fn models(app: &App) -> bool {
+    app.surfaces
+        .as_ref()
+        .is_some_and(|surfaces| surfaces.models)
 }
 
 pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
@@ -85,6 +109,7 @@ pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
             return Err(match source {
                 "exactSurface" if p.surfaces.is_empty() => "exactSurface() reads what a canvas of the app publishes, and the Linux entry has no canvas. Add the canvas, or leave exactSurface() out.",
                 "exactSurface" => "exactSurface() reads what a canvas of the app publishes. Name the canvas's Rust type under \"surfaces\", or its game under \"worlds\", in app.json.",
+                source if loads(source) => "loadModel() and unloadModel() ask for a game on a canvas of the app. Name the game under \"worlds\" in app.json.",
                 _ => "requestPermission() asks for a game on a canvas of the app. Name the game under \"worlds\" in app.json.",
             }
             .into());
@@ -113,6 +138,9 @@ pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
     }
     if cfg!(not(feature = "surfaces")) {
         return Err(REPAIR.into());
+    }
+    if cfg!(not(feature = "surface-models")) && surfaces.models {
+        return Err(MODELS_REPAIR.into());
     }
     for node in p
         .nodes

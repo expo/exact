@@ -290,7 +290,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(feature = "videos")]
         let mut fence = video::Fence::default();
         #[cfg(feature = "surfaces")]
-        let mut drawn = surface::Told::default();
+        let mut drawn = surface::Told::new(&ends);
         let mut edit = 0;
         let mut previous = None;
         let mut activated = false;
@@ -926,7 +926,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 pending = Some((staged, sizes, outcomes, palette, next));
             }
             #[cfg(feature = "surfaces")]
-            if let Some(frame) = drawn.turn(host, palette, !can_stage && pending.is_some()) {
+            if let Some(frame) = drawn.turn(host, palette, !can_stage && pending.is_some())? {
                 if frames.unbounded_send(Ok(frame)).is_err() {
                     return Ok(());
                 }
@@ -1028,8 +1028,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 #[cfg(feature = "surfaces")]
-                Action::Drawn(_) => {
-                    host.input(action)?;
+                Action::Drawn(event) => {
+                    drawn.hear(host, event)?;
                     continue;
                 }
                 #[cfg(all(feature = "videos", feature = "account"))]
