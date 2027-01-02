@@ -757,7 +757,39 @@ To [follow a conversation](typescript.md#share-typescript-state-across-calls), r
 
 Use `exact:http` for complete HTTP responses and [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives) for a chat reply that grows as it arrives. Account actors cannot call `local/storage` or import `exact:secrets`. With or without an actor, `app.ts` in an account app cannot import `exact:app` or `exact:table`, so [call compiled sources from Contract](compiled-app-code.md#call-compiled-code-from-contract-and-typescript). If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
 
-Run `exact test` without a target to try an async iterator in an account collection’s `dataActor`. A simulated sign-out or a change of subject discards the actor’s shared state. For a [stream from a module](typescript.md#wait-for-a-promise), supply frames with `answer events`. Apple targets still refuse that import alongside a collection.
+Run `exact test` without a target to try an async iterator in an account collection’s `dataActor`. A simulated sign-out or a change of subject discards the actor’s shared state. For a [stream from a module](typescript.md#wait-for-a-promise), supply frames with `answer events`. In an iOS or macOS account collection, read a Swift module stream directly in Contract. Importing it in `app.ts` is still unsupported.
+
+For example, list `"local/recorder"` in `packages` in `app.json` and declare the stream in `modules/recorder/module.contract`.
+
+```text
+module:
+  stream titles: string lossless(2)
+```
+
+Add this provider in `modules/recorder/apple/Recorder.swift` for both hosts.
+
+```swift
+import ExactAppModules
+import struct ExactModules.CallContext
+
+final class RecorderModule: ExactModule {
+  func titles(context: CallContext) -> AsyncThrowingStream<String, Error> {
+    AsyncThrowingStream { reader in
+      reader.yield("Reading")
+      reader.finish()
+    }
+  }
+}
+```
+
+Add `use titles from "local/recorder"` at the top of `app.contract`. In the component that reads the account, gate the reader on sign-in and show `text caption` in the view.
+
+```text
+derive signedIn = account.state == "signed-in"
+resource caption = titles() when signedIn as shape string else empty()
+```
+
+Each window starts its own reader. Closing the window or turning off the gate cancels that reader. Windows sharing an account partition share the login. Signing out or changing the login cancels all readers for the previous login and discards late values.
 
 For files, run `exact module install storage` and add `storage.files` to
 `grants`. Call `local/storage` from `app.ts` while signed in. On this iOS

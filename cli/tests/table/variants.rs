@@ -684,7 +684,7 @@ fn ios_check_and_plan(dir: &Scratch, refusal: Option<&str>) {
 }
 
 #[test]
-fn ios_account_refuses_a_direct_module_stream_by_name() {
+fn ios_account_accepts_a_direct_module_stream() {
     let dir = ios_stream_app();
     let page = dir.0.join("app.contract");
     let source = std::fs::read_to_string(&page).unwrap()
@@ -702,7 +702,7 @@ fn ios_account_refuses_a_direct_module_stream_by_name() {
         "scopes":["openid","profile"], "callback":"org.example.notes:/oauth", "secret":"auth.access_token"
     });
     std::fs::write(manifest, app.to_string()).unwrap();
-    ios_check_and_plan(&dir, Some("titles"));
+    ios_check_and_plan(&dir, None);
 }
 
 #[test]

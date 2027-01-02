@@ -269,6 +269,11 @@ pub(crate) mod modules {
             let mount = self.mount;
             self.origin().modules(mount)
         }
+
+        fn provider(&mut self, ticket: u64) -> Option<&mut dyn Modules> {
+            let mount = self.mount;
+            self.modules().filter(|m| m.owns(mount, ticket))
+        }
     }
 
     entry!(exact_account_view_registration(v, len: &mut usize) -> *const u8 {
@@ -301,11 +306,11 @@ pub(crate) mod modules {
     });
 
     entry!(exact_origin_modules_live(v, ticket: u64) -> bool {
-        v.modules().is_some_and(|m| m.perform(ticket, Operation::Live))
+        v.provider(ticket).is_some_and(|m| m.perform(ticket, Operation::Live))
     });
 
     entry!(exact_origin_modules_issuer(v, ticket: u64, len: &mut usize) -> *const u8 {
-        let name = v.modules().and_then(|m| m.issuer(ticket)).unwrap_or_default();
+        let name = v.provider(ticket).and_then(|m| m.issuer(ticket)).unwrap_or_default();
         v.output = name.as_bytes().to_vec();
         *len = v.output.len();
         v.output.as_ptr()
@@ -313,17 +318,17 @@ pub(crate) mod modules {
 
     #[cfg(not(exact_host_appkit))]
     entry!(exact_origin_modules_retire(v, ticket: u64) -> bool {
-        v.modules().is_some_and(|m| m.perform(ticket, Operation::Retire))
+        v.provider(ticket).is_some_and(|m| m.perform(ticket, Operation::Retire))
     });
 
     entry!(exact_origin_modules_publish(v, ticket: u64, bytes: *const u8, len: usize, take: &mut bool) -> bool {
-        *take = !bytes.is_null() && v.modules().is_some_and(|m| m.perform(ticket, Operation::Sample(slice::from_raw_parts(bytes, len))));
+        *take = !bytes.is_null() && v.provider(ticket).is_some_and(|m| m.perform(ticket, Operation::Sample(slice::from_raw_parts(bytes, len))));
         *take
     });
 
     entry!(exact_origin_modules_reply(v, ticket: u64, success: bool, bytes: *const u8, len: usize) -> bool {
         let body = if bytes.is_null() { &[] } else { slice::from_raw_parts(bytes, len) };
-        v.modules().is_some_and(|m| m.perform(ticket, Operation::Reply(success, body)))
+        v.provider(ticket).is_some_and(|m| m.perform(ticket, Operation::Reply(success, body)))
     });
 }
 

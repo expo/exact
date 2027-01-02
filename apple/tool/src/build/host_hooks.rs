@@ -693,7 +693,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("extension SearchEvents { @inline(__always) func syncSearchScopes(_: SessionView, _: UISearchBar, _: Snapshot, _: ExactSceneChromeItem?) {} }\n");
         }
         window_hooks::emit_owner_hooks(out, self);
-        if self.local_collection && self.app_modules {
+        if collection && self.app_modules {
             crate::build::native_views::calls::collection_aliases(out);
             out.push_str("let exact_app_modules_retire = exact_origin_modules_retire\n");
         }
@@ -1166,4 +1166,25 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         resident: true,
         ..view()
     }));
+}
+
+#[test]
+fn account_streams_bind_the_collection_provider_without_incoming_calls() {
+    for app_modules in [false, true] {
+        let mut links = String::new();
+        SwiftHooks {
+            account_view: true,
+            app_modules,
+            ..Default::default()
+        }
+        .emit_host_hooks(&mut links);
+        for op in ["take", "live", "issuer", "publish", "reply", "retire"] {
+            let alias = format!("let exact_app_modules_{op} = exact_origin_modules_{op}");
+            assert_eq!(
+                links.matches(&alias).count(),
+                usize::from(app_modules),
+                "{op}"
+            );
+        }
+    }
 }

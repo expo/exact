@@ -216,14 +216,8 @@ pub(super) fn select_collection(
         return Err(refusal(source, origin.range, format!("{why} {remedy}")));
     }
     if let Some(account) = account {
-        if let Some(row) = super::native_views::local::calls(&plan.0).find(|row| row.live) {
-            return Err(refusal(source, origin.range, format!(
-                "An iOS account collection cannot read the stream `{}` from `{}`. Use a device collection or remove the stream.",
-                plan.0.str(row.declared), plan.0.str(row.package)
-            )));
-        }
         origin.account = Some(account.record);
-        if !incoming && super::native_views::local::has_calls(&plan.0) {
+        if !incoming && super::native_views::local::calls(&plan.0).any(|row| !row.live) {
             check_files(&plan.0, plan.1.compiled_app_root())
                 .map_err(|why| refusal(source, origin.range.clone(), why))?;
             origin.account_files = true;

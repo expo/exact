@@ -133,6 +133,7 @@ pub(crate) enum Operation<'a> {
 }
 
 pub(crate) trait Modules {
+    fn owns(&self, mount: u64, id: u64) -> bool;
     fn registration(&mut self) -> Result<String, Unheld>;
     /// What the window that shows `mount` starts and cancels. `activated` allows the calls that
     /// a press has just made there.
@@ -144,6 +145,13 @@ pub(crate) trait Modules {
 impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
     for AccountOrigin<B, D, W>
 {
+    fn owns(&self, mount: u64, id: u64) -> bool {
+        self.providers
+            .live
+            .get(&id)
+            .is_some_and(|request| W::window(&W::asked(&request.cap)) == self.window_of(mount))
+    }
+
     fn registration(&mut self) -> Result<String, Unheld> {
         self.door.as_mut().ok_or(Unheld::Moved)?.call_registration()
     }

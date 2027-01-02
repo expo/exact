@@ -145,7 +145,7 @@ pub fn has_calls(plan: &Plan) -> bool {
 pub fn runs_beside_collection(plan: &Plan) -> bool {
     calls(plan).all(|row| {
         let package = local::provider_interface(plan.str(row.package));
-        package == local::login_item::PACKAGE_ID
+        row.live || package == local::login_item::PACKAGE_ID
     })
 }
 

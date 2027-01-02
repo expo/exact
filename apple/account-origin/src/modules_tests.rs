@@ -354,3 +354,136 @@ fn check_view_control(test_id: &str, send: impl FnOnce(*mut c_void, &exact_scene
     }
     assert_eq!(started.len(), 1);
 }
+
+fn stream_world(target: &str) -> World {
+    let mut world = World::local();
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("modules/recorder");
+    std::fs::create_dir_all(package.join(target)).unwrap();
+    std::fs::write(package.join(target).join("Recorder.swift"), "").unwrap();
+    std::fs::write(
+        package.join("module.contract"),
+        "module:\n  stream titles: string lossless(2)\n",
+    )
+    .unwrap();
+    let entry = dir.path().join("app.contract");
+    let source = support::source(world.port, true)
+        .replace(
+            "  action typeDraft(v: string):",
+            r#"  state reading = true
+  resource caption = titles() when signedIn && reading as shape string else empty()
+  action stop:
+    reading = false
+  action typeDraft(v: string):"#,
+        )
+        .replace(
+            "      if failed(account):",
+            r#"      text caption
+      button "Stop" press=stop testId="stop"
+      if failed(account):"#,
+        );
+    std::fs::write(
+        &entry,
+        format!("use titles from \"local/recorder\"\n{source}"),
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(support::root().join("apps/notes/release/app.json"))
+        .unwrap()
+        .replace(":8787", &format!(":{}", world.port));
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["packages"] = serde_json::json!(["local/recorder"]);
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    let contract::PortCompiled::Collection(app) =
+        contract::compile_path_ported_for_target(&entry, target).unwrap()
+    else {
+        panic!("the notes are a collection")
+    };
+    world.app = app;
+    world
+}
+
+fn sample(app: &mut App, window: u64, ticket: u64, value: &str) -> bool {
+    use crate::view::modules::exact_origin_modules_publish;
+    let body = serde_json::to_vec(value).unwrap();
+    let view = app.view(window);
+    let mut taken = false;
+    // The view borrows the live origin for this call only.
+    unsafe {
+        exact_origin_modules_publish(view, ticket, body.as_ptr(), body.len(), &mut taken);
+        exact_account_view_free(view);
+    }
+    taken
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fault {
+    None,
+    WaitForBoth,
+    IgnoreStop,
+    ReuseTicket,
+}
+
+fn read_titles(world: &World, fault: Fault) -> Result<(), Fault> {
+    let mut app = App::launch(world);
+    let mut former = None;
+    for subject in ["acct-a", "acct-b"] {
+        app.carrier.pick(subject);
+        app.press(A, "sign-in");
+        let slow = app.begun(A, "titles", false);
+        let fast = app.begun(B, "titles", false);
+        assert!(!sample(&mut app, A, fast, "wrong window"));
+        if let Some(old) = former {
+            let ticket = if fault == Fault::ReuseTicket {
+                fast
+            } else {
+                old
+            };
+            if sample(&mut app, B, ticket, "previous login") {
+                return Err(Fault::ReuseTicket);
+            }
+        }
+        // The other provider has yet to produce its first sample.
+        for value in ["first", "second", subject] {
+            if fault != Fault::WaitForBoth {
+                assert!(sample(&mut app, B, fast, value));
+            }
+            app.settle();
+            if app.engine(B).resource("caption").unwrap().as_str() != Some(value) {
+                return Err(Fault::WaitForBoth);
+            }
+        }
+        assert!(!app.engine(A).engine().resource_is_current("caption"));
+        if fault != Fault::IgnoreStop {
+            app.press(A, "stop");
+        }
+        if !matches!(app.origin.take(app.views[&A], &[]).as_slice(), [Notice::Cancel(id)] if *id == slow)
+        {
+            return Err(Fault::IgnoreStop);
+        }
+        assert!(!sample(&mut app, A, slow, "late"));
+        app.close(A);
+        assert!(sample(&mut app, B, fast, "still reading"));
+        app.open(A);
+        app.settle();
+        let reopened = app.begun(A, "titles", false);
+        app.close(A);
+        assert!(!app.origin.perform(reopened, Operation::Live));
+        app.press(B, "sign-out");
+        assert!(!sample(&mut app, B, fast, "late"));
+        former = Some(fast);
+        app.open(A);
+        app.settle();
+    }
+    Ok(())
+}
+
+#[test]
+fn package_streams_follow_the_window_reader_and_login() {
+    for target in ["ios", "macos"] {
+        let world = stream_world(target);
+        read_titles(&world, Fault::None).unwrap();
+        for fault in [Fault::WaitForBoth, Fault::IgnoreStop, Fault::ReuseTicket] {
+            assert_eq!(read_titles(&stream_world(target), fault), Err(fault));
+        }
+    }
+}
