@@ -327,6 +327,14 @@ fn features(
     };
     let assets = stage.join("assets");
     let mut sources = files(modules)?;
+    // Both modules accept a bundled name at run time, including one the plan never mentions.
+    if linked.contains(exact_delivery::ANDROID_PICTURES) {
+        for (source, reader) in [("MapLayers.kt", "maps"), ("WriteImage.kt", "clipboard")] {
+            if sources.contains_key(source) {
+                linked.insert(format!("{}{reader}", exact_delivery::ANDROID_APK_PICTURES));
+            }
+        }
+    }
     let merged = stage.join("kotlin-aars/AndroidManifest.xml");
     if merged.is_file() {
         sources.insert("AndroidManifest.xml".into(), merged);
