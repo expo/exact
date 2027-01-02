@@ -2,11 +2,13 @@
 //! file is, scoped through its own `use` lines with every member of the
 //! component bound, and spliced into the component at its line.
 
+use super::platform::{Line, Selected};
 use super::{name_error, Loader};
-use crate::resolve::{resolve_reading_in, ResolveInputs};
+use crate::platform_files::{PlatformMembers, Versions};
+use crate::resolve::{Origin, Resolved};
 use crate::{CompileError, RelatedLocation};
-use contract_syntax::members::{declared, splice_line};
-use contract_syntax::{File, Span};
+use contract_syntax::members::{declared, splice_line, MembersLine};
+use contract_syntax::{Component, File, Param, Span};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
@@ -37,12 +39,12 @@ impl Loader<'_, '_> {
         index: usize,
     ) -> Result<(), Vec<CompileError>> {
         let components = &self.units[index].file.components;
-        let lines: Vec<(usize, usize, String, Span)> = components
+        let lines: Vec<(usize, usize, MembersLine)> = components
             .iter()
             .enumerate()
             .flat_map(|(c, component)| {
                 let lines = component.members.lines.iter().enumerate();
-                lines.map(move |(l, line)| (c, l, line.path.clone(), line.span))
+                lines.map(move |(l, line)| (c, l, line.clone()))
             })
             .collect();
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -56,42 +58,31 @@ impl Loader<'_, '_> {
     }
 
     /// Load the file a `members` line of unit `index` names: the listing
-    /// component's index, the line's index among its, its path and span.
+    /// component's index, the line's index among its, and the line.
     fn link_part(
         &mut self,
         dir: &Path,
-        from: &crate::resolve::Origin,
+        from: &Origin,
         index: usize,
-        (component, line, written, span): (usize, usize, String, Span),
+        (component, line, written): (usize, usize, MembersLine),
     ) -> Result<(), Vec<CompileError>> {
-        let described = format!("`members \"{written}\"`");
-        let relative = written.starts_with("./") || written.starts_with("../");
-        if !relative || !written.ends_with(".contract") {
+        let named = Line::of_members(&written);
+        let (described, span) = (named.described.clone(), named.span);
+        let relative = written.path.starts_with("./") || written.path.starts_with("../");
+        if !relative || !written.path.ends_with(".contract") {
             let message = format!(
                 "{described}: a members file is a `.contract` file named by a relative path, \
                  `./` or `../`"
             );
             return Err(vec![name_error("contract-use-path", message, span)]);
         }
-        let mut unreadable = None;
-        let resolved = resolve_reading_in(
-            ResolveInputs {
-                policy: self.cx.policy.as_mut(),
-                contract_overlays: Some(&self.cx.contract_overlays),
-            },
-            &written,
-            dir,
-            from,
-            self.app_root,
-            &mut self.sources.consulted,
-            self.declaration_files.boundary.is_some(),
-            &mut unreadable,
-        )
-        .map_err(|(id, message)| {
-            let error = name_error(id, format!("{described}: {message}"), span);
-            self.reference_error(error, from, unreadable)
-        })?;
-        let step = crate::module_targets::PackageStep::source(&written);
+        let Selected {
+            resolved,
+            specifier,
+            interface,
+        } = self.select(named, dir, from)?;
+        let named = interface.as_ref().unwrap_or(&resolved).key.clone();
+        let step = crate::module_targets::PackageStep::source(&specifier);
         let unit = self.load_resolved(resolved, step, &described, span)?;
         let part = Part {
             component,
@@ -99,7 +90,78 @@ impl Loader<'_, '_> {
             unit,
         };
         self.units[index].parts.push(part);
-        Ok(())
+        if written.by_platform {
+            let line = PlatformMembers {
+                host: (index, component),
+                named,
+                target: self.cx.page_target.clone(),
+                read: self.shown(unit),
+                versions: Versions {
+                    path: written.path.clone(),
+                    dir: dir.to_path_buf(),
+                    from: from.clone(),
+                    app_root: self.app_root.to_path_buf(),
+                    bounded: self.declaration_files.boundary.is_some(),
+                    policy: self.cx.policy.clone(),
+                    overlays: self.cx.contract_overlays.clone(),
+                    read: self.sources.paths[unit].clone(),
+                },
+                declared: HashSet::new(),
+                places: Vec::new(),
+                readers: Vec::new(),
+                below: None,
+            };
+            self.sources.platform_members.push(line);
+        }
+        match interface {
+            Some(interface) => self.check_members(&written, unit, &interface),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuse a member that the target's file, `unit`, and the file that `line` names declare so
+    /// differently that the component cannot use both alike: as an action and as a value, or as
+    /// actions with other parameters.
+    fn check_members(
+        &mut self,
+        line: &MembersLine,
+        unit: usize,
+        interface: &Resolved,
+    ) -> Result<(), Vec<CompileError>> {
+        // A file that did not parse whole already has its refusals.
+        if !self.refused.errors.is_empty() {
+            return Ok(());
+        }
+        let expected = self.parse_interface(&Line::of_members(line), interface)?;
+        let (Some(want), Some(have)) = (&expected.members, &self.units[unit].file.members) else {
+            return Ok(());
+        };
+        let shown = self.shown(unit);
+        let wanted: HashMap<_, _> = (declared(want))
+            .map(|(name, _, span)| (name, span))
+            .collect();
+        let mut errors = Vec::new();
+        for (name, _, span) in declared(have) {
+            let Some(at) = wanted.get(name).filter(|_| !alike(have, want, name)) else {
+                continue;
+            };
+            let (have, want) = (member(have, name), member(want, name));
+            let message = format!(
+                "`{shown}` declares {have}, and `{}` declares {want}: declare it alike in both files, or rename one",
+                line.path
+            );
+            let mut error = name_error("contract-members-interface", message, span);
+            error.related = Box::new([RelatedLocation {
+                span: *at,
+                file: Some(interface.key.clone()),
+                note: format!("the `{name}` that other targets read"),
+            }]);
+            errors.push(error);
+        }
+        match errors.is_empty() {
+            true => Ok(()),
+            false => Err(errors),
+        }
     }
 
     /// Every component's members files, by the listing unit and component.
@@ -162,11 +224,20 @@ impl Loader<'_, '_> {
         for (index, unit) in self.units.iter().enumerate() {
             if let Some(block) = &unit.file.members {
                 if !listed.contains_key(&index) {
-                    let message = format!(
-                        "no `members \"…\"` line in `{}` lists this file, so its members \
-                         belong to no component: list it in the component's body",
-                        block.name
-                    );
+                    let lines = &self.sources.platform_members;
+                    let replaced = lines.iter().find(|l| l.named == self.sources.paths[index]);
+                    let message = match replaced {
+                        Some(line) => format!(
+                            "a `use` line reads this file, and the `members` line of `{}` reads \
+                             `{}` in its place: end the `use` line with `by platform` too",
+                            block.name, line.read
+                        ),
+                        None => format!(
+                            "no `members \"…\"` line in `{}` lists this file, so its members \
+                             belong to no component: list it in the component's body",
+                            block.name
+                        ),
+                    };
                     errors.push(name_error("contract-members-unlisted", message, block.span));
                 }
             }
@@ -177,8 +248,38 @@ impl Loader<'_, '_> {
         for ((host, component), parts) in self.hosts() {
             self.share_members(host, component, &parts)
                 .map_err(|e| vec![e])?;
+            self.place_platform_members((host, component), &parts);
         }
         Ok(())
+    }
+
+    /// Tell each `members … by platform` line of the component what it has on this target and where
+    /// its parts are.
+    fn place_platform_members(&mut self, host: (usize, usize), parts: &[Part]) {
+        let mut lines = self.sources.platform_members.iter_mut();
+        if !lines.any(|line| line.host == host) {
+            return;
+        }
+        let file = &self.units[host.0].file;
+        let own = &file.components[host.1];
+        let first = own.span.line;
+        let below = file.components.iter().map(|c| c.span.line);
+        let end = below.filter(|line| *line > first).min();
+        let mut places = vec![(host.0 as u32, first, end.unwrap_or(u32::MAX))];
+        let mut names: HashSet<String> = HashSet::new();
+        names.extend(declared(own).map(|(name, ..)| name.to_owned()));
+        for part in parts {
+            places.push((part.unit as u32, 0, u32::MAX));
+            if let Some(block) = &self.units[part.unit].file.members {
+                names.extend(declared(block).map(|(name, ..)| name.to_owned()));
+            }
+        }
+        for line in &mut self.sources.platform_members {
+            if line.host == host {
+                line.declared.clone_from(&names);
+                line.places.clone_from(&places);
+            }
+        }
     }
 
     /// Give a component and each of its members blocks the names the others
@@ -347,6 +448,36 @@ impl Loader<'_, '_> {
             }
         }
     }
+}
+
+/// Whether the other files of a component can use its member `name` alike in `have` and in `want`.
+/// The check of each target infers the type of a parameter that has none.
+fn alike(have: &Component, want: &Component, name: &str) -> bool {
+    let action = |c: &Component| c.actions.iter().position(|a| a.name == name);
+    match (action(have), action(want)) {
+        (Some(h), Some(w)) => {
+            let (have, want) = (&have.actions[h].params, &want.actions[w].params);
+            let differ = |(h, w): (&Param, &Param)| match (&h.ty, &w.ty) {
+                (Some(h), Some(w)) => h.to_string() != w.to_string(),
+                _ => false,
+            };
+            have.len() == want.len() && !have.iter().zip(want).any(differ)
+        }
+        (have, want) => have.is_some() == want.is_some(),
+    }
+}
+
+/// The member `name` as a refusal names it.
+fn member(c: &Component, name: &str) -> String {
+    let Some(action) = c.actions.iter().find(|a| a.name == name) else {
+        return format!("the value `{name}`");
+    };
+    let types = action.params.iter().map(|p| match &p.ty {
+        Some(ty) => ty.to_string(),
+        None => p.name.clone(),
+    });
+    let types: Vec<_> = types.collect();
+    format!("the action `{name}({})`", types.join(", "))
 }
 
 /// Refuse a members line or block in a source text compiled with no path

@@ -95,9 +95,9 @@ fn check_scoped(
     Err(error)
 }
 
-/// Load the app around the file `key` with `text` in its place. `None` if there
-/// is no such app, or it does not use the file. The number is the source id of
-/// the file in the app.
+/// Load the app around the file `key` with `text` in its place, for a target that reads it where a
+/// `by platform` line chooses it. `None` if there is no such app, or it does not use the file. The
+/// number is the source id of the file in the app.
 pub(crate) fn load_in_app(
     cx: &mut CompileCx<'_>,
     key: &Path,
@@ -110,9 +110,18 @@ pub(crate) fn load_in_app(
     let root = app.parent()?;
     let entry = sources::read_entry_source(cx, root, &app).ok()?;
     cx.contract_overlays.insert(key.into(), text.into());
-    let mut refused = sources::Refused::default();
-    let (loaded, sources) =
-        sources::load_partial_with_sources(cx, &app, &entry.text, root, &mut refused, None);
-    let id = sources.paths().iter().position(|path| path == key)?;
-    Some(refused.join(loaded).map(|file| (file, id as u32)))
+    let given = cx.page_target.clone();
+    let readers = crate::platform_readers(key).map(|target| Some(target.to_owned()));
+    let found = std::iter::once(given.clone())
+        .chain(readers)
+        .find_map(|target| {
+            cx.page_target = target;
+            let mut refused = sources::Refused::default();
+            let (loaded, sources) =
+                sources::load_partial_with_sources(cx, &app, &entry.text, root, &mut refused, None);
+            let id = sources.paths().iter().position(|path| path == key)?;
+            Some(refused.join(loaded).map(|file| (file, id as u32)))
+        });
+    cx.page_target = given;
+    found
 }
