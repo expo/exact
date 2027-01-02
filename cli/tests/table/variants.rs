@@ -677,7 +677,8 @@ fn ios_check_and_plan(dir: &Scratch, refusal: Option<&str>) {
         if let Some(name) = refusal {
             assert!(out.to_string().contains(name), "{args:?} {name}: {out}");
         } else {
-            assert!(!out.to_string().contains("module.local/recorder"), "{out}");
+            let bundle = &out["result"]["bundle_requirements"]["org.example.notes"];
+            assert_eq!(bundle["grants"], json!([]), "{out}");
         }
     }
 }
