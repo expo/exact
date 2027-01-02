@@ -55,13 +55,17 @@ async fn moves(window: &Window, saves: bool) {
     assert_eq!(opacity(window, "Fades"), 1.);
     button(window, "Leave").emit_clicked();
     let (mut fades, mut pulses) = (0, Vec::new());
-    until("the end of the transition", || {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
         let now = opacity(window, "Fades");
+        if now == 0. {
+            break;
+        }
+        assert!(Instant::now() < end, "the box still shows at {now}");
         fades += usize::from((0.2..0.8).contains(&now));
         pulses.push(opacity(window, "Pulses"));
-        (now == 0.).then_some(())
-    })
-    .await;
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
     assert!(fades > 2, "the box jumped to its end");
     let within = pulses.iter().filter(|now| (0.25..0.75).contains(*now));
     assert!(within.count() > 2, "{pulses:?}");
