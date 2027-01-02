@@ -1216,6 +1216,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 next.observed_offset = (next.offset + leading).max(0.);
                 next.reach_goal(&index, height);
             }
+            if let (StartEdge::Waiting(moved), Some(port)) = (&mut next.start_edge, old.port) {
+                *moved += (height - port.0).max(0.);
+            }
             next.port = Some((height, width, body));
             next.retain_rows = old.port == next.port
                 && if region.uikit {
@@ -1357,7 +1360,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         FeedbackChange::Windows(changes, _) => changes.edited_list(id),
                     };
                     let stands = report && confirmed && step == 0. && list.stands_as(old);
-                    let handles = (handles_start, handles_end, offset < old.offset + before.0);
+                    let travel = offset - old.offset - before.0;
+                    let handles = (handles_start, handles_end, travel);
                     let feedback = list.feedback(height, before, stands, bands, handles, marks)?;
                     let mut journal = core::mem::take(&mut image.turn.journal);
                     if let Some(columns) = state.columns::<SELECT>() {

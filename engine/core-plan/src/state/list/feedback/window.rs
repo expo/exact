@@ -530,7 +530,7 @@ impl List {
         before: (f64, f64),
         stands: bool,
         bands: [Range<usize>; 4],
-        (handles_start, handles_end, toward_start): (bool, bool, bool),
+        (handles_start, handles_end, travel): (bool, bool, f64),
         marks: [f32; 2],
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
@@ -564,21 +564,28 @@ impl List {
                 !rows.is_empty() && rows.end == index.len()
             };
             let settled = measured && !self.stepping_back();
-            if settled && !start {
-                self.start_edge = StartEdge::Waiting;
-            } else if handles_start
-                && toward_start
-                && self.offset < limit
-                && self.start_edge == StartEdge::Waiting
-            {
-                // A smaller range can move the reader back to its limit without a scroll.
-                self.start_edge = StartEdge::Ready;
+            let waiting = matches!(self.start_edge, StartEdge::Waiting(_));
+            if settled && !start && (handles_start || !waiting) {
+                self.start_edge = StartEdge::Waiting(0.);
+            } else if let (true, StartEdge::Waiting(moved)) = (handles_start, self.start_edge) {
+                // A host rounds a placement to its pixels, and a smaller range can move the
+                // reader back to its limit. Neither is a scroll.
+                let moved = if self.offset > limit - 1. {
+                    0.
+                } else {
+                    (moved + travel).min(0.)
+                };
+                self.start_edge = if moved <= -1. {
+                    StartEdge::Ready
+                } else {
+                    StartEdge::Waiting(moved)
+                };
             }
             self.edge_armed |= settled && !end;
             if handles_start
                 && start
                 && (self.start_edge == StartEdge::Ready
-                    || self.start_edge == StartEdge::Waiting && measured && maximum == 0.)
+                    || self.start_edge != StartEdge::Fired && measured && maximum < 1.)
             {
                 self.start_edge = StartEdge::Fired;
                 edge = Some(EventKind::Reachstart);
@@ -685,7 +692,7 @@ fn fixed_views_must_intersect_even_in_deep_padding() {
     let edges = [99., 100., 224., 3247., 3246., 3116., 3117.].map(|at| {
         list.offset = at - before.0;
         let bands = core::array::from_fn(|_| 0..0);
-        list.feedback(90., before, true, bands, (true, true, true), marks)
+        list.feedback(90., before, true, bands, (true, true, -1.), marks)
             .unwrap()
             .edge
     });

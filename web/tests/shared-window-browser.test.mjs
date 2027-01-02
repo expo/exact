@@ -960,3 +960,38 @@ published('reachstart tracks a followed end within one band', 'follow-start', `c
   await settle(page);
   expect(await text(page, 'starts')).toBe('1');
 });
+
+published('a key and a taller port in one frame are no travel toward the start', 'composer-start', `component App:
+  state draft = ""
+  state starts = 0
+  action edit(value: string):
+    draft = value
+  action earlier:
+    starts = starts + 1
+  view:
+    column:
+      input aria-label="Draft" testId="draft" value=draft input=edit
+      text starts testId="starts"
+      list testId="rows" height=133 listStyle="none" virtualized=true estimated-item-height=100 reach-margin="2500px" scroll-start="end" scrollFollowEnd=true reachstart=earlier:
+        for i in range(23) key=i:
+          view height=100
+`, '/', async page => {
+  await settle(page);
+  const rows = page.getByTestId('rows');
+  await rows.evaluate(n => {
+    n.style.height = '143px';
+    document.querySelector('[data-testid=draft]').dispatchEvent(new Event('input', {bubbles: true}));
+  });
+  await settle(page);
+  expect(await rows.evaluate(n => n.scrollTop)).toBe(2157);
+  expect(await text(page, 'starts')).toBe('0');
+  // Each step comes after the frame's scroll events and before its band.
+  await rows.evaluate(async n => {
+    for (let i = 0; i < 4; i++) {
+      await new Promise(requestAnimationFrame);
+      n.scrollTop -= 3;
+    }
+  });
+  await settle(page);
+  expect(await text(page, 'starts')).toBe('1');
+});

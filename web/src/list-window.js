@@ -28,12 +28,7 @@ function windowRows(node,row){
       // during ResizeObserver delivery can invalidate that same delivery.
       const y=port===node?port.scrollTop/*padded{*/-(state.inset??0)/*}else{*//*}padded*/:scrollY;
       const h=port.clientHeight||innerHeight;
-      /*start{*/if(node._startQueue){
-        // A fractional step can still be at the rounded limit. Only a shrinking range can clamp it.
-        const at=port.scrollTop,extent=port.scrollHeight;
-        if(at<state.startAt&&h===state.height&&(extent>=state.startExtent||at<extent-h-1))state.towardStart=true;
-        state.startAt=at;
-      }
+      /*start{*/if(node._startQueue)windowTravel(state);
       /*}else{*//*}start*/if(h&&state.rows&&Math.abs(y-state.offset)>h*0.35){
         if(state.frame){cancelAnimationFrame(state.frame);state.frame=0;}
         run();
@@ -243,7 +238,15 @@ function windowSlotStyle(top,slot){
     ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1/*section-gaps{*/,...(i+1===state.next.length&&{'data-section-end':''})/*}else{*//*}section-gaps*/}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*//*widgets{*/})/*}else{*//*}widgets*/,
     style:windowSlotStyle(state.offsetAt(/*patch-items{*//*proven{*/position/*}else{*/i/*}proven*//*}else{*/i/*}patch-items*/))},/*either-items{*/...(state.patchItems?{/*}else{*//*}either-items*//*patch-items{*/windowItem:row/*}else{*//*}patch-items*//*either-items{*/}:{/*}else{*//*}either-items*//*literal-items{*/children:[/*lazy{*/windowResolve(null,row)/*}else{*/row/*}lazy*/]/*}else{*//*}literal-items*//*either-items{*/})/*}else{*//*}either-items*/};
 }
-function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measured{*/,placing/*}else{*//*}measured*/){
+/*start{*/// Notes a scroll toward the start. A taller port or a shorter range can clamp the offset to its limit without one.
+function windowTravel(state){
+  const {port}=state,at=port.scrollTop,h=port.clientHeight||innerHeight,extent=port.scrollHeight;
+  const grown=Math.max(0,h-state.height);
+  // A fractional step can still be at the rounded limit.
+  if(at<state.startAt-grown&&(!grown&&extent>=state.startExtent||at<extent-h-1))state.towardStart=true;
+  state.startAt=at;
+}
+/*}else{*//*}start*/function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measured{*/,placing/*}else{*//*}measured*/){
   /*held-rows{*/if(state.refused)windowRows(node,state.refused);/*}else{*//*}held-rows*/
   const {rail,port,slots,next:rows,rowAt,offsetAt}=state;
   if(!node.isConnected/*keep{*/&&!state.requestPins/*}else{*//*}keep*/)return;
@@ -257,7 +260,9 @@ function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measur
     return state.queue();
   }
   state.at=scrollY;/*}else{*//*}presented*//*}else{*//*}covered*/
-  const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=/*loose{*/(state.slip||0)+(/*}else{*//*}loose*/state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0/*loose{*/)/*}else{*//*}loose*/;/*marks{*/if(state.before)state.inset+=parseFloat(getComputedStyle(state.before).height)||0;/*}else{*//*}marks*//*}else{*//*}padded*/
+  /*start{*/// A scroll in this frame has no event yet. Read it before this band places the list.
+  if(node._startQueue)windowTravel(state);
+  /*}else{*//*}start*/const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=/*loose{*/(state.slip||0)+(/*}else{*//*}loose*/state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0/*loose{*/)/*}else{*//*}loose*/;/*marks{*/if(state.before)state.inset+=parseFloat(getComputedStyle(state.before).height)||0;/*}else{*//*}marks*//*}else{*//*}padded*/
   /*holds-end{*/if(state.hold)windowMoved(state);/*}else{*//*}holds-end*/let actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/rect?-rect.top:port.scrollTop/*}else{*//*document-port{*/-rect.top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;/*snaps{*/if(state.was!==undefined){actual=state.was-(state.inset??0);state.was=undefined;}/*}else{*//*}snaps*//*exact{*/
   // The browser has already moved the offset to a place in the old layout. The item at rest keeps its place.
   const resized=state.exact&&windowResized(node,state)&&state.rows;if(resized)actual=state.offset;/*}else{*//*}exact*/
