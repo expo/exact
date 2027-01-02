@@ -175,10 +175,8 @@ fn visit_codes(plan: &Plan, node: NodesId, visit: RegionsId) -> Vec<(Vec<usize>,
             answer.is_none_or(|yes| yes == (plan.region(id).arms.iter().next() == Some(arm)))
         })
     };
-    let groups = groups.into_iter();
-    groups
-        .map(|(answers, routes)| (routes, codes(answers)))
-        .collect()
+    let codes_of = |(answers, routes)| (routes, codes(answers));
+    groups.into_iter().map(codes_of).collect()
 }
 
 fn visit_answer(plan: &Plan, code: Code, depth: usize, name: &str) -> Option<bool> {
