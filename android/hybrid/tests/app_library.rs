@@ -1,6 +1,6 @@
 //! Hostless Android session tests for compiled Rust app code (`app.rs`, LLP 1279).
 //! Covers standalone execution, non-blocking concurrency, session isolation, dropped calls,
-//! shutdown under load, coexistence with `app.ts`, HTTP writes through `app_http::Step`,
+//! shutdown under load, coexistence with `app.ts`, HTTP writes,
 //! grant enforcement, in-flight request cancellation, and panic recovery (`E_UNKNOWN`).
 #![cfg(exact_app_library)]
 
@@ -12,8 +12,6 @@ use exact_engine_api::{SafeAreaInsets, Viewport};
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
 use std::rc::Rc;
-#[cfg(all(exact_app_direct, exact_local_calls, feature = "ibex-carrier"))]
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::task::{Poll, Waker};
@@ -311,7 +309,7 @@ export { fromTs };"#;
     assert!(window.session.app_libraries_idle());
 }
 
-#[cfg(exact_app_http)]
+#[cfg(exact_library_http)]
 mod network {
     use super::*;
     use exact_service_http::{AsyncHttpClient, HopBody, HopEvent, HopRequest, OnHopEvent};
@@ -779,8 +777,18 @@ component Login
         window.wait_text("201 ok");
         assert_eq!(writes.load(Ordering::SeqCst), 2);
     }
+}
 
-    #[cfg(all(exact_app_direct, exact_local_calls, feature = "ibex-carrier"))]
+#[cfg(all(
+    exact_app_http,
+    exact_app_direct,
+    exact_local_calls,
+    feature = "ibex-carrier"
+))]
+mod direct {
+    use super::*;
+    use std::sync::{atomic::AtomicBool, Mutex};
+
     #[test]
     fn ts_mutation_uses_both_exact_http_and_exact_app_direct() {
         use exact_android::app_http::Step;

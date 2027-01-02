@@ -243,6 +243,8 @@ text "Label" class=(size == "sm" ? Small : size == "md" ? Medium : none)
 
 A choice can have up to 16 arms, including repeated names and `none`. The compiler checks every style name, even when a literal prop determines the choice at build time. If a style sets a prop such as `buttonStyle`, set it in every possible style or on the element itself.
 
+A style can also read a field of a record that a function builds from state, as in `background-color=look.paper`. On the web, every outcome of the function must give that field a literal value.
+
 Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android, macOS and Linux accept both forms. On the web, run `exact check web` to see which rows can change with state.
 
 ### Set the height of a line
@@ -1341,7 +1343,7 @@ row align-items="baseline" gap=6:
 
 Each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text.
 
-On Linux with the default renderer, some parts of an app rule out `visibility`, such as an action that calls `copyText`. [Animate a change with `transition`](motion.md#animate-a-change-with-transition) lists them. In such an app, use `progress aria-label="Loading distance"` in the loading branch.
+On Linux with the default renderer, some parts of an app rule out `visibility`, such as live activities. [Animate a change with `transition`](motion.md#animate-a-change-with-transition) lists them. In such an app, use `progress aria-label="Loading distance"` in the loading branch.
 
 ### Keep a button as wide as its longest title
 

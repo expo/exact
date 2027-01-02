@@ -580,12 +580,18 @@ fn a_fixed_row_counts_when_the_columns_are_sized_first() {
     );
 }
 
-/// A grid that its flex container fits to its content counts its repeats from the width that
-/// its own percentage gives, as it does from pixels (CSS Grid 2 §7.2.3.2).
+/// A grid that is fitted to its content counts its repeats from the width that its own
+/// percentage gives, as it does from pixels (CSS Grid 2 §7.2.3.2). The boxes are Chromium's.
+/// Firefox reads no percentage maximum here where a grid is around it.
 #[test]
 fn a_percentage_limit_counts_the_repeats_of_a_fitted_grid() {
     let (auto, half) = (LengthValue::Auto, LengthValue::Percent(0.5));
-    for direction in [FlexDirection::Column, FlexDirection::Row] {
+    let row = FlexDirection::Row;
+    for (display, direction) in [
+        (Display::Flex, FlexDirection::Column),
+        (Display::Flex, row),
+        (Display::Grid, row),
+    ] {
         for (fit, size, max, [width, column]) in [
             (true, &auto, &half, [60., 30.]),
             (true, &auto, &px(120.), [60., 30.]),
@@ -594,11 +600,12 @@ fn a_percentage_limit_counts_the_repeats_of_a_fitted_grid() {
             (false, &auto, &px(120.), [120., 30.]),
             (false, &half, &auto, [120., 30.]),
         ] {
-            let mut outer = style(Display::Flex);
+            let mut outer = style(display);
             outer.size[0] = px(240.);
             outer.flex_direction = direction;
             outer.align_items = AlignItems::FlexEnd;
             let mut grid = style(Display::Grid);
+            grid.grid_item.justify_self = GridAlignment::Standard(AlignSelf::End);
             grid.size[0] = size.clone();
             grid.max_size[0] = max.clone();
             let track = (GridTrackSize::Length(px(30.)), GridTrackSize::Fr(1.));
@@ -610,9 +617,9 @@ fn a_percentage_limit_counts_the_repeats_of_a_fitted_grid() {
             let mut filled = style(Display::Block);
             filled.size[1] = px(10.);
             let items = vec![node(style(Display::Block), vec![]), node(filled, vec![])];
-            let left = match direction {
-                FlexDirection::Column => 240. - width,
-                _ => 0.,
+            let left = match (display, direction) {
+                (Display::Flex, FlexDirection::Row) => 0.,
+                _ => 240. - width,
             };
             assert_boxes(
                 node(outer, vec![node(grid, items)]),

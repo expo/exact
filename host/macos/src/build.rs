@@ -442,6 +442,19 @@ fn compile_presentation(
         local::macos_mapped(&plan, app_dir, Some(&map)).map_err(BuildError::Admission)?;
     crate::admit::check_widget_account(&packages, account.is_some())
         .map_err(BuildError::Admission)?;
+    let rows = match &envelope {
+        Some(bytes) if account.is_none() => {
+            use exact_plan::collection::{Admission, CollectionPlan};
+            let collection =
+                CollectionPlan::decode(bytes, Admission::Open).map_err(|e| e.to_string())?;
+            crate::rows::select(&collection, &manifest)?
+        }
+        None if preview.is_none() => {
+            crate::rows::refuse(&manifest).map_err(BuildError::Admission)?;
+            None
+        }
+        _ => None,
+    };
     let (plan_bytes, plan_digest) = crate::bundle_plan::encode(&plan, envelope.as_deref());
     Ok(PresentedApp {
         packages,
@@ -452,6 +465,7 @@ fn compile_presentation(
         plan,
         origin_envelope: envelope,
         account,
+        rows,
     })
 }
 
@@ -958,8 +972,11 @@ fn build_compiled(
 
     let (mut layers, mut links_source, mut _template) = (None, None, None);
     let origin_archive = if let Some(envelope) = origin {
-        let (archive, header, swift) = apple_tool!("build macOS Origin staticlib" =>
+        let (archive, mut header, mut swift) = apple_tool!("build macOS Origin staticlib" =>
             build_origin(&work_dir, envelope, selected.clock, &selected.archive_plan));
+        if let Some(rows) = &selected.rows {
+            rows.link(&mut header, &mut swift);
+        }
         links_h.push_str(&header);
         links_swift.push_str("\n// Origin link registry\n");
         links_swift.push_str(&swift.replace("import AppKit\n", ""));
@@ -1044,6 +1061,9 @@ fn build_compiled(
         && exact_apple_tool::build::app_http(ibc.as_deref())
     {
         swift_sources.push(ws.join("apple/account-origin/swift/ActorHTTP.swift"));
+    }
+    if let Some(rows) = &selected.rows {
+        swift_sources.extend(rows.sources());
     }
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
