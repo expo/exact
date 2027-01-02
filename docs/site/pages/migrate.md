@@ -98,7 +98,7 @@ Then check the app for each platform you ship. A check without a host covers onl
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 33 `@exact/*` packages. They are `age-range`, `app-icon`, `auth-session`, `background`, `barcode-scanner`, `bluetooth`, `calls`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `ink`, `keyboard`, `language-model`, `local-auth`, `local-network`, `local-server`, `location`, `login-item`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `pencil`, `photos`, `sensors`, `shader`, `sign-in`, `translation`, `vision` and `webview`. For a Convex backend, import [`@exact/convex`](typescript.md#use-convex) in `app.ts`.
+Exact 3 has 33 `@exact/*` packages: `age-range`, `app-icon`, `auth-session`, `background`, `barcode-scanner`, `bluetooth`, `calls`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `ink`, `keyboard`, `language-model`, `local-auth`, `local-network`, `local-server`, `location`, `login-item`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `pencil`, `photos`, `sensors`, `shader`, `sign-in`, `translation`, `vision` and `webview`. For a Convex backend, import [`@exact/convex`](typescript.md#use-convex) in `app.ts`.
 
 Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. Adding a grant cannot enable a missing operation. On a web page with account sign-in, `writeText` and `writeHtml` are the only package operations you can call.
 
