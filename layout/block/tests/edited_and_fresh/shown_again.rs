@@ -191,3 +191,18 @@ fn an_edit_in_an_item_of_a_row_shown_again_reaches_the_text() {
     ];
     assert_fresh(root, &edits);
 }
+
+/// A turn that first resizes its root leaves the records of the first layout to a later pass. That
+/// pass lays out nothing in a root that the same turn then hid.
+#[test]
+fn a_root_is_hidden_as_it_is_resized_after_its_first_layout() {
+    let root = |height| {
+        let mut s = flex(FlexDirection::Column);
+        s.size[1] = height;
+        Edit::Style(0, s)
+    };
+    let handed_over = node(grid(Display::Grid, 1), vec![]);
+    let page = node(flex(FlexDirection::Column), vec![handed_over]);
+    let hides = Edit::AtOnce(vec![root(px(78.)), Edit::Style(0, hidden())]);
+    assert_fresh(page, &[hides, root(px(78.))]);
+}
