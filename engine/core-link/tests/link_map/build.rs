@@ -160,7 +160,7 @@ fn of_one_plan(example: &str) -> Vec<String> {
 
 #[test]
 fn the_examples_of_a_plan_are_built_together() {
-    let style = ["product_style", "seed_style_guards", "seed_style_session"];
+    let style = ["product_style", "seed_style_session"];
     assert_eq!(of_one_plan("product_style"), style);
     assert_eq!(of_one_plan("seed_style_session"), style);
     assert_eq!(of_one_plan("adapter_list"), ["adapter_list"]);
