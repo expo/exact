@@ -46,13 +46,17 @@ impl Hooks {
         } else {
             include_str!("unsupported.js")
         };
-        compact_parts(
+        let writer = compact_parts(
             &crate::routes::select_template(include_str!("textarea.js"), "atoms", self.upgrades),
             &[
+                ("inside", pick(self.rewrites, "caretInside(s,t,i,b,k)||")),
                 ("unsupported", unsupported),
                 ("single", pick(!plain_input, "&&n.localName==='input'")),
             ],
-        )
+        )?;
+        Ok(optional(self.rewrites, || {
+            crate::events::compact_script(include_str!("caret-inside.js"))
+        }) + &writer)
     }
 
     /// The guards of a writer whose fields have parts being typed: on a repair, and on a value
@@ -70,7 +74,14 @@ impl Hooks {
 
     pub(super) fn typed_script(&self) -> String {
         optional(self.typed_keys, || {
-            crate::events::compact_script(include_str!("typed-keys.js"))
+            // No browser submits from Enter in a date or a time.
+            let submit = pick(
+                self.calendar_submit,
+                "if(e.key&&n.type!=='number'&&!e.defaultPrevented&&n.isConnected)n._submitRun?.(e);",
+            );
+            crate::events::compact_script(
+                &include_str!("typed-keys.js").replace("/*control.submit*/", submit),
+            )
         })
     }
 

@@ -13,7 +13,7 @@ pub(crate) mod large_presses;
 #[path = "control/needs.rs"]
 mod needs;
 use crate::events::Template;
-use needs::editable;
+use needs::{editable, rewrites};
 pub(crate) use needs::{needs, readonly_diagnostic, style_notes, tracks_composition, Needs};
 #[path = "control/adopt.rs"]
 mod adopt;
@@ -441,6 +441,9 @@ pub(crate) struct Hooks {
     range_reader: bool,
     calendar: bool,
     typed_keys: bool,
+    calendar_submit: bool,
+    /// An edit can change the text that it brings.
+    rewrites: bool,
     slider_fill: bool,
     range_cancel: bool,
     select: bool,
@@ -667,6 +670,7 @@ impl Hooks {
                 );
                 hooks.unbound_text |= !bound;
                 hooks.text |= reads;
+                hooks.rewrites |= reads && rewrites(plan, &node);
                 let types = fixed_input_types(plan, site);
                 hooks.typed_keys |= reads && types.as_ref().is_some_and(|t| t.number);
                 // Both the default type and a changing text/password field support selection.
@@ -698,6 +702,7 @@ impl Hooks {
                 Some("date" | "time" | "datetime-local") => {
                     hooks.calendar = true;
                     hooks.typed_keys |= reads;
+                    hooks.calendar_submit |= events().any(|event| event == Submit);
                 }
                 Some("range") => {
                     hooks.range = true;

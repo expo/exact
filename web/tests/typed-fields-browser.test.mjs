@@ -80,11 +80,12 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
         // The app's own value returns when the person is done.
         await type(page, count, ['-']);
         expect(await count.inputValue()).toBe('');
+        const returned = () => page.waitForFunction(() => document.querySelector('[aria-label=Count]').value === '7');
         await page.keyboard.press('Enter');
-        expect(await count.inputValue()).toBe('7');
+        await returned();
         await type(page, count, ['-']);
         await count.blur();
-        expect(await count.inputValue()).toBe('7');
+        await returned();
         if (onlyNumber) return;
         const end = page.getByLabel('End');
         expect(await end.inputValue()).toBe('14:00');
@@ -97,6 +98,34 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
       });
     }, 60000);
   }
+  test(`${engine} keeps what Enter or leaving a field ends, and where a rewritten text is edited`, async () => {
+    await open('fields-release', async page => {
+      const left = page.getByTestId('left'), shows = text => page.waitForFunction(
+        text => document.querySelector('[data-testid=left]').textContent === text, text);
+      const end = { Enter: () => page.keyboard.press('Enter'), blur: field => field.blur() };
+      let total = 10, late = page.getByLabel('Late');
+      for (const [how, finish] of Object.entries(end)) {
+        const count = page.getByLabel('Total');
+        await type(page, count, [...String(++total)]);
+        await finish(count);
+        await shows(`${total} 18:00  a b`);
+        expect(await count.inputValue()).toBe(String(total));
+        await late.fill('2026-12-24');
+        const day = await type(page, late, fields.Late[2]);
+        await finish(late);
+        // The browser sends `change` in a later task than this step.
+        await page.waitForFunction(day => document.querySelector('[role=status]').innerText.includes(day), day);
+        expect(await late.inputValue(), how).toBe(day);
+      }
+      const alarm = page.getByLabel('Alarm'), time = await type(page, alarm, hour);
+      await page.keyboard.press('Enter');
+      await shows(`${total} ${time} ${time} a b`);
+      const code = page.getByLabel('Code');
+      await code.evaluate(field => { field.focus(); field.setSelectionRange(0, 0); });
+      await page.keyboard.type('xy');
+      expect(await left.textContent()).toBe(`${total} ${time} ${time} XYA B`);
+    });
+  }, 60000);
   if (engine === 'chromium') test('a repair that ignores typing is refused', async () => {
     const seed = html => {
       const guard = 'function controlTyping(n){';

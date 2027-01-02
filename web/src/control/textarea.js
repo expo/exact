@@ -9,7 +9,7 @@ function writeTextarea(n,t,s=n.value){
   while(i<j&&i<k&&s[j-1]===t[k-1]){j--;k--}
   if(b>i){
     // Shift a selection in the unchanged suffix. Drop a selection over new text.
-    b=b<j?k:b-j+k;
+    b=b<j?/*control.inside*/k:b-j+k;
     a=a<j?b:a-j+k
   }
   // A caret at either edge cannot split a grapheme. Both ends of a range share one segmentation.

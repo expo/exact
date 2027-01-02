@@ -6,8 +6,12 @@ function controlTyping(n){
 }
 function controlKeys(n){
   if(!/^(number|date|time)/.test(n.type))return;
-  const end=()=>{n._keys=false;controlRepair(n);};
-  n.addEventListener('keydown',e=>{if(e.key==='Enter')end();else n._keys=true;});
+  // A browser can send the `change` of these keys after Enter or `blur`, so a repair waits for it.
+  const end=e=>setTimeout(()=>{
+    n._keys=false;controlRepair(n);
+    /*control.submit*/
+  });
+  n.addEventListener('keydown',e=>{if(e.key==='Enter')end(e);else n._keys=true;});
   // A picker's choice is complete. Its press comes before it.
   n.addEventListener('pointerdown',()=>{n._keys=false;});
   n.addEventListener('blur',end);
