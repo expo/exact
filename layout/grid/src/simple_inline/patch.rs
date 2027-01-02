@@ -481,8 +481,9 @@ impl Patch<'_, '_> {
             let place = positioned_item_offset(&geometry.ok()?, info.style, size, calc)?;
             Some(place.0.y)
         };
+        // A higher row never moves it up, so what the lowest and the highest row agree on holds in any.
         let y = place(LayoutUnit::ZERO)?;
-        (place(size.height + LayoutUnit::from_raw(1 << 16)) == Some(y))
+        (place(LayoutUnit::MAX) == Some(y))
             .then(|| i64::from(placed.offset.y.raw()) - i64::from(y.raw()))
     }
 
