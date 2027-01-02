@@ -1325,11 +1325,15 @@ origin includes the page’s top margin and any top clearance it uses.
 Before the first sheet sample, leave out the document origin. Add the
 nonnegative part of the bottom inset unless the route takes that edge
 (LLP 1123 D4). A covering page uses the full pane.
-Round once to the backing grid. Stop fitting the height if AppKit or
-the user has chosen another height. Keep the height while another
-page occupies the sheet.
+Round each resolved detent up to a whole window point on opening and
+on each fit. AppKit can give a half-point request a whole-point height
+even on a 2× display. Stop fitting if AppKit or the user chooses a
+different height from the rounded request. Keep the height while
+another page occupies the sheet.
 
-In `mail::dialog::route_heights` exercise both engine placements. Give a
+In `mail::dialog::route_heights` exercise both engine placements. Open
+with 284.25 points of content, grow to 500.5 and shrink to 240. Require
+sheet heights of 285, 501 and 240 points. Give a
 240-point form 9 points of clearance above and 17 below. Take only
 the bottom edge and return it. Require sheet heights of 266, 249 and
 266 points. Preserve the left and top insets throughout. Add a 22-point
@@ -2612,10 +2616,10 @@ the latest value through the same collection view (LLP 1279.000).
 An account collection shares its compiled libraries across windows.
 Number calls at the origin because window engines can issue the same
 ticket. Keep the original door capability for delivery under its login.
-An account view has no worker to receive a display callback. When
-a compiled source opens a stream, cancel it and answer the call once
-with a failure that names the source. A library can also export
-single-value sources, so decide on the open event for each call.
+An account view has no worker to receive a display callback. Refuse a
+typed stream by name when the account plan calls it. The same library
+can answer other sources once. If a callback opens a stream at run time,
+cancel it and answer the call once with a failure that names the source.
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,
