@@ -2464,6 +2464,7 @@ without_host = "checks Contract and configured hosts"
 target = { name = "path", required = false, help = "File or app folder (default app.contract)." }
 flags = [
   { name = "release", help = "Check release providers, streams and packaging. Compile app.ts for release." },
+  { name = "progress", help = "Write compiler progress and provisional web findings to stderr." },
   { name = "unsigned", help = "Unsigned device build." },
   { name = "stdin", help = "Contract on stdin." },
   { name = "overlays-stdin", help = "Web buffers as JSON on stdin." },
@@ -2681,8 +2682,8 @@ output = '''
   "properties": {
     "target": { "type": "string" },
     "request_server": {
-      "type": "object", "required": ["path", "sha256"], "additionalProperties": false,
-      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+      "type": "object", "required": ["path", "sha256", "places"], "additionalProperties": false,
+      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" }, "places": { "type": "string" } }
     },
     "release": { "type": "boolean" },
     "flavor": { "enum": ["development", "release"] },
@@ -2852,6 +2853,7 @@ refused = '''
     "ios_kinds": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},
     "ios_expressions": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},
     "ios_styles": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."},"unrecorded":{"type":"array","items":{"type":"string"},"description":"Styles the record cannot confirm, with their route in a release set."}}},
+    "ios_compiled": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose compiled functions the record cannot confirm."}},"description":"An older record cannot establish which functions the installed library supplies."},
     "ios_http": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose HTTP transport the record cannot confirm."}},"description":"An older record cannot establish whether this build supplies exact:http."}
   }
 }
@@ -2889,6 +2891,7 @@ output = '''
     ] },
     "ios_expressions": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
     "ios_kinds": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
+    "ios_compiled": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose compiled functions the record cannot confirm."}},"description":"An older record cannot establish which functions the installed library supplies."},
     "ios_http": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose HTTP transport the record cannot confirm."}},"description":"An older record cannot establish whether this build supplies exact:http."},
     "ios_styles": {"type":"object","required":["status"],"properties":{"status":{"enum":["partial","not checked"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."},"unrecorded":{"type":"array","items":{"type":"string"},"description":"Styles the record cannot confirm, with their route in a release set."}}},
     "recovery": { "type": "object" },
@@ -3032,11 +3035,11 @@ description = """
 Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
 iOS alarms, scenes, watch-pulse
 watchOS watch-workout
-iOS/Android face-tracking, gallery
+iOS/Android face-tracking, gallery, image-cache
 Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, process-speech, shortcut-holds, system-audio
+Mac desktop-accessibility, files, process-speech, shortcut-holds, system-audio
 Mac/Windows desktop-window, global-pointer, window-capture
 Desktop login-item
 Apple/Android documents, storage

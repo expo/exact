@@ -3,31 +3,38 @@ use super::*;
 use std::io;
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
-pub(super) enum Publication {
+pub(super) enum Publication<'a> {
     Shared,
     SharedActor,
-    Actor,
+    /// With the sources of the actor if the manifest must say whether they call modules.
+    Actor(&'a [String]),
     Stateless,
 }
 
-impl Publication {
+impl Publication<'_> {
     pub(super) fn confined(self) -> bool {
-        matches!(self, Self::Actor | Self::Stateless)
+        matches!(self, Self::Actor(_) | Self::Stateless)
+    }
+
+    pub(super) fn retry_target(self) -> Option<PackageTarget> {
+        self.confined().then_some(PackageTarget::NativeBrowser)
     }
 
     pub(super) fn actor(self) -> bool {
-        matches!(self, Self::Actor | Self::SharedActor)
+        matches!(self, Self::Actor(_) | Self::SharedActor)
     }
 }
 
 /// A session actor and the other sources of its app share one native artifact. With `reserved`, its
-/// host has a secret store.
+/// host has a secret store. With the names of the actor's `sources`, the manifest says in
+/// `actor_modules` whether one of them can call a module.
 pub fn actor_product(
     req: &BuildRequest<'_>,
     env: &PublicEnv,
+    sources: &[String],
     reserved: Option<&exact_js_admit::secrets::Reservations>,
 ) -> Result<Product, BuildError> {
-    product(req, env, Publication::Actor, None, reserved, None)
+    product(req, env, Publication::Actor(sources), None, reserved, None)
 }
 
 /// Omit ESM when admission relies on the native carrier, with optional secret store and `app.rs`
@@ -51,7 +58,7 @@ pub fn native_product(
     product(req, env, raw_publication(actor), None, None, None)
 }
 
-fn raw_publication(actor: bool) -> Publication {
+fn raw_publication(actor: bool) -> Publication<'static> {
     if actor {
         Publication::SharedActor
     } else {
@@ -131,11 +138,10 @@ pub(super) fn product(
         } else {
             b.manifest_json
         };
-        let esm = b
-            .bundle_mjs
-            .runtime_keys
-            .is_empty()
-            .then(|| b.bundle_mjs.to_string());
+        // The host of a confined actor takes its bytecode alone.
+        let alone = !b.bundle_mjs.runtime_keys.is_empty()
+            || bytes.starts_with(exact_js_api::CompiledModule::ACTOR_PROFILE);
+        let esm = (!alone).then(|| b.bundle_mjs.to_string());
         Ok((esm, manifest, bytes))
     };
     if map.is_some() {
@@ -201,6 +207,10 @@ fn key(
     h.update(serde_json::to_vec(&(
         env,
         publication,
+        PackageTarget::Native.condition(),
+        publication
+            .retry_target()
+            .and_then(PackageTarget::condition),
         kept.map(|reserved| (&reserved.auth, &reserved.headers)),
         direct.map(direct::DirectSurface::cache_fingerprint),
         req.entry_file,

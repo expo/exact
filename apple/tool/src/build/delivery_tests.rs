@@ -1,4 +1,13 @@
 use super::*;
+
+pub(super) fn check_ios_update(
+    prior: Option<&exact_plan::Plan>,
+    plan: &exact_plan::Plan,
+    manifest: &exact_delivery::BundleManifest,
+) -> std::result::Result<(), String> {
+    check_prepared_ios_update(prior, plan, manifest, &|_| Ok(Vec::new()))
+}
+
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
 #[test]
@@ -610,6 +619,7 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
         Some(b"{}"),
         origin_product::RESOURCE,
         b"envelope",
+        None,
         None,
         None,
     )
@@ -1367,7 +1377,7 @@ fn a_release_brings_every_file_that_a_plan_points_into() {
     let mut delivered = std::collections::BTreeSet::new();
     for plan in ["hello.plan", "origin.plan", "plan.bin"] {
         let (ibc, exls) = (Some(&b"code"[..]), Some(&b"requests"[..]));
-        record(bundle.path(), Some(b"{}"), plan, b"plan", ibc, exls).unwrap();
+        record(bundle.path(), Some(b"{}"), plan, b"plan", ibc, exls, None).unwrap();
         let assets = fs::read(bundle.path().join("delivery-assets.json")).unwrap();
         let assets: BTreeMap<String, exact_delivery::Blob> =
             serde_json::from_slice(&assets).unwrap();

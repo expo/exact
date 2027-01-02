@@ -18,6 +18,8 @@ struct Request {
     settings: std::collections::BTreeMap<String, Option<String>>,
     #[serde(default)]
     contract_reads: Vec<String>,
+    #[serde(default)]
+    omitted_exports: Vec<String>,
     dep_root: Option<PathBuf>,
     dev: bool,
     skip_typecheck: bool,
@@ -32,6 +34,9 @@ struct Request {
     actor: bool,
     #[serde(default)]
     actor_native: bool,
+    /// The sources of the actor, if the manifest must say whether they call modules.
+    #[serde(default)]
+    actor_sources: Vec<String>,
     /// The names that `app.json` and the plan's request headers keep, given by a caller that
     /// links a secret store. Without them the bytecode cannot keep a secret.
     #[serde(default)]
@@ -98,7 +103,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grants: Default::default(),
         mode,
     };
-    let env = PublicEnv::for_app(request.settings, request.contract_reads);
+    let env = PublicEnv::for_app(request.settings, request.contract_reads)
+        .with_omitted_exports(&request.omitted_exports);
     let env = if request.system_locale {
         env.with_system_locale()
     } else {
@@ -112,7 +118,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         native_product_with_map(&req, &env, request.actor)
             .map(|(product, map)| (product, Some(map)))
     } else if request.actor && request.actor_native {
-        actor_product(&req, &env, reserved.as_ref()).map(|product| (product, None))
+        actor_product(&req, &env, &request.actor_sources, reserved.as_ref())
+            .map(|product| (product, None))
     } else if request.actor {
         native_product(&req, &env, true).map(|product| (product, None))
     } else if request.stateless_native {

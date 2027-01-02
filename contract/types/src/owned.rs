@@ -25,12 +25,17 @@ pub(crate) fn host_rows_by_placement(
         if !exact_plan::host_owned_source(&r.source) || contract_syntax::inline::device_fact(r) {
             continue;
         }
-        let (root, name) = (&file.components[0].name, &row.component);
+        let (root, name, source) = (&file.components[0].name, &row.component, &r.source);
         let resource = r.name.split('#').next().unwrap_or_default();
-        sink.push(TypeError::new("type-child-resource", format!(
-                "`{}` is the host's, one answer for the app, and `{name}` is used here outside a route's `outlet`, where each use would own a row of it: render `{name}` only through `routes`, or declare `resource {resource} = {}(…)` in `{root}` and pass `{name}` its value as a prop",
-                r.source, r.source
-            ), row.span));
+        let rule = format!("`{source}` is the host's, one answer for the app, and `{name}` is used here outside a route's `outlet`, where each use would own a row of it: render `{name}` only through `routes`");
+        let by_hand = format!(", or declare `resource {resource} = {source}(…)` in `{root}` and pass `{name}` its value as a prop");
+        let c = file.components.iter().find(|c| c.name == *name);
+        let c = c.expect("an owned row has its component");
+        sink.push(TypeError::new(
+            "type-child-resource",
+            file.misplaced(c, resource, rule, &by_hand),
+            row.span,
+        ));
     }
 }
 
@@ -190,7 +195,7 @@ fn a_refused_keyed_child_leaves_no_partial_requests() {
     for read in [
         "getName(id) with 1 as shape string",
         "getName(id) as shape string keep",
-        "getName(id) as shape string else fallback()",
+        "getName(id) as shape string else fallback(id)",
         "getName(id, cursor)\n    pages cursor: string\n    next page => none\n    limit 3\n    as shape string",
     ] {
         let app = two.replace("getName(id) as shape string", read);
@@ -201,6 +206,10 @@ fn a_refused_keyed_child_leaves_no_partial_requests() {
         };
         assert_eq!(error.id, "syntax-child-request-place");
         assert_eq!(error.span, file.components[1].resources[1].span);
+        if read.contains("fallback") {
+            assert!(error.message.contains("`else empty()`"), "{error:?}");
+            assert_eq!(diagnostics(&app), [("syntax-child-request-place", error.span.line, error.span.col)]);
+        }
         assert!(expanded.owned.is_empty(), "{:?}", expanded.owned);
         assert!(expanded.root.resources.is_empty());
     }

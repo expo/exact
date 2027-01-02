@@ -540,6 +540,13 @@ impl Staging<'_> {
             }
             for (is_failed, value) in [(false, pending), (true, Failure::option(failure.as_ref()))]
             {
+                // Its open operations decide whether a kept mutation is pending (`project_kept`).
+                #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+                if !is_failed
+                    && (self.plan.kept_mutations.iter()).any(|r| r.mutation.0 as usize == *index)
+                {
+                    continue;
+                }
                 let cell = mutation_cell(self.state.mutation_start, *index, is_failed);
                 self.stage(turn, cell, value)?;
             }
@@ -881,11 +888,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Whether the answer to `cap` may be kept: no `reset` came after its request.
     pub fn keeps(&self, cap: Capability) -> bool {
         (self.state.as_ref()).is_some_and(|state| cap.ticket() >= state.kept_from)
-    }
-    /// Whether `cap` was issued by the turn of the last `reset` or after it.
-    #[cfg(any(exact_data_actor, not(exact_core_product)))]
-    pub fn follows_reset(&self, cap: Capability) -> bool {
-        (self.state.as_ref()).is_some_and(|state| cap.ticket() >= state.reset_at)
     }
     pub fn work_state(&self, cap: Capability) -> TicketState {
         self.data().map_or(TicketState::Unknown, |d| d.state(cap))

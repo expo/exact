@@ -138,11 +138,9 @@ fn compiled_route_reuses_the_publication_but_never_a_previous_answer() {
 #[test]
 fn a_request_document_uses_the_base_tables_language_and_direction() {
     let dir = app(&edit(r#"text "List""#, r#"text t("list")"#));
-    std::fs::write(
-        dir.path().join("app.json"),
-        MANIFEST.replacen('{', r#"{"strings":{"base":"ur"},"#, 1),
-    )
-    .unwrap();
+    let manifest = dir.path().join("app.json");
+    let config = MANIFEST.replacen('{', r#"{"strings":{"base":"ur"},"#, 1);
+    std::fs::write(&manifest, &config).unwrap();
     let strings = dir.path().join("strings");
     std::fs::create_dir(&strings).unwrap();
     std::fs::write(strings.join("ur.json"), r#"{"list":"فہرست"}"#).unwrap();
@@ -156,6 +154,15 @@ fn a_request_document_uses_the_base_tables_language_and_direction() {
         document(answer),
         (200, "7 first-answer second-answer فہرست".into())
     );
+
+    std::fs::write(manifest, config.replacen('{', r#"{"lang":"ur-PK","#, 1)).unwrap();
+    let server = prepare(dir.path()).unwrap();
+    let target = Target {
+        url: DETAIL,
+        languages: &["ja"],
+    };
+    let answer = render_compiled(&server, target, LIMITS, |get| answers(get.url)).unwrap();
+    assert!(answer.html.contains(r#"<html lang="ur-PK" dir="rtl">"#));
 }
 
 #[test]
@@ -485,12 +492,13 @@ fn a_redirect_follows_the_target_row_even_for_a_closed_pattern() {
     let article = exact_plan::RoutesId(routes.table.index_named("article").unwrap() as u32);
     raw.route_guards[0].redirect_to = article;
     raw.route_guards[1].route = article;
-    let Policy::Render(Guards { inputs, .. }, _) =
+    let Policy::Render(Opening { inputs, .. }, _) =
         policy(&Plan::new(&raw), routes.tables(), DETAIL, None)
     else {
         panic!("walk the guard on the destination row");
     };
-    assert_eq!(inputs, BTreeSet::from(["session".to_owned()]));
+    assert_eq!(inputs.len(), 1);
+    assert!(inputs["session"].guard);
 }
 
 #[test]
@@ -532,7 +540,7 @@ fn held_guard_must_decide_before_the_item_is_fetched() {
     assert!(settle(
         &mut engine,
         DETAIL,
-        &BTreeSet::new(),
+        &BTreeMap::new(),
         budget,
         &never,
         &mut None,
@@ -574,6 +582,14 @@ type Reply"#,
     assert!(render_compiled(&server(&browser), DETAIL, LIMITS, never).is_none());
 }
 
+/// The published page makes the request, as it does where the page has event handlers.
+#[test]
+fn a_page_whose_source_takes_its_server_serves_the_published_shell() {
+    let source = edit("https://requests.example/api/item/{id}", "{id}/api/item");
+    let plain = render_compiled(&server(&source), DETAIL, LIMITS, |get| answers(get.url));
+    assert!(plain.is_none(), "{plain:?}");
+}
+
 #[test]
 fn guard_inputs_include_prerequisites_in_the_plan() {
     let http = "secret() as shape Reply else empty()";
@@ -596,15 +612,13 @@ fn guard_inputs_include_prerequisites_in_the_plan() {
         raw.resources[session].gate = raw.resources[excluded].gate;
         let routes = Routes::new(&raw).unwrap();
         match policy(&Plan::new(&raw), routes.tables(), DETAIL, None) {
-            Policy::Render(Guards { inputs, .. }, _) => {
+            Policy::Render(Opening { inputs, .. }, _) => {
                 assert_eq!(source, http);
-                assert_eq!(
-                    inputs,
-                    BTreeSet::from(["key".to_owned(), "session".to_owned()])
-                );
+                assert_eq!(inputs.len(), 2);
+                assert!(inputs["key"].guard && inputs["session"].guard);
             }
             Policy::Shell => assert_eq!(source, "exactTime()"),
-            Policy::Refuse(why) => panic!("{why}"),
+            Policy::Refuse(why) => panic!("{why:?}"),
         }
     }
 }
@@ -831,7 +845,7 @@ fn browser_inputs_refuse_before_work() {
             let error = settle(
                 &mut engine,
                 DETAIL,
-                &BTreeSet::new(),
+                &BTreeMap::new(),
                 &mut Budget::new(LIMITS, &Instant::now),
                 &never,
                 &mut None,

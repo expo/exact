@@ -334,7 +334,7 @@ impl Metrics {
             padding,
             start,
             edges,
-            min: edges,
+            min: [0, 1].map(|a| edges[a] - s.gutter_extent(a)),
             max: [U::MAX; 2],
             content_limits: sp.content_block_limits(s),
             contained_block: s.size_containment().map(|c| c.block.unwrap_or(Z)),
@@ -353,7 +353,7 @@ impl Metrics {
                 let mut specified = sp.border_size(s, a, s.size[a], edges[a], calc)?;
                 if a == 0 && specified.is_none() && s.size[a].is_stretch() {
                     if let Available::Definite(w) = sp.available[0] {
-                        specified = resolve_stretch(s, a, Some(w), None, edges[a], calc)?;
+                        specified = resolve_stretch(s, a, Some(w), None, metrics.min[a], calc)?;
                     }
                 }
                 metrics.size[a] = specified.map(|v| metrics.clamp(a, v));

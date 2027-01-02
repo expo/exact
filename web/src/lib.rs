@@ -70,6 +70,8 @@ mod focus;
 mod font_pieces;
 mod list_hint;
 mod list_window;
+mod local_collection;
+mod uniform;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;
 pub(crate) mod expr;
@@ -121,6 +123,8 @@ mod preview;
 pub use preview::{needs_dev_origin, preview_policy, uses_preview_paths, DEV_ORIGIN};
 pub(crate) mod projection;
 pub(crate) mod provenance;
+mod provisional;
+pub use provisional::{Listen, Provisional};
 mod read_atoms;
 #[cfg(test)]
 #[path = "../tests/support/record-index.rs"]
@@ -215,7 +219,7 @@ fn prepare_inner(
     resolve: &mut ResolveInput,
     preparing: contract_syntax::progress::Phase,
 ) -> Result<Prepared, Box<Diagnostic>> {
-    use contract_syntax::progress::phase;
+    use contract_syntax::progress::phase_for;
     use diagnostic::{input_error, invalid, refusal, INPUT};
     census.development = options.development;
     census.fragment.clone_from(&options.fragment);
@@ -376,6 +380,7 @@ fn prepare_inner(
     let locations = routes::CheckedLocations::new(&location_rows);
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
+    page_scroll::media_headers(&plan, &census.pointer);
     plan.event_fields = Some(map.event_fields());
     plan.expansions = Some(&expansions);
     plan.moved = Some(&moved);
@@ -431,6 +436,7 @@ fn prepare_inner(
         });
     }
     page_motion::admit(&mut plan, standalone)?;
+    let fix = "Check the web settings in app.json and the referenced files under assets/";
     let mut collected = assets::collect(
         &plan,
         app,
@@ -441,9 +447,10 @@ fn prepare_inner(
         faces,
         resolve,
     )
-    .map_err(input_error(
-        "Check the web settings in app.json and the referenced files under assets/",
-    ))?;
+    .map_err(input_error(fix))?;
+    for (name, why) in &collected.refused {
+        census.record_refusal(format!("asset:{name}"), *input_error(fix)(why.clone()));
+    }
     if standalone && collected.reads > 0 {
         let icons = admitted.check_files(app, "web");
         icons.map_err(input_error("Correct the icon or `assets` in app.json"))?;
@@ -555,12 +562,13 @@ fn prepare_inner(
     if decodes
         || plan.has_pictures()
         || modules::pastes_pictures(&plan)
+        || modules::resizes_pictures(&plan)
         || modules::shows_picked(&plan)
     {
         collected.head_sources.pictures();
     }
-    if commands::selected(&plan).model_send {
-        // A file that the page made has a `blob:` URL.
+    if commands::selected(&plan).model_send || modules::reads_pictures(&plan) {
+        // The page reads files that it made or a person gave it by their `blob:` URLs.
         collected.head_sources.connect(&["blob:".into()]);
     }
     world::link_host_records(&mut plan, standalone && snapshot.is_none());
@@ -570,8 +578,10 @@ fn prepare_inner(
         ))?;
     }
     census.worlds = plan.facts.worlds.clone();
-    // The pages' policy then lets the canvases' worker start.
+    // The pages' policy then lets the canvases' workers start. A drawing runs its Wasm in one that the
+    // page starts from text.
     plan.facts.modules.workers.own |= plan.facts.worlds.has_workers();
+    plan.facts.modules.workers.verified |= plan.facts.drawings.enabled();
     let module = census
         .dev_site
         .as_ref()
@@ -582,7 +592,6 @@ fn prepare_inner(
         .map_err(input_error(motion::WASM_FIX))?;
     plan.facts.motion = census.motion.clone();
     media::Media::init(manifest, &mut plan, census);
-    texts::assets(&plan, census, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
     let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
@@ -609,13 +618,24 @@ fn prepare_inner(
         turn_candidate || runtime.drag,
         census,
     )?;
+    let base_live = runtime.page_live(&plan, snapshot.is_some());
+    census.uniform = uniform::Paint::admit(
+        &plan,
+        manifest,
+        map,
+        app,
+        standalone && snapshot.is_none() && !runtime.drag && census.prepare_requests.is_none(),
+        !base_live && !turn_candidate,
+    )?;
+    if census.uniform.is_some() {
+        collected.head_sources.scripts();
+    }
     page_scroll::admit(&plan, census, standalone, snapshot.is_some());
     scroll_clip::admit(&plan, census);
     let preview_head =
         previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_sides = census.sides;
-    let base_live = runtime.page_live(&plan, snapshot.is_some());
     grouped::admit(&plan, map, app, census, &grouped_pointer);
     route_scroll::admit(&plan, census);
     let viewport_meta =
@@ -932,6 +952,7 @@ fn prepare_inner(
         && region_tx::only_weight(&plan);
     let tx_split = tx_split || census.weight_waived;
     census.tx_split = tx_split;
+    texts::assets(&plan, census, &mut files);
     let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     census.shared_region_url = census.split_regions
         && request_regions
@@ -1014,25 +1035,21 @@ fn prepare_inner(
             ("assets", collected.fingerprints.len()),
         ]
     });
-    let views = phase("web_views", || {
+    let progress = census.jobs.progress;
+    let views = phase_for(progress, "web_views", || {
         [("nodes", plan.nodes.len()), ("regions", plan.regions.len())]
     });
-    let threads = route_documents::threads(
-        &plan,
-        census,
-        &shared,
-        readers.is_empty(),
-        snapshot.is_some(),
-    );
-    if threads > 1 {
-        route_documents::project_parallel(&shared, &plan, census, &routes, threads, &mut out)?;
-    } else {
-        let alone = route_documents::Alone {
-            snapshot: snapshot.as_ref(),
-            without_drawing: without_drawing.as_ref(),
-            readers: &mut readers,
-        };
-        route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
+    let alone = route_documents::Alone {
+        snapshot: snapshot.as_ref(),
+        without_drawing: without_drawing.as_ref(),
+        readers: &mut readers,
+    };
+    let threads = route_documents::threads(&plan, census, &shared, &alone);
+    let projected =
+        route_documents::project_first(&shared, &plan, census, threads, alone, &mut out);
+    if let Err(error) = projected {
+        views.end(|| [("views", census.findings.projected())]);
+        return Err(error);
     }
     OpenStage::Assemble.report(options, census)?;
     route_documents::project_early(
@@ -1048,6 +1065,7 @@ fn prepare_inner(
         mut files,
         statuses,
         request_keys,
+        request_row_paths,
         mut tabs_by_document,
         mut document_files,
         mut mask_retries,
@@ -1057,6 +1075,7 @@ fn prepare_inner(
         elements,
         region_links,
         mut activations,
+        mut modules,
         region_scripts,
         long_list_hints,
         tx_docs,
@@ -1078,6 +1097,7 @@ fn prepare_inner(
         without_drawing.as_ref(),
         &mut files,
         &mut activations,
+        &mut modules,
     )?;
     if let Some(readers) = &plan.facts.replies.files {
         let readers = readers.lock().unwrap();
@@ -1109,7 +1129,9 @@ fn prepare_inner(
             ("bytes", files.values().map(Vec::len).sum()),
         ]
     });
-    let regions = phase("web_regions", || [("regions", plan.regions.len())]);
+    let regions = phase_for(progress, "web_regions", || {
+        [("regions", plan.regions.len())]
+    });
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
@@ -1124,7 +1146,7 @@ fn prepare_inner(
             &region_links,
             &region_scripts,
             &tx_docs,
-            &activations,
+            (&activations, &modules),
             &plan.facts.tab_keys,
             &mut tabs_by_document,
             &mut document_files,
@@ -1133,6 +1155,7 @@ fn prepare_inner(
             &mut import_map,
         )?
     };
+    drop(modules);
     regions.end(|| {
         [
             ("files", files.len()),
@@ -1141,7 +1164,9 @@ fn prepare_inner(
         ]
     });
     let document_count = document_files.len();
-    let documents = phase("web_documents", || [("documents", document_count)]);
+    let documents = phase_for(progress, "web_documents", || {
+        [("documents", document_count)]
+    });
     tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
     if publishes {
         startup_modules::request(&plan, &routes, &mut files);
@@ -1267,7 +1292,7 @@ fn prepare_inner(
         head::settle_hidden(&plan, census);
     }
     if standalone && !census.image_requests.is_empty() {
-        assets::image_paths::check(&plan, routed, &files, census);
+        assets::image_paths::check(&plan, routed, &files, &collected.refused, census);
     }
     if census.refusals.is_empty() {
         census.finish(&plan, base_live || census.local_turn, &routes, map, app)?;
@@ -1342,8 +1367,16 @@ fn prepare_inner(
         (!census.check_only).then(|| witness::build_witness_for_files(&compiled, &files, &hash));
     let server = (census.prepare_requests.is_some())
         .then(|| {
-            request::Server::from_publication(&plan, census, &shared, &files, openers, request_keys)
-                .map(Box::new)
+            request::Server::from_publication(
+                &plan,
+                census,
+                &shared,
+                &files,
+                openers,
+                request_keys,
+                request_row_paths,
+            )
+            .map(Box::new)
         })
         .transpose()?;
     let head_policies = if head_policy && !census.edit_only && !uses_sdui {
@@ -1404,7 +1437,9 @@ fn prepare_inner(
         regions: census.regions.clone(),
         reader_policies,
         statuses: document_statuses,
-        closure: json!(census.emitted),
+        closure: (census.emitted.iter())
+            .map(|(key, classes)| (&**key, json!(classes)))
+            .collect(),
         control_needs,
         static_route_reasons,
         route_loading,

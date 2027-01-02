@@ -30,7 +30,9 @@ pub(in crate::desktop) fn bind(
                 // GTK opens the list of a `select` behind a dialog too.
                 c.filter(|c| c.modal == _modal && c.enabled && !c.hidden)?;
             }
-            Some((c?.target, action))
+            let word = || controls.iter().find_map(|c| inline::word(c, node));
+            let target = c.map(|c| c.target);
+            Some((target.or_else(|| Some(word()?.0))?, action))
         })
         .collect()
 }
@@ -43,9 +45,20 @@ pub(in crate::desktop) fn focuses(
 ) -> bool {
     let mut aims = aims.iter().filter(|(_, how)| matches!(how, Aimed::Focus));
     aims.any(|(target, _)| {
-        widgets
-            .get(target)
-            .is_some_and(|n| stop(&n.widget).is_some())
+        let own = || Some(widgets.get(target)?.widget.clone());
+        let widget = own().or_else(|| shown_word(widgets, *target));
+        widget.is_some_and(|w| stop(&w).is_some())
+    })
+}
+
+/// The widget of a word with a press, which its text holds.
+pub(in crate::desktop) fn shown_word(
+    widgets: &HashMap<Target, Native>,
+    target: Target,
+) -> Option<Widget> {
+    widgets.values().find_map(|n| {
+        let paragraph = n.widget.downcast_ref::<inline::Paragraph>()?;
+        paragraph.word(target)
     })
 }
 
@@ -79,7 +92,14 @@ pub(in crate::desktop) fn mount(
             if let (None, Aimed::Edit(command)) = (native, &action) {
                 unformatted(command, NO_MARKDOWN);
             }
-            let native = native?;
+            let Some(native) = native else {
+                let word = shown_word(widgets, target)?;
+                return match action {
+                    Aimed::Focus => Some(Request::Focus(word)),
+                    Aimed::Reveal(align) => Some(Request::Align(word, align)),
+                    _ => None,
+                };
+            };
             Some(match action {
                 Aimed::ScrollBy(delta) => {
                     let scroll = native.scroll.as_ref()?;
@@ -91,6 +111,8 @@ pub(in crate::desktop) fn mount(
                     Request::ScrollWithin(port, aim)
                 }
                 Aimed::Focus => Request::Focus(native.widget.clone()),
+                // `Groups::tab_on` has done it.
+                Aimed::TabOn(_) => return None,
                 Aimed::Reveal(align) => Request::Align(native.widget.clone(), align),
                 #[cfg(feature = "commands")]
                 Aimed::Picker => Request::Open(native.widget.clone(), native.picker.clone()),
@@ -675,20 +697,49 @@ mod field {
     }
 }
 
-/// GTK counts taps and clicks on one button as one sequence. Holds its count at the last tap.
-#[derive(Default)]
-pub(super) struct Tapped(i32);
+/// The clicks of a mouse in a row, by their places in the window. GTK counts by the place in the
+/// widget, which the press itself can move, and counts a tap as a click.
+#[derive(Clone, Copy, Default)]
+pub(in super::super) struct Tally {
+    first: (f64, f64),
+    last: u32,
+    count: u32,
+}
 
-impl Tapped {
-    pub fn count(&mut self, n: i32, touch: bool) -> u32 {
-        if touch {
-            self.0 = n;
+impl Tally {
+    /// Count a press at a time in milliseconds. `within` has the longest time between two clicks
+    /// and how far they can be apart.
+    pub fn next(&mut self, at: (f64, f64), time: u32, within: (i32, i32)) -> u32 {
+        self.stay(at, within.1);
+        let late = time.wrapping_sub(self.last) > within.0 as u32;
+        if self.count == 0 || late {
+            (self.count, self.first) = (0, at);
+        }
+        self.count += 1;
+        self.last = time;
+        self.count
+    }
+
+    /// Start over if the pointer is `distance` away from the first press, as after a drag.
+    pub fn stay(&mut self, at: (f64, f64), distance: i32) {
+        let (x, y) = self.first;
+        if (at.0 - x).abs().max((at.1 - y).abs()) >= distance.into() {
+            self.count = 0;
+        }
+    }
+
+    pub fn press(&mut self, widget: &Widget, event: &gdk::Event) -> u32 {
+        let Some(at) = event.position().filter(|_| !event.is::<gdk::TouchEvent>()) else {
+            *self = Self::default();
             return 1;
-        }
-        if n <= self.0 {
-            self.0 = 0;
-        }
-        (n - self.0).max(1) as u32
+        };
+        let settings = widget.settings();
+        let time = settings.gtk_double_click_time();
+        self.next(
+            at,
+            event.time(),
+            (time, settings.gtk_double_click_distance()),
+        )
     }
 }
 
@@ -696,31 +747,56 @@ pub(in super::super) fn click(button: &impl IsA<Widget>) -> Option<gtk4::Gesture
     button
         .observe_controllers()
         .iter::<glib::Object>()
-        .find_map(|controller| controller.ok()?.downcast().ok())
+        .filter_map(|controller| controller.ok()?.downcast::<gtk4::GestureClick>().ok())
+        .find(|click| click.button() != gdk::BUTTON_MIDDLE)
+}
+
+/// Whether the worker needs the mouse of a press. A link needs it to know that Control was held.
+pub(super) fn hears_mouse(c: &Control) -> bool {
+    c.meta.mouse_press || c.apart
 }
 
 pub(in super::super) fn button_release(
     button: &impl IsA<Widget>,
     c: &Control,
 ) -> Result<Option<impl Fn() -> Option<MouseRelease>>, String> {
-    c.meta
-        .mouse_press
+    hears_mouse(c)
         .then(|| release_reader(button.upcast_ref()))
         .transpose()
 }
 
 #[derive(Default)]
 pub(in super::super) struct Clicks {
-    taps: RefCell<Tapped>,
+    tally: Cell<Tally>,
     detail: Cell<u32>,
 }
 
 impl Clicks {
-    pub fn pressed(&self, gesture: &gtk4::GestureClick, n: i32) {
-        let touch = gesture
-            .current_event()
-            .is_some_and(|e| e.event_type() == gdk::EventType::TouchBegin);
-        self.detail.set(self.taps.borrow_mut().count(n, touch));
+    pub fn pressed(&self, gesture: &gtk4::GestureClick) {
+        let mut tally = self.tally.get();
+        let press = gesture.widget().zip(gesture.current_event());
+        let count = press.map_or(1, |(widget, event)| tally.press(&widget, &event));
+        self.tally.set(tally);
+        self.detail.set(count);
+    }
+
+    /// Hear the drag of a press, or the gesture that takes the press from this one. Either starts
+    /// the count again.
+    pub fn moved(&self, gesture: &gtk4::GestureClick) {
+        let mut tally = self.tally.take();
+        let at = gesture.current_event().and_then(|event| event.position());
+        if let Some((widget, at)) = gesture.widget().zip(at) {
+            tally.stay(at, widget.settings().gtk_double_click_distance());
+            self.tally.set(tally);
+        }
+    }
+
+    /// Count the clicks of a gesture.
+    pub fn follow(self: &Rc<Self>, gesture: &gtk4::GestureClick) {
+        let [pressed, moved, lost] = [(); 3].map(|()| self.clone());
+        gesture.connect_pressed(move |gesture, _, _, _| pressed.pressed(gesture));
+        gesture.connect_update(move |gesture, _| moved.moved(gesture));
+        gesture.connect_cancel(move |gesture, _| lost.moved(gesture));
     }
 
     pub fn release(&self, gesture: &gtk4::GestureClick, widget: &Widget) -> Option<MouseRelease> {
@@ -740,8 +816,7 @@ impl Clicks {
 fn release_reader(button: &Widget) -> Result<impl Fn() -> Option<MouseRelease>, String> {
     let gesture = click(button).ok_or("button has no click gesture")?;
     let clicks = Rc::<Clicks>::default();
-    let presses = clicks.clone();
-    gesture.connect_pressed(move |gesture, n, _, _| presses.pressed(gesture, n));
+    clicks.follow(&gesture);
     let gesture = gesture.downgrade();
     Ok(move || {
         let gesture = gesture.upgrade()?;

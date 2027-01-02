@@ -95,16 +95,17 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `rotate landscapeLeft` | Turns the viewport and its safe area to `landscapeLeft`, `landscapeRight`, `portrait` or `portraitUpsideDown`. Without a host it also sets the [`orientationType` and `orientationAngle`](../../@main/modules/BUILTINS.md#viewport-fields) of a phone: `landscapeLeft` gives `landscape-primary` and 90. |
 | `tap "id"` | Presses the node. Without a `press` handler, a tap toggles a checkbox or switch or selects a radio. A disabled control fails the step, and so does one with `aria-disabled` or inside an element that has it, although [a person can press it](accessibility.md#aria-disabled-does-not-stop-a-press). |
 | `tap "pad" drag 90 40 from 100 100 release 200 140` | In a hostless test, sends one `pointermove` at (190, 140) and `pointerup` at (200, 140). Both `from` and `release` count from the target’s top left. Omit `release` to lift at the move endpoint. |
-| `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll`, a `list` or a box by its `overflow`. A diagonal drag moves each axis that scrolls and stops each at its end. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `pan` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. |
+| `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll`, a `list` or a box by its `overflow`. A diagonal drag moves each axis that scrolls and stops each at its end. On an element with `pan` and no pointer actions, it runs `pan` once with the whole distance and then `panrelease` at rest. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `gesture` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. A `pan` also needs a host for a drag of 10 points or less, if the action disables or hides its element, and unless the element has a literal `touch-action` that stops the page from scrolling that way, such as `none`. Without one a browser takes the drag, even on a page that does not scroll. |
+| `tap "grip-c" drag to "row-a"` | Drags a grip with [`reorderFor`](interactions.md#reorder-a-grid-of-tiles) onto another row. Its row takes the place of that row, and `reorderdrop` runs. Without a host the step fails if no row moves, and does not check whether the list would scroll instead. A drag to an element from anything but a grip needs a host. |
 | `tap "qty" action "Reset quantity"` | Runs an action that the element [offers to a screen reader](accessibility.md#offer-a-buttons-press-on-another-element), by the name that it speaks. The focus stays where it was. In a running app, use `exact press ios "qty" --action "Reset quantity"`, or `exact press android` with [a development build](platforms/android.md#press-by-testid). |
 | `tap "card" contextmenu` | Right-clicks the middle of the element, runs the closest `contextmenu` action and opens the closest `contextPopover`. Add `at 30 20` for a place in the element, or `keyboard` for the menu key. See [Test a context menu](#test-a-context-menu). |
 | `type "id" "text"` | Sets a field's text or gives a control a value. The first string is a test ID. To open the app at a route, start the test with `at "/rooms"`. Add `expect refusal` to check that the app rejects the edit. |
-| `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
+| `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. Without a host, the `path` of each `Picked` counts the `pick` steps of its test from 1 and the files of a step from 0: `app:/tmp/picked/1/0` is the first file of the first `pick`. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
 | `pick "photo" error` | Fails the copy of the chosen files. The input's `error` action gets `"copy-failed"` once, and `input`, `change` and `cancel` stay silent. |
 | `back` | Goes Back, as the platform's Back does. |
-| `reload` | Reloads the app on the same storage. |
+| `reload` | Reloads the app on the same storage, at the URL that the test opened with `at`, or `/`. It does not return to a page that the app went to since. To reload on `/daily`, start the test with `at "/daily"`. |
 | `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
 | `defer call "search"`, `release call "search"` | Keeps replies to the source or package operation `search` pending, then [delivers them](#check-the-screen-while-a-read-is-pending). |
 | `defer fetch "url" method GET`, `release fetch "url" method GET` | [Keeps replies to matching requests pending](#deliver-an-old-reply-late), then delivers them. |
@@ -113,7 +114,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
 | `expect focused "search"` | Checks that the node with this test ID has keyboard focus. |
 | `expect tree has "id"`, `expect tree missing "id"` | Checks that the node is or is not on screen. |
-| `expect state count == 2` | Checks a state, derive or resource. Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
+| `expect state count == 2` | Checks a state, derive or resource of the root. Write `desk.draft` for a member of its [store](contract.md#keep-one-feature-in-a-store). Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
 | `clock until state rooms == ["Tea"] within 1000` | Waits up to 1,000 real milliseconds for that value. The app clock stays still. List order matters. Write a present optional as its value and an absent one as `null`. |
 | `call tool "joinRoom" with {"name":"Tea"} returns 1` | Runs a [declared tool](agents.md#declare-tools-in-your-app) without a host. Add `expect failure` before `returns` to check a failure. Omit `returns` to check just the outcome. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
@@ -1031,7 +1032,7 @@ test "Two callers share a refresh":
 - The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
 - `clock +5000` runs the actor’s timers as their time comes. `clock settle` runs only those that are due now. `Date` [follows the clock](#test-a-date-in-typescript).
 - [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a `WebSocket`.
-- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, in a standalone Android APK built from source, or in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account).
+- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, in a standalone Android APK built from source, or in a standalone macOS or iOS app, including an [account app](sign-in.md#keep-records-per-account).
 - The actor can [keep a secret](typescript.md#keep-a-secret). A `reload` starts a new module and keeps the store, so a test can check that a sign-in outlives the app. `stored secret` seeds a token before launch.
 - `expect no failures` allows every caller of a request to fail with it.
 - Run `exact test` without a target to use `dataActor` alongside a device collection or an [account collection](sign-in.md#keep-records-per-account). To check a particular host’s limits, add `--target linux` for a device collection or `--target ios` or `--target macos` for an account collection.
@@ -1683,6 +1684,8 @@ exact requests ios
 exact wait ios --state 'count == 2' --within 5000
 ```
 
+To wait until an optional selection clears, use `exact wait --state 'pick == none' --within 5000` with `state pick: number? = none`. For a list declared as `state rows: number[] = []`, use `exact wait --state 'rows == []' --within 5000`. Add `ios` after `wait` to read the open app on the device.
+
 `exact style ios` and `exact lookup ios` read it too. Each command answers from the screen as it is now, and again after a save. `exact requests ios` lists the HTTP requests still waiting for an answer. It leaves out calls to `app.ts`.
 
 To let a command or an agent act in the app, press `a` in the `exact dev` terminal. The terminal prints that agent input is on. Then these commands work, with your account and your data:
@@ -1850,7 +1853,17 @@ cargo run --locked -p contract -- verify path/to/app.contract
 
 It runs your tests and 20 random walks of up to 40 events, and prints each property as held or false with the number of steps it checked. It also prints properties it observed, which you can copy into the file if the app means them.
 
-In `app.test.contract`, `exact verify` checks properties made up entirely of `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. It skips `never refuses` and any property containing `expect state` or `command`. `exact verify` also checks [properties written inside a component](../../@main/contract/reference/docs/contract-grammar.md#properties). `exact test` does not check properties.
+In `app.test.contract`, `exact verify` checks `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. A property with `never refuses`, `expect state` or `command` is `not proven` unless another line is false or `unknown`. Run `contract verify` to check those forms. `exact verify` also checks [properties written inside a component](../../@main/contract/reference/docs/contract-grammar.md#properties). `exact test` does not check properties.
+
+You can check a write limit and a result in one property. For a counter that starts at 1 and subtracts 1 on each press of Less, put this rule in `app.test.contract`.
+
+```contract-test
+after "dec" "nonzero":
+  only writes n
+  expect n * n >= 1
+```
+
+Run `exact verify` in the app directory. It proves the write limit from the source and checks the expression on the walk. The first press leaves `n = 0`, so the receipt reports `false` and shows the input that reproduced it. If the walk finds no failure and the write limit remains unproved, the property is `unknown`.
 
 Some walks start from other stored values of each `persist` state, so a property must hold for any value the store could give back. For the counter above, `always "the count is at least one"` is false: one walk starts with a stored count of -1. Without `persist` on `count`, it holds.
 

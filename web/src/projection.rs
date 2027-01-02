@@ -27,6 +27,8 @@ pub(crate) mod nodes;
 #[cfg(test)]
 #[path = "nodes_tests.rs"]
 mod nodes_tests;
+#[cfg(test)]
+pub(crate) use nodes_tests::view_value;
 #[path = "painted_reads.rs"]
 mod painted_reads;
 #[path = "props.rs"]
@@ -45,6 +47,8 @@ use cold_outlet::{pattern_key_is_stable, ColdOutlet};
 use element::{open, OpenElement};
 use emit::emit;
 use painted_reads::{mounted_live_style_choice, painted_viewport_reads};
+#[cfg(test)]
+pub(crate) use styles_tests::values as style_values;
 
 // The input keeps its place in the parent layout unless its form is itself a split pane.
 pub(crate) const SUBMIT_FORM_STYLE: &str = "display:contents";
@@ -93,6 +97,8 @@ pub(crate) struct Page {
     pub(crate) has_inline_script: bool,
     /// The page holds a script that needs nothing from the app (`run_fixed`).
     pub(crate) fixed_script: bool,
+    pub(crate) uniform_paint: bool,
+    pub(crate) initial_uniform_owner: bool,
     pub(crate) bound_scroll: bool,
     pub(crate) press_haptic: bool,
     pub(crate) file_symbol: Option<props::artwork::Retry>,
@@ -494,7 +500,7 @@ pub(crate) fn project_plan<'p>(
         if context.census.request_placement {
             place_before_pause(&mut page, context.pending_offsets);
         }
-        context.ids.check(runner, context.census);
+        context.ids.check(plan, runner, context.census);
         return Ok(page);
     }
     if live
@@ -542,21 +548,19 @@ pub(crate) fn project_plan<'p>(
             page.cold.launch = !page.request_head.sources.is_empty();
             page.initial_read = crate::routes::requests::initial_read(plan, runner, &set);
         }
-        if !context.census.emitted_live || context.census.refusals.is_empty() {
-            context.census.emitted_live = true;
-            if auth.is_none() {
-                let result =
-                    crate::activation_cache::ActivationCache::run(plan, &mut page, context.census);
-                let undeclared =
-                    matches!(&result, Err(why) if why == crate::resource::sources::UNDECLARED);
-                let mut sites = context.census.refusals.keys().map(|(site, ..)| site);
-                if !undeclared || !sites.any(|site| site == "plan:resource") {
-                    context.census.take("plan:script", result, ());
-                }
+        context.census.emitted_live = true;
+        if auth.is_none() {
+            let result =
+                crate::activation_cache::ActivationCache::run(plan, &mut page, context.census);
+            let undeclared =
+                matches!(&result, Err(why) if why == crate::resource::sources::UNDECLARED);
+            let mut sites = context.census.refusals.keys().map(|(site, ..)| site);
+            if !undeclared || !sites.any(|site| site == "plan:resource") {
+                context.census.take("plan:script", result, ());
             }
         }
         page.root_height |= context.census.root_height;
-        if context.census.refusals.is_empty() && !page.activation.is_empty() {
+        if !context.census.refuses_document() && !page.activation.is_empty() {
             // Bind fixed route reads after the shared cache so each document gets its own visits.
             if plan.router.is_some()
                 && !crate::routes::activated(plan, context.census.development)
@@ -572,11 +576,10 @@ pub(crate) fn project_plan<'p>(
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             crate::markup::row::finish(context.census, &mut page);
             crate::mutation::listen_before_start(plan, &mut page);
-            if crate::texts::base_file(plan, context.census) {
+            if crate::texts::separate(plan, context.census) {
                 // Hide stale view elements until the texts arrive. A route refusal replaces
                 // them with a text node directly under the body, which must remain visible.
-                page.host_head
-                    .push_str("<style data-exact-texts>body>*{visibility:hidden}</style>");
+                page.host_head.push_str(crate::texts::HIDE);
                 if !page.activation_module {
                     // The split shell loads the table with its modules. An inline script awaits it.
                     std::sync::Arc::make_mut(&mut page.activation)
@@ -765,8 +768,8 @@ pub(crate) fn project_plan<'p>(
     if split {
         page.split_style = split::style_for(plan, context.census.embed.is_some());
     }
-    if context.census.refusals.is_empty() {
-        context.ids.check(runner, context.census);
+    if !context.census.refuses_document() {
+        context.ids.check(plan, runner, context.census);
     }
     Ok(page)
 }

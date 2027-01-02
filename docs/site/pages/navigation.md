@@ -153,6 +153,32 @@ On these hosts the `header` is an ordinary box, so its title and buttons stand u
 - On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
 - A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. It also overlaps the bar if the header itself reads `var(--exact-safe-area-inset-top)`, which starts it at the top of the window. To show only the shared header, set `navigationBar="none"` on the screens.
 
+To keep a label above the current screen, put it before the `outlet` and give it a higher `z-index` so the page background cannot cover it. On iOS, open Detail and turn the phone. The label and the page move together below the Back button. Go back to Home and the label returns to the top of the safe area. Leave out any padding for the bar.
+
+```contract
+routes nav:
+  home "/" Home
+  detail "/detail" Detail
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow position="relative" display="flex" flex-direction="column":
+      text "Reading list" position="relative" z-index=1
+      outlet
+
+component Home:
+  view:
+    column:
+      link "Open Detail" href=path("detail")
+
+component Detail:
+  view:
+    column background-color="Canvas":
+      text "Chapter one"
+```
+
 ### Rename the title on iOS
 
 On iPhone and iPad, a person can rename a page from its title. In place of the heading, put a text field directly in the route's first `header`:
@@ -972,7 +998,7 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - For `compact-in`, both tabs need unique literal `id`s in the same horizontal `tablist`, and the named tab takes no `toolbarPlacement` of its own. The web, Android, macOS, Linux and Windows refuse it, and every host refuses a value chosen by a condition. In a shared app, write the History button twice: with the placement under `if page.platform == "ios":`, and without the placement and the `id` under `else:`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
 - To hide a tab, set `display="none"` on it. An `if` around it changes which tabs exist.
 
-On macOS, `toolbarPlacement="sidebar-adaptable"` moves a tab bar whose tabs each have a symbol or bundled PNG out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#three-ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
+On macOS, `toolbarPlacement="sidebar-adaptable"` moves a tab bar whose tabs each have a symbol or bundled PNG out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
 
 On a Mac, if any tab has an `https://` photo, the whole bar stays in the page.
 

@@ -544,6 +544,13 @@ impl<
         repeat: bool,
         locks: u8,
     ) -> Result<bool, String> {
+        #[cfg(feature = "key-releases")]
+        let focus = self.note_press(focus, name, held, repeat, locks)?;
+        // The release before a repeat can close the window.
+        #[cfg(feature = "key-releases")]
+        if self.closed {
+            return Ok(true);
+        }
         self.prevented = false;
         let dialog = self.top_dialog();
         self.engine.dispatch_display_key(
@@ -557,7 +564,20 @@ impl<
         Ok(self.prevented || self.closed)
     }
 
-    fn top_dialog(&self) -> Option<u32> {
+    /// Assistive technology asks for what this key does. The key goes down and comes up.
+    #[cfg(feature = "places")]
+    pub(super) fn tap_key(&mut self, node: u32, name: &str) -> Result<(), String> {
+        #[cfg(feature = "key-releases")]
+        let generation = self.engine.node_generation(node);
+        self.dispatch_key(Some(node), name, Held::NONE, false, 0)?;
+        #[cfg(feature = "key-releases")]
+        if let Some(generation) = generation {
+            self.release_tap((node, generation), name)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn top_dialog(&self) -> Option<u32> {
         let top = self.companion.open_modals.last();
         top.and_then(|id| self.companion.dialog(id))
     }
@@ -653,7 +673,7 @@ impl<
         }
         let field = |host: &Self| host.live_focus().filter(|&focus| host.editable(focus));
         let typed = field(self).is_some() && types_in_field(name, held);
-        let modifier = matches!(name, "Shift" | "Control" | "Alt" | "Meta");
+        let modifier = matches!(name, "Shift" | "Control" | "Alt" | "AltGraph" | "Meta");
         // Reordering checks the displayed frame before we request a focus repaint.
         let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
         #[cfg(feature = "app-surfaces")]
@@ -707,14 +727,15 @@ impl<
         } else if let Some(field) = field(self).filter(|_| held.types()) {
             self.edit(field, name);
         } else if matches!(name, "Enter" | " ") && held.types() {
-            // Space presses a link on Windows, whose host has `text-links`, and not on Linux. As in a
-            // browser, it presses a `button` with the role of a link.
+            // As in a browser, Space presses a `button` with the role of a link but no other link. The
+            // links of Windows itself press only on Enter:
+            // https://learn.microsoft.com/en-us/windows/win32/controls/syslink-overview#link-states
             let link = |node| {
                 self.companion.node(node).is_some_and(|m| m.href.is_some())
                     || matches!(self.kind(node), Some(Kind::Box | Kind::Text))
                         && self.snapshot.role(node) == Some(Role::Link)
             };
-            let skips = |node| name == " " && !cfg!(feature = "text-links") && link(node);
+            let skips = |node| name == " " && link(node);
             let focus = self.live_focus();
             if let Some(focus) = focus.filter(|&node| !repeat && !skips(node)) {
                 self.press(focus)?;
@@ -754,7 +775,7 @@ impl<
         #[cfg_attr(not(feature = "focus-groups"), expect(unused_mut))]
         let mut nodes: Vec<u32> = self.stops(true).iter().map(|stop| stop.0).collect();
         #[cfg(feature = "focus-groups")]
-        let members = self.group_stops(&order, &mut nodes);
+        let [members, unmounted] = self.group_stops(&order, &mut nodes);
         let targets: super::focus::NodeSet = nodes.into_iter().collect();
         let mut stops = Vec::with_capacity(targets.len());
         let mut from = None;
@@ -782,16 +803,26 @@ impl<
         stops.sort_unstable();
         #[cfg(feature = "toggles")]
         self.radio_stops(&mut stops, back);
-        let next = match (from, back) {
-            (Some(from), false) => stops.iter().find(|stop| stop.0 > from).or(stops.first()),
-            (Some(from), true) => stops
-                .iter()
-                .rfind(|stop| stop.0 < from || !stands && stop.0 == from)
-                .or(stops.last()),
-            (None, false) => stops.first(),
-            (None, true) => stops.last(),
+        let next = |stops: &[((i64, usize), u32)]| {
+            match (from, back) {
+                (Some(from), false) => stops.iter().find(|stop| stop.0 > from).or(stops.first()),
+                (Some(from), true) => stops
+                    .iter()
+                    .rfind(|stop| stop.0 < from || !stands && stop.0 == from)
+                    .or(stops.last()),
+                (None, false) => stops.first(),
+                (None, true) => stops.last(),
+            }
+            .map(|stop| stop.1)
         };
-        if let Some(&(_, next)) = next {
+        #[cfg(feature = "focus-groups")]
+        while let Some(owner) = next(&stops).filter(|next| unmounted.contains(next)) {
+            if self.enter_rows(owner) {
+                return;
+            }
+            stops.retain(|stop| stop.1 != owner);
+        }
+        if let Some(next) = next(&stops) {
             self.focus_by_key(next);
             #[cfg(feature = "pages")]
             self.focus_moved(if back {

@@ -179,27 +179,30 @@ fn connection(server: &TcpListener) -> TcpStream {
         assert!(Instant::now() < deadline, "no request came");
         std::thread::sleep(Duration::from_millis(10));
     };
-    stream.set_nonblocking(false).unwrap();
-    stream.set_read_timeout(Some(WAIT)).unwrap();
     stream
 }
 
-/// A request as the server has it, without its body.
 fn request(server: &TcpListener) -> (TcpStream, String) {
-    let stream = connection(server);
+    received(connection(server))
+}
+
+/// The first line of a request without a body, once all of it has arrived.
+pub(crate) fn received(stream: TcpStream) -> (TcpStream, String) {
+    stream.set_nonblocking(false).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
     let mut lines = BufReader::new(&stream).lines().map(Result::unwrap);
     let first = lines.next().unwrap();
     lines.take_while(|line| !line.is_empty()).for_each(drop);
     (stream, first)
 }
 
-fn answer(stream: &mut TcpStream, body: &str) -> std::io::Result<()> {
+pub(crate) fn answer(stream: &mut TcpStream, body: &str) -> std::io::Result<()> {
     let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
     stream.write_all((head + body).as_bytes())
 }
 
 /// The client ends the connection.
-fn ends(stream: &mut TcpStream) {
+pub(crate) fn ends(stream: &mut TcpStream) {
     let end = stream.read(&mut [0]);
     let reset = |e: std::io::Error| e.kind() == std::io::ErrorKind::ConnectionReset;
     assert!(end.map_or_else(reset, |n| n == 0));
@@ -275,6 +278,71 @@ fn refreshing() -> (Page, TcpListener) {
     let grants = [format!("net.fetch http://{address}")];
     let script = REFRESH.replace("ADDRESS", &address);
     (Page::open(module(&script, &grants, &[])), server)
+}
+
+#[test]
+fn one_deadline_covers_redirects_and_the_body_and_leaves_the_actor_ready() {
+    let (server, address) = listen();
+    let grants = [format!("net.fetch http://{address}")];
+    let script = r#"import { fetch } from "exact:http";---
+let calls = 0;
+it.reply = async () => {
+  const id = ++calls;
+  try {
+    const exactTimeout = id === 7 ? 30000 : 1000;
+    const reply = await fetch("http://ADDRESS/start", { exactTimeout });
+    return id + " " + new TextDecoder().decode(reply.body);
+  } catch (e) {
+    return id + " " + e.kind;
+  }
+};"#;
+    let mut page = Page::open(module(&script.replace("ADDRESS", &address), &grants, &[]));
+    let start = |page: &mut Page| {
+        page.press("ask");
+        let (socket, line) = request(&server);
+        assert_eq!(line, "GET /start HTTP/1.1");
+        socket
+    };
+    answer(&mut start(&mut page), "first").unwrap();
+    page.until("told", "1 first");
+
+    let head = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n";
+    for (id, prefix) in [(2, ""), (3, head), (4, &format!("{head}x"))] {
+        let mut socket = start(&mut page);
+        socket.write_all(prefix.as_bytes()).unwrap();
+        ends(&mut socket);
+        page.until("told", &format!("{id} Timeout"));
+    }
+
+    let mut socket = start(&mut page);
+    // Spend most of the second on the first hop. A fresh second on the next would fail.
+    socket
+        .set_read_timeout(Some(Duration::from_millis(600)))
+        .unwrap();
+    let wait = socket.read(&mut [0]).unwrap_err();
+    assert!(matches!(
+        wait.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
+    write!(
+        socket,
+        "HTTP/1.1 302 Found\r\nLocation: http://{address}/next\r\nContent-Length: 0\r\n\r\n"
+    )
+    .unwrap();
+    let (mut next, line) = request(&server);
+    assert_eq!(line, "GET /next HTTP/1.1");
+    next.set_read_timeout(Some(Duration::from_millis(800)))
+        .unwrap();
+    ends(&mut next);
+    page.until("told", "5 Timeout");
+
+    answer(&mut start(&mut page), "again").unwrap();
+    page.until("told", "6 again");
+    // The reset must close this request before its 30-second deadline.
+    let mut cancelled = start(&mut page);
+    page.press("reset");
+    ends(&mut cancelled);
+    assert_eq!(page.host.text("why").unwrap(), RETIRED);
 }
 
 #[test]

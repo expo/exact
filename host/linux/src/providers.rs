@@ -167,10 +167,15 @@ pub use notifications::allowed;
 mod portal_tests;
 #[cfg(feature = "reminders")]
 pub(crate) mod reminders;
-#[cfg(all(feature = "notifications", feature = "commands"))]
+#[cfg(any(
+    all(feature = "notifications", feature = "commands"),
+    all(feature = "reminders", feature = "app-windows")
+))]
 mod shared;
 #[cfg(feature = "reminder-clicks")]
 pub use reminders::Opener;
+#[cfg(all(feature = "reminders", feature = "app-windows"))]
+pub use shared::SharedPackage;
 #[cfg(feature = "reminders")]
 pub mod schedule;
 #[cfg(feature = "script-worker")]
@@ -1013,7 +1018,7 @@ impl Gate {
             job.context.clicks = self.reminders.as_ref().is_some_and(|d| d.clicks);
             #[cfg(feature = "reminder-clicks")]
             {
-                job.context.opener = Some(Opener::to(answer.mailbox()));
+                job.context.opener = Some(self.opener(Arc::downgrade(answer.mailbox())));
             }
         }
         job.context.output = line.clone().map(|line| {

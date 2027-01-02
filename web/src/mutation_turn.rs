@@ -139,13 +139,16 @@ pub(super) fn wire(
             runtime.patch("r._viewportReveal?.();", "")?;
         }
     }
+    if plan.facts.cold_region.is_none() {
+        crate::local_collection::wire(plan, census, &mut runtime)?;
+    }
     runtime = crate::commands::wire(
         plan,
         runtime,
         development,
         popovers,
         data_module,
-        census.list_windows.enabled(),
+        census.list_windows,
     )?;
     runtime = crate::world::wire(plan, runtime)?;
     runtime = crate::media::wire(plan, runtime)?;

@@ -214,6 +214,8 @@ impl WindowState {
 pub(super) struct KeptStore {
     #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
     pub(super) window_defaults: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
+    #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
+    pub(super) local_header_seal: bool,
     /// The account that [`crate::CoreEngine::set_window_account`] named.
     #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
     pub(super) window_account: Option<String>,
@@ -310,7 +312,7 @@ impl HostConfig {
         }
     }
 
-    fn text_measure(&self) -> MeasurePoints {
+    pub(super) fn text_measure(&self) -> MeasurePoints {
         #[cfg(all(target_os = "ios", exact_button_subtitles))]
         return self.measure.text.clone();
         #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]
@@ -638,10 +640,9 @@ pub(super) struct Measured {
     /// The last element that heard a press, and what was under it, for an app that reads the target.
     #[cfg(feature = "contact-input")]
     pub(super) pressed: Option<(u32, Option<SlotId>)>,
-    /// What was under the press that the capture listeners heard before its holder, and where in
-    /// the window it was.
+    /// The press that the capture listeners heard before its holder.
     #[cfg(feature = "contact-input")]
-    pub(super) heard: Option<(SlotId, [f32; 2])>,
+    pub(super) heard: Option<crate::input::contact::HeardPress>,
 }
 
 #[cfg(exact_native)]

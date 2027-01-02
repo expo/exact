@@ -23,6 +23,11 @@ impl Native for Bitmap {
     fn set_grid(&mut self, grid: Grid) {
         self.grid = grid;
     }
+
+    #[cfg(feature = "scales")]
+    fn trims_layers(&self) -> bool {
+        true
+    }
 }
 
 impl<C: Sources> Display<C> {
@@ -137,6 +142,18 @@ pub fn dispatch_composed(
         None,
         |frame, q, _, _| show(frame, q),
     )
+}
+
+/// Where the primary button went down in the page, in client pixels. The editor of a field has a
+/// [`Input::FieldDown`] already, and repeats only a press that it did not get.
+#[cfg(feature = "forms")]
+fn pressed(input: &Input) -> Option<(i32, i32)> {
+    match *input {
+        Input::Down(x, y) => Some((x, y)),
+        #[cfg(feature = "pointers")]
+        Input::MouseDown(x, y, _) => Some((x, y)),
+        _ => None,
+    }
 }
 
 pub(super) fn position<C: Sources>(
@@ -352,6 +369,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     let press = press || matches!(input, Input::MouseDown(..));
     #[cfg(feature = "motion")]
     swap_seen(host, view.as_deref_mut(), press);
+    #[cfg(feature = "forms")]
+    if let (Some(at), Some(_)) = (pressed(&input), &view) {
+        let (x, y) = position(host, view.as_deref(), at.0, at.1);
+        if let Some(v) = view.as_deref_mut() {
+            v.forms.press(host.field_at(x, y), at);
+        }
+    }
     match input {
         Input::Size(w, h) | Input::Resize((w, h), _) if w == 0 || h == 0 => (),
         Input::Size(w, h) | Input::Resize((w, h), _) => {
@@ -411,6 +435,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             };
             host.pointer_release(hit, at, held)?;
         }
+        #[cfg(feature = "app-windows")]
+        Input::Middle(down, up) => {
+            let [down, up] =
+                [down, up].map(|(x, y)| pointer_positions(host, view.as_deref(), x, y).0);
+            host.middle_click(down, up)?;
+        }
         Input::Context(at, held, pointer) => {
             let at = at.map(|(x, y)| pointer_positions(host, view.as_deref(), x, y));
             host.context_menu(at.map(Into::into), held, pointer)?;
@@ -419,6 +449,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::MouseDown(px, py, held) => {
             let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
             host.pointer_down_with(hit, at, held)?;
+        }
+        #[cfg(feature = "pointers")]
+        Input::FieldDown(px, py, held) => {
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.field_down_with(hit, at, held)?;
         }
         #[cfg(feature = "pointers")]
         Input::MouseMove(px, py, held, button) => {
@@ -471,6 +506,16 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 return Ok(false);
             }
         }
+        #[cfg(feature = "forms")]
+        Input::Release(code, key, held) => {
+            let mut text = [0; 4];
+            let name = key.as_ref().map_or("", |key| key.text(&mut text));
+            if host.release_key(code.into(), name, held)? != display::After::Stay {
+                return Ok(false);
+            }
+        }
+        #[cfg(feature = "forms")]
+        Input::KeysLeft => host.forget_keys(),
         #[cfg(feature = "tray")]
         Input::Typed(key, held, repeat) => {
             let after = host.stroke(key.encode_utf8(&mut [0; 4]), held, repeat)?;
@@ -596,10 +641,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         if let Some(v) = view.as_deref_mut() {
             if let Some(motion) = &mut v.motion {
                 #[cfg(all(windows, feature = "uniform"))]
-                if let Some(uniform) = v.labels.as_mut().and_then(|labels| labels.uniform.as_mut())
-                {
-                    motion.turn(uniform.stated(host));
-                }
+                let uniform = v.labels.as_mut().and_then(|labels| labels.uniform.as_mut());
+                #[cfg(all(windows, feature = "uniform"))]
+                let stated = uniform.map(|uniform| uniform.stated(host));
+                #[cfg(not(all(windows, feature = "uniform")))]
+                let stated = None;
+                motion.turn(stated.unwrap_or_else(|| crate::motion::pressed(host)));
                 // A page that draws for longer than a frame must still hear its input.
                 let timed = std::mem::take(&mut timed);
                 due |= motion.follow(host, Grid::new(host.size(), dest).scale(), timed)?;
@@ -735,13 +782,21 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 labels.ground.begin(spare);
                 #[cfg(feature = "forms")]
                 forms.paint_fields(host, &mut labels.fields);
-                let mut painted = host.stage_presented_layers::<HARDWARE>(
-                    pixels,
-                    labels,
-                    Some(&mut commands),
-                    &effect,
-                    player,
-                );
+                let paint =
+                    |pixels, labels: &mut crate::labels::Labels, commands: &mut Vec<Quad>| {
+                        #[cfg(feature = "uniform")]
+                        if plain && labels.composes() {
+                            return host.stage_composed_rows::<HARDWARE>(pixels, labels, commands);
+                        }
+                        host.stage_presented_layers::<HARDWARE>(
+                            pixels,
+                            labels,
+                            Some(commands),
+                            &effect,
+                            player,
+                        )
+                    };
+                let mut painted = paint(pixels, labels, &mut commands);
                 labels.ground.end(&mut painted.frame);
                 #[cfg(all(windows, feature = "uniform"))]
                 if let Some(uniform) = &mut labels.uniform {

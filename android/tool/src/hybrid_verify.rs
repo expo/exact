@@ -959,24 +959,32 @@ fn verify_folder(
         } else if vectors_bytes.is_some() {
             bail!("{HYBRID_VECTORS} present on non-vector plan (violates P9)");
         }
+        let actor_sockets = crate::data_actor::check(
+            expected.manifest.as_ref(),
+            ibc_bytes,
+            options.host_dev,
+            &dex_classes,
+            &android_exports,
+        )?;
         let app_code_sources = app_code::check(
             options,
+            actor_sockets,
             plan,
             &entries,
             &dex_classes,
             &android_exports,
             tools,
         )?;
-        let needs_ibc = match &app_code_sources {
+        let needs_ibc = crate::queries::needs_bytecode(
+            plan,
+            &dex_classes,
+            &android_exports,
+            ibc_bytes.is_some(),
+        )? && match &app_code_sources {
             Some(sources) if options.app_dir.is_some() => exact_core_plan::app_source_names(plan)
                 .any(|name| !sources.iter().any(|own| own == name)),
             Some(_) => ibc_bytes.is_some(),
-            None => crate::queries::needs_bytecode(
-                plan,
-                &dex_classes,
-                &android_exports,
-                ibc_bytes.is_some(),
-            )?,
+            None => true,
         };
         let has_ibex_native_class = dex_classes.contains(IBEX_NATIVE_CLASS);
         if needs_ibc {

@@ -88,6 +88,10 @@ struct OwnedEmulator {
 
 impl OwnedEmulator {
     fn boot_fresh() -> Self {
+        Self::named("exact_phone_check")
+    }
+
+    fn named(prefix: &str) -> Self {
         let sdk = sdk_root();
         let emu_bin = sdk.join("emulator/emulator");
         assert!(
@@ -113,7 +117,7 @@ impl OwnedEmulator {
         let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
         let avd_root = home.join(".android/avd");
         fs::create_dir_all(&avd_root).expect("create Android AVD directory");
-        let name = format!("exact_phone_check_{}", std::process::id());
+        let name = format!("{prefix}_{}", std::process::id());
         let avd_ini = avd_root.join(format!("{name}.ini"));
         let avd_dir = avd_root.join(format!("{name}.avd"));
         fs::create_dir_all(&avd_dir).expect("create temp AVD dir");
@@ -577,6 +581,11 @@ fn ensure_apk(root: &Path) -> PathBuf {
         &root.join("app-library/phone-check"),
         phone_check_copy.path(),
     );
+    build_release(root, phone_check_copy.path(), out_dir);
+    apk
+}
+
+fn build_release(root: &Path, app: &Path, out_dir: &Path) {
     let exact = std::env::var_os("EXACT_BIN")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -587,16 +596,12 @@ fn ensure_apk(root: &Path) -> PathBuf {
             )
         });
     let status = Command::new(&exact)
-        .current_dir(phone_check_copy.path())
+        .current_dir(app)
         .args(["build", "android", "--release", "--out"])
         .arg(out_dir)
         .status()
         .expect("invoke exact build android --release");
-    assert!(
-        status.success(),
-        "building phone-check APK failed: {status}"
-    );
-    apk
+    assert!(status.success(), "building release APK failed: {status}");
 }
 
 #[test]
@@ -932,10 +937,8 @@ fn phone_check_runs_every_service_on_android_emulator() {
 }
 
 #[test]
-#[ignore = "tap the down-capture fixture on the emulator in EXACT_ANDROID_SERIAL"]
+#[ignore = "creates and deletes a fresh Android arm64 emulator to tap the down-capture fixture"]
 fn three_listeners_hear_the_down_before_the_button() {
-    let serial = std::env::var("EXACT_ANDROID_SERIAL").expect("set EXACT_ANDROID_SERIAL");
-    let serial = serial.as_str();
     let stage = tempfile::tempdir().unwrap();
     let apk = stage.path().join("cards.apk");
     let root = repo_root();
@@ -947,6 +950,9 @@ fn three_listeners_hear_the_down_before_the_button() {
         .status()
         .unwrap()
         .success());
+    let emu = OwnedEmulator::boot_fresh();
+    let serial = emu.serial.as_str();
+    let _ = adb(serial, &["shell", "svc", "power", "stayon", "true"]);
     let (ok, out, err) = adb(serial, &["install", "-r", apk.to_str().unwrap()]);
     assert!(ok, "install: {out} {err}");
     let (ok, out, err) = adb(
@@ -966,6 +972,7 @@ fn three_listeners_hear_the_down_before_the_button() {
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             let nodes = dump_tree(serial);
+            dismiss_system_anr(serial, &nodes);
             if let Some(item) = find_by_id(&nodes, id) {
                 if item.has_area() && expected.is_none_or(|s| item.text == s) {
                     return item.clone();
@@ -1000,5 +1007,216 @@ fn three_listeners_hear_the_down_before_the_button() {
         tap(serial, x, y + row as i32 * height);
         wait("log", Some(expected));
     }
-    assert!(adb(serial, &["uninstall", "org.exact.downcapture"]).0);
+}
+
+#[path = "../../../app-library/fixtures/combined/cases.rs"]
+mod combined;
+#[path = "../../../app-library/fixtures/combined/pixel.rs"]
+mod pixel;
+#[path = "../../../app-library/fixtures/combined/updates.rs"]
+mod updates;
+
+#[test]
+#[ignore = "builds signed-update APKs and a Kotlin collection and runs them on a fresh emulator"]
+fn compiled_apps_with_delivery_device_and_collection() {
+    let root = repo_root();
+    let work = tempfile::tempdir().unwrap();
+    let mut apps = Vec::new();
+    for (name, ext, expected) in [
+        ("collection", "kt", "note:tea"),
+        ("delivery", "kt", "kotlin:android:1:10"),
+        ("delivery", "swift", "swift:android:1:10"),
+        ("actor", "kt", "kotlin:android:1:10"),
+        ("actor", "swift", "swift:android:1:10"),
+        ("query", "kt", "kotlin:android:1:42"),
+        ("query", "swift", "swift:android:1:42"),
+    ] {
+        let app = work.path().join(ext).join(apps.len().to_string());
+        fs::create_dir_all(&app).unwrap();
+        let id = if name == "collection" {
+            combined::collection(&app, ext);
+            "dev.exact.suite.collections"
+        } else {
+            match name {
+                "query" => combined::query(&app, ext),
+                "actor" => {
+                    combined::score(&app, ext, None);
+                    fs::write(app.join("app.ts"), ACTOR).unwrap();
+                }
+                _ => updates::prepare(&app, ext, "android-arm64"),
+            }
+            "dev.exact.combined"
+        };
+        let out = work.path().join(format!("out-{}", apps.len()));
+        build_release(&root, &app, &out);
+        let apk = out.join("app.apk");
+        if name == "delivery" {
+            let resources = out.join("unpacked/assets");
+            let unpack = Command::new("unzip")
+                .arg("-q")
+                .arg(&apk)
+                .args(["assets/*", "-d"])
+                .arg(out.join("unpacked"))
+                .status()
+                .unwrap();
+            assert!(unpack.success());
+            updates::check(
+                &app,
+                ext,
+                &resources,
+                "app.plan",
+                exact_delivery::ANDROID_APP_CODE,
+            );
+        }
+        apps.push((apk, id, expected, name));
+    }
+
+    drive_apps(apps);
+}
+
+#[test]
+#[ignore = "runs an actor beside Rust, C, C++, Zig and Laser S in a release APK"]
+fn compiled_apps_share_an_android_actor() {
+    let root = repo_root();
+    let work = tempfile::tempdir().unwrap();
+    let app = work.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.combined","name":"Combined"},
+            "dataActor":{"scope":"session-reset","sources":["nextScore"]}}"#,
+    )
+    .unwrap();
+    fs::write(app.join("app.ts"), ACTOR).unwrap();
+    let suite = root.join("app-library/suite/resource");
+    for ext in ["rs", "c", "cpp", "zig", "lsr"] {
+        let file = format!("app.{ext}");
+        let source = fs::read_to_string(suite.join(&file)).unwrap();
+        fs::write(
+            app.join(file),
+            source.replace("greet", &format!("greet{ext}")),
+        )
+        .unwrap();
+    }
+    fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state step = 1
+  resource score = nextScore(step) as shape number
+  resource rs = greetrs("rs") as shape string
+  resource c = greetc("c") as shape string
+  resource cpp = greetcpp("cpp") as shape string
+  resource zig = greetzig("zig") as shape string
+  resource lsr = greetlsr("lsr") as shape string
+  action bump:
+    step = step + 1
+  view:
+    column padding=24 gap=12:
+      text `${rs} ${c} ${cpp} ${zig} ${lsr}:${step}:${score}` testId="status"
+      button "Bump" press=bump testId="bump"
+"#,
+    )
+    .unwrap();
+    let out = work.path().join("out");
+    build_release(&root, &app, &out);
+    drive_apps(vec![(
+        out.join("app.apk"),
+        "dev.exact.combined",
+        "hello:rs hello:c hello:cpp hello:zig hello:lsr:1:10",
+        "actor",
+    )]);
+}
+
+// An Android actor can share the screen with compiled sources but cannot import exact:app.
+const ACTOR: &str =
+    "let total = 0\nexport function nextScore(n: number): number { return total += n * 10 }";
+
+fn drive_apps(apps: Vec<(PathBuf, &str, &str, &str)>) {
+    let emu = OwnedEmulator::boot_fresh();
+    let serial = &emu.serial;
+    for (apk, id, expected, name) in apps {
+        let (ok, out, err) = adb(serial, &["install", apk.to_str().unwrap()]);
+        assert!(ok, "{out} {err}");
+        let activity = format!("{id}/exact.android.ExactActivity");
+        let (ok, out, err) = adb(serial, &["shell", "am", "start", "-W", "-n", &activity]);
+        assert!(ok, "{out} {err}");
+        let mut expected = expected.to_owned();
+        let mut pressed = false;
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            let nodes = dump_tree(serial);
+            if nodes
+                .iter()
+                .any(|n| n.text == expected || n.content_desc == expected)
+            {
+                if name == "query" {
+                    let (ok, views, err) = adb(serial, &["shell", "dumpsys", "activity", "top"]);
+                    assert!(ok, "{err}");
+                    let canvas = views.split("ACTIVITY ").any(|section| {
+                        section.starts_with(&activity)
+                            && section.contains("android.view.TextureView{")
+                    });
+                    let capture = Command::new(adb_bin())
+                        .args(["-s", serial, "exec-out", "screencap", "-p"])
+                        .output()
+                        .unwrap();
+                    assert!(capture.status.success());
+                    if !canvas || !pixel::blue_surface(&capture.stdout) {
+                        assert!(
+                            Instant::now() < deadline,
+                            "missing shader in {activity}, TextureView present: {canvas}"
+                        );
+                        continue;
+                    }
+                }
+                if name == "actor" && !pressed {
+                    tap_button(serial, "bump", "Bump");
+                    pressed = true;
+                    expected = expected.replace(":1:10", ":2:30");
+                    continue;
+                }
+                break;
+            }
+            assert!(Instant::now() < deadline, "{expected}: {nodes:?}");
+            dismiss_system_anr(serial, &nodes);
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(adb(serial, &["uninstall", id]).0);
+    }
+}
+
+#[path = "../../../js/ibex/tests/support/deadlines.rs"]
+mod deadlines;
+
+#[test]
+#[ignore = "runs the Kotlin HTTP sender in a release APK on a fresh emulator"]
+fn actor_deadlines() {
+    let app = tempfile::tempdir().unwrap();
+    let server = deadlines::install(app.path());
+    let port = format!("tcp:{}", server.origin.rsplit_once(':').unwrap().1);
+    let out = tempfile::tempdir().unwrap();
+    build_release(&repo_root(), app.path(), out.path());
+    let emu = OwnedEmulator::named("f3-actor-deadlines-on-devices");
+    let serial = &emu.serial;
+    let run = |args: &[&str]| {
+        let (ok, out, err) = adb(serial, args);
+        assert!(ok, "{args:?}: {out} {err}");
+    };
+    run(&["reverse", &port, &port]);
+    run(&["install", out.path().join("app.apk").to_str().unwrap()]);
+    run(&[
+        "shell",
+        "am",
+        "start",
+        "-W",
+        "-n",
+        "dev.exact.deadlines/exact.android.ExactActivity",
+    ]);
+    tap_button(serial, "probe", "Probe");
+    let peer = thread::spawn(move || deadlines::serve(server));
+    wait_status(serial, "Ready to retire", Duration::from_secs(45));
+    tap_button(serial, "retire", "Retire");
+    tap_button(serial, "verify", "Verify");
+    wait_status(serial, "Retired", Duration::from_secs(20));
+    peer.join().unwrap();
 }

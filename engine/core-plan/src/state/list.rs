@@ -17,7 +17,10 @@ use exact_core_regions::template::{
 };
 use exact_plan::{strings::MAX_STRING, NodesId};
 
-#[cfg(any(exact_list_selection, exact_list_text))]
+mod choice_position;
+#[cfg(any(test, feature = "choice-rows"))]
+mod choices;
+#[cfg(any(test, exact_list_selection, exact_list_text, feature = "choice-rows"))]
 mod evaluate;
 mod feedback;
 pub(crate) use feedback::WindowReader;
@@ -25,6 +28,8 @@ pub(in crate::state) mod forest;
 pub(crate) use forest::Windows;
 mod generations;
 mod invalidation;
+#[cfg(any(test, feature = "choice-rows"))]
+pub use choices::{RowItem, BOUNDARIES, OFF};
 pub use feedback::{ListName, WindowFeedback};
 use invalidation::EnclosingChange;
 #[cfg(exact_list_text)]
@@ -62,6 +67,8 @@ struct RowFacts {
 #[derive(Clone)]
 pub(crate) struct List {
     site: Rc<SoleSite>,
+    /// Fixed views before and after the rows, including static siblings outside the keyed interval.
+    marks: [bool; 2],
     options: Options,
     section_space: Option<crate::lists::cells::SectionSpace>,
     #[cfg(all(target_os = "ios", exact_list_selection))]
@@ -578,7 +585,17 @@ impl List {
         let index = SizeIndex::new(options.estimate).map_err(corrupt)?;
         let placement = placement::Placement::new(&options);
         let mut list = List {
-            section_space: crate::lists::cells::section_spacing(program.program, parent),
+            marks: if exact_core_regions::template::LIST_MARKS && site.node.is_empty() {
+                [
+                    region.order != 0,
+                    p.nodes
+                        .iter()
+                        .any(|n| n.parent == Some(parent) && n.order > region.order),
+                ]
+            } else {
+                [false; 2]
+            },
+            section_space: crate::lists::cells::section_spacing(program.program, site.region),
             site,
             options,
             #[cfg(all(target_os = "ios", exact_list_selection))]
@@ -1184,8 +1201,20 @@ impl List {
         }
         Ok((children, measured))
     }
+    fn row_start(&self) -> u32 {
+        if exact_core_regions::template::LIST_MARKS {
+            self.site.before
+        } else {
+            0
+        }
+    }
+
     fn placed(&mut self, turn: &Turn<'_>, parent: SlotId) {
-        let slots = turn.collection(parent).expect("list collection").iter();
+        let slots = turn
+            .collection(parent)
+            .expect("list collection")
+            .iter()
+            .skip(self.row_start() as usize);
         for (m, slot) in Rc::make_mut(&mut self.mounted).iter_mut().zip(slots) {
             m.slot = Some(slot);
         }

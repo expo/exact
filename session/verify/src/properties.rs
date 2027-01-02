@@ -1,7 +1,7 @@
 //! Property certification and dynamic walk evaluation (`LLP 1196` D3a, D3b).
 //!
-//! Evaluates inline `Component.properties` and sidecar `OnlyWrites` / `Expr`
-//! properties from `app.test.contract`:
+//! Every inline `Component.properties` entry and every property of `app.test.contract` has a
+//! claim:
 //! 1. `OnlyWrites` / `writes none` -> static `EffectFootprint` + `contract-certify-validator`
 //!    (`Evidence::Checked(Validation::frame())`).
 //! 2. `always` / `after` `expect <expr>` -> attempts binary64 linear certification via
@@ -9,6 +9,8 @@
 //! 3. The walk checks uncertified `always` expressions once per state and `after` expressions
 //!    on each matching input, including those merged into a known state. A fresh session
 //!    replays each counterexample before the verifier reports `Outcome::False`.
+//! 4. `never refuses`, `command` and `expect state` lines are not evaluated. Their observation
+//!    format distinguishes `some(1)` from `1` and `-0` from `0`, and the walk's values do not.
 use crate::api::{Claim, Counterexample, Evidence, Outcome, Validation};
 use crate::facts::Replay;
 use crate::walk::{Input, Walk};
@@ -20,7 +22,7 @@ use contract_syntax::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Read `OnlyWrites` and `Expr` sidecar properties from `app.test.contract`, if present.
+/// Read the properties of `app.test.contract`, if present.
 pub fn read_sidecar(app: &Path) -> Result<Vec<PropertyDecl>, String> {
     let file = app.join("app.test.contract");
     let text = match std::fs::read_to_string(file) {
@@ -28,16 +30,7 @@ pub fn read_sidecar(app: &Path) -> Result<Vec<PropertyDecl>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(format!("app.test.contract: {e}")),
     };
-    let parsed = contract::properties(&text).map_err(|e| format!("app.test.contract: {e}"))?;
-    Ok(parsed
-        .into_iter()
-        .filter(|p| {
-            !p.lines.is_empty()
-                && p.lines
-                    .iter()
-                    .all(|l| matches!(l.form, PropertyForm::OnlyWrites(_) | PropertyForm::Expr(_)))
-        })
-        .collect())
+    contract::properties(&text).map_err(|e| format!("app.test.contract: {e}"))
 }
 
 pub fn declarations<'a>(
@@ -46,7 +39,7 @@ pub fn declarations<'a>(
     sidecar: &'a [PropertyDecl],
 ) -> impl Iterator<Item = (&'a Component, &'a PropertyDecl)> {
     std::iter::once(&expanded.root)
-        .chain(&file.components)
+        .chain(file.components.iter().filter(|c| c.name != expanded.root.name))
         .flat_map(|comp| comp.properties.iter().map(move |p| (comp, p)))
         .chain(sidecar.iter().map(|p| (&expanded.root, p)))
 }
@@ -60,15 +53,27 @@ pub fn check_all(
     replay: Replay,
 ) -> Vec<Claim<String>> {
     let footprints = compute_footprints(file, expanded);
-    let mut seen_names = BTreeSet::new();
     declarations(file, expanded, sidecar)
-        .filter(|(comp, prop)| seen_names.insert((&comp.name, &prop.name)))
         .map(|(comp, prop)| check_one(file, expanded, comp, prop, &footprints, walk, replay))
         .collect()
 }
 
 fn unknown(prop: &PropertyDecl, obligation: String, detail: &str) -> Claim<String> {
     Claim::authored(prop.name.clone(), Outcome::Unknown { obligation }, detail.into())
+}
+
+fn unchecked_forms(prop: &PropertyDecl) -> Option<&'static str> {
+    if prop.kind == PropertyKind::NeverRefuses {
+        return Some("`never refuses`");
+    }
+    let command = prop.lines.iter().any(|l| matches!(l.form, PropertyForm::Command { .. }));
+    let state = prop.lines.iter().any(|l| matches!(l.form, PropertyForm::Hold { .. }));
+    match (command, state) {
+        (true, true) => Some("`command` and `expect state`"),
+        (true, false) => Some("`command`"),
+        (false, true) => Some("`expect state`"),
+        (false, false) => None,
+    }
 }
 
 fn check_one(
@@ -80,6 +85,37 @@ fn check_one(
     walk: &Walk,
     replay: Replay,
 ) -> Claim<String> {
+    if let Some(forms) = unchecked_forms(prop) {
+        let mut rest = prop.clone();
+        rest.lines
+            .retain(|l| matches!(l.form, PropertyForm::OnlyWrites(_) | PropertyForm::Expr(_)));
+        let mut detail = "no line of this property was checked";
+        if !rest.lines.is_empty() {
+            let claim = check_one(file, expanded, comp, &rest, footprints, walk, replay);
+            if !matches!(claim.outcome(), Outcome::Held { .. }) {
+                return claim;
+            }
+            detail = "the other lines of this property held";
+        }
+        // `contract verify` reads only the properties of `app.test.contract`.
+        let inline = comp.properties.iter().any(|p| std::ptr::eq(p, prop));
+        let outcome = if inline {
+            let obligation =
+                format!("move {forms} to `app.test.contract` and run `contract verify`");
+            Outcome::Unknown { obligation }
+        } else {
+            let reason = format!("`exact verify` does not check {forms}. Run `contract verify`");
+            Outcome::NotProven { reason }
+        };
+        return Claim::authored(prop.name.clone(), outcome, detail.into());
+    }
+    if prop.lines.is_empty() {
+        return unknown(
+            prop,
+            "write a line that states the rule".into(),
+            "the property has no lines",
+        );
+    }
     let all_frame = prop.lines.iter().all(|l| matches!(l.form, PropertyForm::OnlyWrites(_)));
 
     match certify_property(file, expanded, comp, prop, &BTreeSet::new()) {
@@ -122,16 +158,47 @@ fn check_one(
         CertVerdict::Unknown { reason, .. } if all_frame => {
             unknown(prop, reason, "static write-frame property could not be certified")
         }
-        CertVerdict::Unknown { reason, .. } => {
-            let exprs: Vec<_> = expressions(prop).collect();
-            if exprs.is_empty() || exprs.len() != prop.lines.len() {
-                return unknown(
-                    prop,
-                    reason,
-                    "property requires static certification or unsupported form",
-                );
+        // A failed joint certificate says nothing about the remaining lines.
+        // Keep looking past unresolved lines for a replayable counterexample.
+        CertVerdict::Unknown { .. } if prop.lines.len() > 1 => {
+            let mut unresolved = None;
+            let mut evidence = Evidence::Checked(Validation::linear_cert());
+            let mut assumptions = BTreeSet::new();
+            for line in &prop.lines {
+                let single = PropertyDecl {
+                    lines: vec![line.clone()],
+                    name: prop.name.clone(),
+                    kind: prop.kind.clone(),
+                    span: prop.span,
+                };
+                let claim = check_one(file, expanded, comp, &single, footprints, walk, replay);
+                match claim.outcome() {
+                    Outcome::False { .. } => return claim,
+                    Outcome::Unknown { .. } | Outcome::NotProven { .. } => {
+                        unresolved.get_or_insert(claim);
+                    }
+                    Outcome::Held { evidence: line_evidence } => {
+                        assumptions.extend(claim.assumes().iter().cloned());
+                        if !matches!(line_evidence, Evidence::Checked(_)) {
+                            evidence = line_evidence.clone();
+                        }
+                    }
+                }
             }
-            eval_over_walk(expanded, comp, prop, &exprs, footprints, walk, replay, &reason)
+            unresolved.unwrap_or_else(|| {
+                Claim::authored(
+                    prop.name.clone(),
+                    Outcome::Held { evidence },
+                    format!("all {} lines held when checked separately", prop.lines.len()),
+                )
+                .assuming(&Vec::from_iter(assumptions))
+            })
+        }
+        CertVerdict::Unknown { reason, .. } => {
+            let PropertyForm::Expr(expr) = &prop.lines[0].form else {
+                return unknown(prop, reason, "unsupported property form");
+            };
+            eval_over_walk(expanded, comp, prop, expr, footprints, walk, replay, &reason)
         }
     }
 }
@@ -161,7 +228,7 @@ fn eval_over_walk(
     expanded: &Expanded,
     comp: &Component,
     prop: &PropertyDecl,
-    exprs: &[&Expr],
+    expr: &Expr,
     footprints: &contract_analyze::ProgramFootprints,
     walk: &Walk,
     replay: Replay,
@@ -237,57 +304,55 @@ fn eval_over_walk(
     {
         let cur = slot_env(scope, &state.writes);
         let old = arrival.map(|a| slot_env(scope, &walk.states[a.parent].writes));
-        for expr in exprs {
-            match eval_expr(expr, comp, &cur, old.as_ref(), 0) {
-                Ok(Val::Bool(true)) => {}
-                Ok(Val::Bool(false)) => {
-                    let (path, key) = if let Some(a) = arrival {
-                        let mut path = walk.states[a.parent].path.clone();
-                        path.push(a.input.clone());
-                        (path, a.key)
-                    } else {
-                        (state.path.clone(), state.observed.key)
-                    };
-                    let counterexample =
-                        Counterexample { inputs: path.iter().map(Input::to_string).collect() };
-                    let detail = format!(
-                        "property violated at `{}` (state values: {})",
-                        crate::facts::joined(&path),
-                        format_env(&cur)
-                    );
-                    return match replay(&path, false)
-                        .and_then(|r| counterexample.replayed(key, r.key, r.checkpoint, r.inputs))
-                    {
-                        Ok(replayed) => Claim::authored(
-                            prop.name.clone(),
-                            Outcome::False {
-                                evidence: Evidence::of(walk.walked.clone()),
-                                counterexample: replayed,
-                            },
-                            detail,
-                        )
-                        .assuming(&assumes),
-                        Err(why) => {
-                            unknown(prop, format!("a counterexample that replays ({why})"), &detail)
-                        }
-                    };
-                }
-                Ok(other) => {
-                    return unknown(
-                        prop,
-                        format!("boolean property expression (evaluated to {other:?})"),
-                        "property did not evaluate to a boolean",
+        match eval_expr(expr, comp, &cur, old.as_ref(), 0) {
+            Ok(Val::Bool(true)) => {}
+            Ok(Val::Bool(false)) => {
+                let (path, key) = if let Some(a) = arrival {
+                    let mut path = walk.states[a.parent].path.clone();
+                    path.push(a.input.clone());
+                    (path, a.key)
+                } else {
+                    (state.path.clone(), state.observed.key)
+                };
+                let counterexample =
+                    Counterexample { inputs: path.iter().map(Input::to_string).collect() };
+                let detail = format!(
+                    "property violated at `{}` (state values: {})",
+                    crate::facts::joined(&path),
+                    format_env(&cur)
+                );
+                return match replay(&path, false)
+                    .and_then(|r| counterexample.replayed(key, r.key, r.checkpoint, r.inputs))
+                {
+                    Ok(replayed) => Claim::authored(
+                        prop.name.clone(),
+                        Outcome::False {
+                            evidence: Evidence::of(walk.walked.clone()),
+                            counterexample: replayed,
+                        },
+                        detail,
                     )
-                }
-                Err(why) => {
-                    return unknown(
-                        prop,
-                        format!(
-                            "evaluate property expression ({why}); static certifier: {cert_reason}"
-                        ),
-                        "property expression could not be evaluated on walk state",
-                    )
-                }
+                    .assuming(&assumes),
+                    Err(why) => {
+                        unknown(prop, format!("a counterexample that replays ({why})"), &detail)
+                    }
+                };
+            }
+            Ok(other) => {
+                return unknown(
+                    prop,
+                    format!("boolean property expression (evaluated to {other:?})"),
+                    "property did not evaluate to a boolean",
+                )
+            }
+            Err(why) => {
+                return unknown(
+                    prop,
+                    format!(
+                        "evaluate property expression ({why}); static certifier: {cert_reason}"
+                    ),
+                    "property expression could not be evaluated on walk state",
+                )
             }
         }
     }

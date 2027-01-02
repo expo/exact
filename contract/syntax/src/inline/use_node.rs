@@ -18,6 +18,13 @@ use shared_reads::{computed, share_instance_props, shared_props};
 mod providers;
 pub(super) use providers::{bind_injects, root_providers, Origin, Provided};
 
+impl File {
+    fn callback(&self, p: &Param) -> bool {
+        p.ty.as_ref()
+            .is_some_and(|ty| is_callback(ty, &self.shapes))
+    }
+}
+
 /// A default and its override both stand for a read of the declared input.
 /// Resolve a default in file scope and a supplied value in the caller's scope.
 fn input_value<'a>(
@@ -33,7 +40,7 @@ fn input_value<'a>(
     let Some(ty) = &p.ty else {
         return Some(value);
     };
-    if !(typed || defaulted) || is_action(ty) {
+    if !(typed || defaulted) || is_callback(ty, &file.shapes) {
         return Some(value);
     }
     let value = ascribe_input(value, ty, defaulted);
@@ -59,7 +66,7 @@ fn input_value<'a>(
 
 /// The component's names that a read takes as a value: its states, derives,
 /// resources, mutations, and props and injects that are not actions.
-fn value_names(c: &Component) -> BTreeSet<String> {
+fn value_names(c: &Component, file: &File) -> BTreeSet<String> {
     c.states
         .iter()
         .chain(&c.derives)
@@ -70,7 +77,7 @@ fn value_names(c: &Component) -> BTreeSet<String> {
             c.props
                 .iter()
                 .chain(&c.injects)
-                .filter(|p| !p.ty.as_ref().is_some_and(is_action))
+                .filter(|p| !file.callback(p))
                 .map(|p| p.name.clone()),
         )
         .collect()
@@ -175,8 +182,11 @@ pub(super) fn inline_use(
     };
     let first_task = ctx.visit_tasks.len();
     let drawing = ctx.drawing.len();
-    let Some(prepared) = prepare_use(node, subst, group.is_some(), ctx, out) else {
-        ctx.drawing.truncate(drawing);
+    let outer = ctx.preparing;
+    let prepared = prepare_use(node, subst, group.is_some(), ctx, out);
+    ctx.preparing = outer;
+    let Some(prepared) = prepared else {
+        ctx.drop_draws(drawing);
         return;
     };
     let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
@@ -319,9 +329,13 @@ pub(super) fn fill_prop_defaults(file: &File, c: &Component, args: &mut Vec<Attr
 }
 
 #[inline(never)]
-fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<Node>>) {
-    let mut default_nodes = Vec::new();
-    let mut named: BTreeMap<String, Vec<Node>> = BTreeMap::new();
+fn split_slot_children(children: &Nodes) -> (Nodes, BTreeMap<String, Nodes>) {
+    let section = |node: &Node| matches!(node, Node::Section { .. });
+    if !children.iter().any(section) {
+        return (children.clone(), BTreeMap::new());
+    }
+    let mut default_nodes = Nodes::new();
+    let mut named: BTreeMap<String, Nodes> = BTreeMap::new();
     for ch in children {
         if let Node::Section {
             name,
@@ -369,7 +383,7 @@ fn prepare_use<'a>(
         unreachable!("prepare_use only receives uses")
     };
     let unknown = std::mem::take(&mut ctx.copied);
-    if ctx.depth > 32 {
+    if ctx.depth > super::MAX_CALL_DEPTH {
         ctx.refuse(
             "syntax-inline-depth",
             format!("component `{name}` nests too deeply (a cycle?)"),
@@ -382,6 +396,7 @@ fn prepare_use<'a>(
         ctx.refuse("syntax-unknown-component", message, *span);
         return None;
     };
+    ctx.preparing = Some(index);
     let c = &ctx.file.components[index];
     owned::check_reports(c, ctx);
     if !c.exposes.is_empty() {
@@ -415,7 +430,7 @@ fn prepare_use<'a>(
     }
     // Renaming walks the child's authored tree while the caller's inline
     // frames remain live. Refuse an over-deep expansion before that walk.
-    let Some(rename) = needs_rename(
+    let Some((rename, deepest)) = needs_rename(
         &c.view,
         ctx.file,
         &ctx.component_index,
@@ -429,8 +444,9 @@ fn prepare_use<'a>(
         );
         return None;
     };
+    ctx.reach_depth((ctx.depth, deepest));
     let mut child_subst = outer_reads(c, *span, ctx);
-    let mut value_names = value_names(c);
+    let mut value_names = value_names(c, ctx.file);
     value_names.extend(child_subst.keys().cloned());
     let action_data = (!c.actions.is_empty()).then(|| child_subst.clone());
     if c.props.iter().any(|p| {
@@ -468,11 +484,11 @@ fn prepare_use<'a>(
     // The child's own `state`, `derive`, and `action` (LLP 1017 P4c):
     // renamed apart with this use's number and lifted into the
     // root — a derive as an expression substituted at each read.
-    let call = (!grouped && !unknown && children.is_empty())
-        .then(|| ctx.call(index, args, &child_subst))
+    let call = (!grouped && !unknown)
+        .then(|| ctx.call(index, (args, children), &child_subst, subst))
         .flatten();
     if let Some(call) = &call {
-        if ctx.repeat_call(call, *span, out) {
+        if ctx.repeat_call(call, Some(*span), out) {
             return None;
         }
         ctx.begin_draw();
@@ -491,6 +507,7 @@ fn prepare_use<'a>(
     }
     ctx.instances.push(Instance {
         component: name.clone(),
+        number: n,
         parent: Some(ctx.instance),
         call: *span,
         span: ctx.capture_callers.then_some(*span),
@@ -499,7 +516,7 @@ fn prepare_use<'a>(
         .props
         .iter()
         .chain(&c.injects)
-        .filter(|p| !p.ty.as_ref().is_some_and(is_action))
+        .filter(|p| !ctx.file.callback(p))
     {
         let expr = &child_subst[&prop.name];
         // An annotated name or `none` still needs no shared computation.
@@ -544,7 +561,7 @@ fn prepare_use<'a>(
         .flat_map(|_| c.props.iter().chain(&c.injects));
     let mut captures: Vec<_> = action_inputs
         .clone()
-        .filter(|prop| !prop.ty.as_ref().is_some_and(is_action))
+        .filter(|prop| !ctx.file.callback(prop))
         .enumerate()
         .map(|(i, prop)| {
             let hidden = format!("@capture:{declared}:{i}");
@@ -565,11 +582,7 @@ fn prepare_use<'a>(
     // the parent's), and where it was bound.
     let mut called: BTreeMap<String, (String, Vec<Expr>, crate::Span)> = BTreeMap::new();
     for (pi, prop) in action_inputs.enumerate() {
-        let is_action = prop
-            .ty
-            .as_ref()
-            .is_some_and(|ty| super::is_callback(ty, &ctx.file.shapes));
-        let used = is_action
+        let used = ctx.file.callback(prop)
             && !crate::HOST_COMMANDS.contains(&prop.name.as_str())
             && c.actions
                 .iter()
@@ -629,6 +642,7 @@ fn prepare_use<'a>(
     // for the child's derive `a`.
     // A resolved derive reads no other derive by name, so every
     // one is substituted against the same props, states and actions.
+    let store_calls = ctx.store_calls;
     let records = ctx.records;
     let derives = if let Some(cached) = ctx.resolved_derives_cache.get(c.name.as_str()) {
         Rc::clone(cached)
@@ -657,6 +671,14 @@ fn prepare_use<'a>(
     };
     let mut action_bindings: Vec<(String, Expr)> = Vec::new();
     let mut action_visits = BTreeMap::new();
+    super::store::bind_statuses(
+        c,
+        n,
+        &child_subst,
+        &mut lifted_resources,
+        &mut action_visits,
+        &mut captures,
+    );
     let data_resources: Vec<&ResourceDecl> = c
         .resources
         .iter()
@@ -685,13 +707,11 @@ fn prepare_use<'a>(
         ctx.stack_read(*span)
     };
     let routed = route.is_some() || read.is_some();
-    let framed = !c.tasks.is_empty() && c.supports_frame_tasks(true);
     // The visit can host a timer even when the component cannot keep its own frame.
-    let visit_mount = !c.tasks.is_empty()
+    let visit_task = !c.tasks.is_empty()
         && route.is_some_and(|(_, visit, _)| {
             visit.parent_instance == ctx.instance || owned::page_element(ctx, visit, c, *span)
         });
-    let visit_task = framed && visit_mount;
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
     {
@@ -941,6 +961,7 @@ fn prepare_use<'a>(
         };
         let mut base = Subst::new(map, records)
             .with_value_only(&value_names)
+            .with_kept(store_calls)
             .with_resources(resources);
         derives
             .iter()
@@ -972,9 +993,21 @@ fn prepare_use<'a>(
     };
     let mut actions = Vec::with_capacity(c.actions.len());
     if let Some(mut scope) = action_data {
-        for (p, _, source) in &captures {
+        // A copied action has no frame from which UIKit can prove the IDs.
+        // A literal prop is independent of the handler's position.
+        let panel = c.actions.iter().any(|a| {
+            super::any_command(&a.body, &|name, _| {
+                matches!(name, "showPopover" | "hidePopover")
+            })
+        });
+        for (p, value, source) in &captures {
             if !source.is_empty() {
-                scope.insert(source.clone(), Expr::Ident(p.name.clone(), p.span));
+                let input = if panel && matches!(value, Expr::Str(..)) {
+                    value.clone()
+                } else {
+                    Expr::Ident(p.name.clone(), p.span)
+                };
+                scope.insert(source.clone(), input);
             }
         }
         for st in &c.states {
@@ -1089,15 +1122,22 @@ fn prepare_use<'a>(
         }
         child_subst.insert(derive.name.clone(), expr);
     }
-    // A keyed mount runs its tasks in the frame that owns this state.
-    let row_task = framed && !visit_task && owned::framed_row(ctx);
+    // A row runs a task in the frame of the component that declares it.
+    let row_task = !c.tasks.is_empty()
+        && !visit_task
+        && c.supports_frame_tasks(true)
+        && owned::framed_row(ctx);
     if (visit_task || row_task) && ctx.route_entry.is_some() {
         ctx.page_task.get_or_insert(*span);
     }
-    if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
+    // Requests need a separate row at each use. As on a route screen,
+    // mount the timer in that arm even when the call expands inline.
+    let keyed = owned::keyed_mount(ctx);
+    let arm_task = visit_task || (keyed && !c.tasks.is_empty());
+    if row_task {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
-    let lift_tasks = !c.tasks.is_empty() && !visit_task && !row_task && !owned::keyed_mount(ctx);
+    let lift_tasks = !c.tasks.is_empty() && !visit_task && !row_task && !keyed;
     let panel_work = ctx.fixed_panel() && (lift_tasks || !data_resources.is_empty());
     let state_owner = if lift_tasks || panel_work {
         Owner::Instance
@@ -1112,7 +1152,7 @@ fn prepare_use<'a>(
             c,
             n,
             &owned,
-            lifted_resources.inputs.as_deref(),
+            &lifted_resources,
             &child_subst,
             &value_names,
             *span,
@@ -1128,11 +1168,10 @@ fn prepare_use<'a>(
     }
     let mut child = Subst::new(&child_subst, records)
         .with_value_only(&value_names)
+        .with_kept(store_calls)
         .with_resources(&lifted_resources);
     if lift_tasks {
-        let Some(wrappers) =
-            super::owned::lift_tasks(c, n, &mut child, *span, routed, visit_mount, ctx)
-        else {
+        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx) else {
             // The actions that these mutations call are not lifted either.
             ctx.extra_mutations.truncate(mutations);
             return None;
@@ -1143,7 +1182,7 @@ fn prepare_use<'a>(
         for t in &c.tasks {
             let mut task = t.clone();
             (task.gate, task.key, task.timer.0) = owned::task_inputs(t, &mut child, &ctx.lets);
-            if visit_task {
+            if arm_task {
                 task.timer.1 = owned::callback(
                     &t.timer.1,
                     t.timer.2,
@@ -1165,7 +1204,7 @@ fn prepare_use<'a>(
             }
             ctx.framed_tasks.push(task);
         }
-        if visit_task {
+        if arm_task {
             ctx.visit_tasks
                 .push((owner, instance, start..ctx.framed_tasks.len()));
         }
@@ -1215,7 +1254,9 @@ fn prepare_use<'a>(
         Rc::new(Fill {
             unknown,
             local_ids,
-            draws: (!local_ids && ctx.repeats_fill(name)).then(Default::default),
+            draws: (ctx.repeats_fill(name) && (!local_ids || ctx.shares_work()))
+                .then(Default::default),
+            expanded: Default::default(),
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),

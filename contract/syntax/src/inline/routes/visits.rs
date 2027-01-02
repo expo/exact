@@ -8,7 +8,7 @@ pub(in crate::inline) fn visit_inputs(
     root: &super::Component,
     owners: &[super::Owner],
     visits: &std::collections::BTreeMap<String, (super::Owner, String)>,
-    errors: &mut Vec<super::SyntaxError>,
+    refused: &mut super::super::Refused,
 ) -> Vec<(usize, usize, bool)> {
     use super::Owner;
     use std::collections::BTreeMap;
@@ -29,16 +29,17 @@ pub(in crate::inline) fn visit_inputs(
         .chain(root.derives.iter().map(|d| d.name.as_str()))
         .collect();
     let mut inputs = Vec::new();
-    let mut seen = errors.len();
+    let mut seen = refused.len();
     'request: for (resource, r) in root.resources.iter().enumerate() {
         // A second source follows the first one and has its gate, so one refusal stands for both.
-        let refused = errors.len() > std::mem::replace(&mut seen, errors.len());
-        if refused && r.name.contains("@else") {
+        let again = refused.len() > std::mem::replace(&mut seen, refused.len());
+        if again && r.name.contains("@else") {
             continue;
         }
         let Some((owner, entry)) = visits.get(&r.name) else {
             continue;
         };
+        let keyed = entry.starts_with(Node::USE_BINDER);
         let reads = r.request_reads();
         let mut pending: Vec<_> = reads.iter().map(|id| (id.clone(), None)).collect();
         let mut required = BTreeSet::new();
@@ -48,16 +49,20 @@ pub(in crate::inline) fn visit_inputs(
                 let input = name.split('#').next().unwrap();
                 super::SyntaxError {
                     id: "syntax-child-request-state",
-                    message: format!(
-                        "Route resource `{resource}` cannot read `{input}` {why}. \
+                    message: if keyed {
+                        format!("Keyed resource `{resource}` cannot read `{input}` {why}. Pass a value from outside the arm or initialize the input from a prop.")
+                    } else {
+                        format!(
+                            "Route resource `{resource}` cannot read `{input}` {why}. \
                          Pass a route parameter or move the source to the root."
-                    ),
+                        )
+                    },
                     span: r.span,
                 }
             };
             let Some(&slot) = slots.get(name.as_str()) else {
                 if before.is_some() && settled.contains(name.as_str()) {
-                    errors.push(refuse("before its input state initializes"));
+                    refused.push((r.name.clone(), refuse("before its input state initializes")));
                     continue 'request;
                 }
                 if let Some((source, _)) = visits.get(&name) {
@@ -65,28 +70,29 @@ pub(in crate::inline) fn visit_inputs(
                     {
                         continue;
                     }
-                    errors.push(match source == owner {
-                        true if authored(&name) == authored(&r.name) => own(r),
-                        true => later(r, &name),
+                    let error = match source == owner {
+                        true if authored(&name) == authored(&r.name) => own(r, keyed),
+                        true => later(r, &name, keyed),
                         false => refuse("unless it is an earlier resource of this visit"),
-                    });
+                    };
+                    refused.push((r.name.clone(), error));
                     continue 'request;
                 }
                 if name.contains('#') && name != *entry && !settled.contains(name.as_str()) {
-                    errors.push(refuse("outside its visit"));
+                    refused.push((r.name.clone(), refuse("outside its visit")));
                     continue 'request;
                 }
                 continue;
             };
-            if owners[slot] == Owner::Root {
+            if owners[slot] == Owner::Root || (keyed && owners[slot] == Owner::Instance) {
                 continue;
             }
             if owners[slot] != *owner || !matches!(owner, Owner::Arm { .. }) {
-                errors.push(refuse("from another owner"));
+                refused.push((r.name.clone(), refuse("from another owner")));
                 continue 'request;
             }
             if before.is_some_and(|i| slot >= i) {
-                errors.push(refuse("before it initializes"));
+                refused.push((r.name.clone(), refuse("before it initializes")));
                 continue 'request;
             }
             if required.insert(slot) {
@@ -150,36 +156,56 @@ fn authored(name: &str) -> &str {
     name.split(['#', '@']).next().unwrap()
 }
 
-fn own(r: &crate::ast::ResourceDecl) -> super::SyntaxError {
+fn kind(keyed: bool) -> &'static str {
+    if keyed {
+        "Keyed"
+    } else {
+        "Route"
+    }
+}
+
+fn own(r: &crate::ast::ResourceDecl, keyed: bool) -> super::SyntaxError {
     let resource = r.name.split('#').next().unwrap();
     super::SyntaxError {
         id: "syntax-child-request-state",
         message: format!(
-            "Route resource `{resource}` cannot read its own answer or status to decide what it \
-             asks. Keep what it needs in a state, or read another resource declared above it."
+            "{} resource `{resource}` cannot read its own answer or status to decide what it \
+             asks. Keep what it needs in a state, or read another resource declared above it.",
+            kind(keyed)
         ),
         span: r.span,
     }
 }
 
-fn later(r: &crate::ast::ResourceDecl, read: &str) -> super::SyntaxError {
+fn later(r: &crate::ast::ResourceDecl, read: &str, keyed: bool) -> super::SyntaxError {
     let resource = r.name.split('#').next().unwrap();
     let input = read.split('#').next().unwrap();
+    // Two members of one store change places there, and one of a store moves with its line.
+    let store = |name: &str| name.split_once('.').map(|(alias, _)| alias.to_owned());
+    let declared = match (store(input), store(resource)) {
+        (Some(a), Some(b)) if a == b => {
+            let own = |name: &str| name[a.len() + 1..].to_owned();
+            format!(
+                "in the store, declare `{}` above `{}`",
+                own(input),
+                own(resource)
+            )
+        }
+        (None, _) => format!("declare `{input}` above `{resource}`"),
+        (Some(alias), _) => format!("write the line of the store `{alias}` above `{resource}`"),
+    };
     super::SyntaxError {
         id: "syntax-child-request-state",
         message: format!(
-            "Route resource `{resource}` reads `{input}`, which is declared below it. The requests \
-             of a screen run in the order of their declarations, so declare `{input}` above \
-             `{resource}`."
+            "{} resource `{resource}` reads `{input}`, which is declared below it. The requests of \
+             a {} run in the order of their declarations, so {declared}.",
+            kind(keyed),
+            if keyed { "call" } else { "screen" }
         ),
         span: r.span,
     }
 }
 
-/// List of all active `Entry` visits currently on one of the routes `names`, which share an arm.
-/// When `file` declares settled route guards, returns `[]` while `@route_hold` is true
-/// so lifted visit-owned `resources.each` fire 0 protected requests during `Hold`
-/// (`LLP 1212.001` D2).
 pub(in crate::inline) fn route_visits_expr(
     file: &File,
     routes: &RoutesDecl,
@@ -258,13 +284,13 @@ pub(in crate::inline) fn route_visits_expr(
 fn answer_at(name: &str, index: Expr, shape: &TypeExpr, span: Span) -> Expr {
     let name = Expr::Ident(name.into(), span);
     let one = |subject: Expr| Expr::Match {
-        subject: Box::new(subject),
+        subject: crate::Part::new(subject),
         var: "@val".into(),
-        some: Box::new(Expr::List(
+        some: crate::Part::new(Expr::List(
             vec![Expr::Ident("@val".into(), span)].into(),
             span,
         )),
-        none: Box::new(Expr::List(Default::default(), span)),
+        none: crate::Part::new(Expr::List(Default::default(), span)),
         span,
     };
     if !matches!(shape, TypeExpr::Option(..)) {
@@ -292,24 +318,34 @@ fn first_answer(answers: Expr, shape: &TypeExpr, fallback: Expr, span: Span) -> 
     if matches!(shape, TypeExpr::Option(..)) {
         return first;
     }
-    Expr::Match {
-        subject: Box::new(first),
-        var: "@hit".into(),
-        some: Box::new(Expr::Ident("@hit".into(), span)),
-        none: Box::new(fallback),
-        span,
-    }
+    answer_or(first, "@hit", fallback, span)
 }
 
-/// The optional answer that the row at `index` asked for.
-pub(in crate::inline) fn optional_row_answer(
+/// The answer that the row at `index` asked for.
+pub(in crate::inline) fn row_answer(
     name: &str,
     index: Expr,
     shape: &TypeExpr,
+    fallback: Expr,
     span: Span,
 ) -> Expr {
-    let answers = answer_at(name, index, shape, span);
-    first_answer(answers, shape, Expr::None(span), span)
+    if matches!(shape, TypeExpr::Option(..)) {
+        let answers = answer_at(name, index, shape, span);
+        return first_answer(answers, shape, fallback, span);
+    }
+    let name = Expr::Ident(name.into(), span);
+    let at = Expr::Call("at".into(), vec![name, index].into(), span);
+    answer_or(at, "@answer", fallback, span)
+}
+
+fn answer_or(subject: Expr, var: &str, fallback: Expr, span: Span) -> Expr {
+    Expr::Match {
+        subject: crate::Part::new(subject),
+        var: var.into(),
+        some: crate::Part::new(Expr::Ident(var.into(), span)),
+        none: crate::Part::new(fallback),
+        span,
+    }
 }
 
 /// Lookup expression selecting the single visit-owned member from lifted
@@ -339,10 +375,10 @@ pub(in crate::inline) fn route_resource_lookup_expr(
             visits.clone(),
             Expr::Arrow {
                 params: vec!["@candidate".into(), "@ri".into()],
-                body: Box::new(Expr::Ternary(
-                    Box::new(eq_id),
-                    Box::new(some_list),
-                    Box::new(Expr::List(Default::default(), span)),
+                body: Box::new(Expr::choice(
+                    eq_id,
+                    some_list,
+                    Expr::List(Default::default(), span),
                     span,
                 )),
                 span,

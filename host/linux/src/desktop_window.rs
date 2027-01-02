@@ -1,6 +1,6 @@
 /// Whether a program linked for an app plays motion, whatever kind of program it is.
 #[allow(dead_code)]
-const LINKED_MOTION: bool = cfg!(feature = "uniform");
+const LINKED_MOTION: bool = cfg!(any(feature = "uniform", feature = "package-motion"));
 
 #[derive(Default)]
 struct Options {
@@ -56,6 +56,7 @@ struct Options {
     #[cfg(feature = "surfaces")]
     surfaces: surface::App,
     dev: bool,
+    theme: Rc<appearance::Theme>,
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
     gesture: Option<gesture::Attach>,

@@ -6,19 +6,19 @@ use crate::regions::Edit;
 /// The names and origins of the sources a mutation can write to.
 pub(super) fn mutation_tables(plan: &Plan, js: &mut String) {
     let mut push_list =
-        |pre: &str, f: fn(&Plan<'_>, &exact_plan::FetchesRow) -> exact_plan::StrId| {
+        |pre: &str, f: for<'a> fn(&'a Plan<'_>, &exact_plan::FetchesRow) -> &'a str| {
             js.push_str(pre);
             for (i, row) in plan.fetches.iter().enumerate() {
                 if i > 0 {
                     js.push(',');
                 }
-                js.push_str(&quote(plan.str(f(plan, row))));
+                js.push_str(&quote(f(plan, row)));
             }
         };
     push_list("const sourceNames=[", |p, r| {
-        p.sources[r.source.0 as usize].name
+        p.str(p.sources[r.source.0 as usize].name)
     });
-    push_list("],origins=[", |_, r| r.origin);
+    push_list("],origins=[", |p, r| p.fetch_place(r));
     js.push_str("];");
 }
 
@@ -106,7 +106,11 @@ pub(super) fn adopted_row(
     let mut adopt_site = page.cold.bind_action(plan, shaped);
     adopt_site.push_if(
         adoption_inputs.window,
-        "if(row.windowPitch!==undefined&&node.firstElementChild)windowAdopt({rail:node.firstElementChild,slots:node._bakedSlots=new Map()},row.children);",
+        if census.list_windows.marks {
+            "if(row.windowPitch!==undefined&&node.firstElementChild)windowAdopt({rail:row.windowBefore?node.children[1]:node.firstElementChild,slots:node._bakedSlots=new Map()},row.children);"
+        } else {
+            "if(row.windowPitch!==undefined&&node.firstElementChild)windowAdopt({rail:node.firstElementChild,slots:node._bakedSlots=new Map()},row.children);"
+        },
     );
     if !controls.ordinary && controls.activates_early() {
         crate::control::admission::writer();
@@ -210,7 +214,11 @@ pub(super) fn host_session(
         "shaped",
         crate::shapes::shared(plan),
     ));
-    let edit_tables = host::install_inspector(census, js, inline);
+    // All documents share the inspector, even when the first reaches only the router.
+    let stateful = plan.slots.len() > usize::from(plan.router.is_some())
+        || !plan.resources.is_empty()
+        || !plan.mutations.is_empty();
+    let edit_tables = host::install_inspector(census, js, inline, stateful);
     js.push_if(routed, "r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return verdict;};");
     Ok(edit_tables)
 }

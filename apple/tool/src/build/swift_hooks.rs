@@ -78,15 +78,7 @@ pub(super) fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> 
     }
 }
 
-pub(super) fn app_group_id(manifest: &serde_json::Value) -> Option<String> {
-    manifest
-        .pointer("/host/ios/appGroups/0")
-        .and_then(|v| {
-            v.as_str()
-                .or_else(|| v.get("id").and_then(|id| id.as_str()))
-        })
-        .map(str::to_owned)
-}
+pub(super) use host_hooks::app_group_id;
 
 #[path = "background.rs"]
 pub(super) mod background;
@@ -483,6 +475,7 @@ pub(super) struct SwiftHooks {
     pub control_events: bool,
     pub grid_keys: bool,
     pub choice_keys: bool,
+    pub window_choices: bool,
     pub toolbar_keys: bool,
     pub key_target: bool,
     pub press_pointer: bool,
@@ -577,6 +570,7 @@ pub(super) struct SwiftHooks {
     pub local_drops: bool,
     pub file_drops: bool,
     pub images: bool,
+    pub release_pictures: bool,
     pub image_companion: bool,
     pub image_events: super::images::ImageEvents,
     pub later_rows: bool,
@@ -589,6 +583,7 @@ pub(super) struct SwiftHooks {
     pub symbol_paint: bool,
     pub symbol_replace: bool,
     pub symbol_modes: bool,
+    pub button_symbols: bool,
     pub symbol_scale: bool,
     pub symbol_value: bool,
     pub reader: Option<super::reader::Reader>,
@@ -693,6 +688,7 @@ pub(super) struct SwiftHooks {
     pub ordered_materials: bool,
     pub recycled_glass_groups: bool,
     pub row_raster: bool,
+    pub cull_rows: bool,
     pub geometry_only: bool,
     pub worker_engine: bool,
     pub scroll: bool,
@@ -720,6 +716,7 @@ pub(super) struct SwiftHooks {
     pub alerts: bool,
     pub alert_default: bool,
     pub popover_toggle: bool,
+    pub menu_toggle: bool,
     pub captured_shown: bool,
     pub captured_clock: bool,
     pub frame_timers: bool,
@@ -739,6 +736,7 @@ pub(super) struct SwiftHooks {
     pub canvas_field_events: bool,
     pub resident: bool,
     pub linked_live: bool,
+    pub phone_live: bool,
     pub development: bool,
     pub observation: bool,
     pub simulator_nav_walk: bool,
@@ -762,6 +760,7 @@ pub(super) struct SwiftHooks {
     pub dialog_access_fixture: bool,
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
+    pub collection_script: bool,
     pub ibex_carrier: bool,
     pub app_code: bool,
     pub app_code_loaded: bool,
@@ -770,6 +769,7 @@ pub(super) struct SwiftHooks {
     pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
+    pub module_background_sessions: bool,
     pub app_upload: bool,
     pub app_download: bool,
     pub app_socket: bool,
@@ -907,6 +907,7 @@ impl SwiftHooks {
             colour_scopes: resident,
             alerts: resident,
             popover_toggle: resident,
+            menu_toggle: resident,
             visual_effects: resident,
             snap: resident,
             scrolls_left: resident,
@@ -1014,6 +1015,7 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias ModelCanvasBase = {}", self.world_base());
         }
         self.emit_scroll_links(out);
+        self.emit_row_cull(out);
         if self.scroll
             && !self.canvas
             && (self.owner.sibling_scrolls || self.owner.status_bar_ports || self.owner.reloadable)
@@ -1177,7 +1179,7 @@ struct HistoryPop {
         ]
         .map(|(linked, call)| swift(linked, call, ""))
         .concat();
-        let button = match (self.button, self.images) {
+        let button = match (self.button, self.button_symbols) {
             (true, true) => "buttonFace(id, symbolUpdate: buttonSymbolUpdate)",
             (true, false) => "buttonFace(id)",
             _ => "",

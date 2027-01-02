@@ -4,7 +4,7 @@
 //! element's request.
 
 use super::{LowerError, Lowerer};
-use contract_syntax::{data_name, Component, Expr, OwnedRow};
+use contract_syntax::{data_name, inline::declaring, Component, Expanded, Expr};
 use contract_types::{Ref, Scope, Ty};
 
 impl Lowerer<'_> {
@@ -25,7 +25,7 @@ impl Lowerer<'_> {
         &mut self,
         root: &Component,
         scope: &Scope,
-        owned: &[OwnedRow],
+        ex: &Expanded,
         has_account_partition: bool,
     ) -> Result<(), LowerError> {
         for (i, r) in root.resources.iter().enumerate() {
@@ -50,12 +50,18 @@ impl Lowerer<'_> {
                 if exact_plan::runner_owned_source(&r.source) {
                     let (source, name) = (&r.source, r.name.split('#').next().unwrap_or_default());
                     // A route's screen asks once for each visit, over a list the author did not write.
-                    let message = if !each.item.starts_with('@') {
+                    let mut by_hand = String::new();
+                    let rule = if !each.item.starts_with('@') {
                         format!("`{source}` is the runner's, one answer for the app: a resource over a list asks a data source for each element")
                     } else if contract_syntax::inline::DEVICE_FACTS.contains(&&**source) {
                         format!("`{source}` is shared by every visit to this screen. Remove `when` from `{name}` and test the condition in the view.")
                     } else {
-                        format!("`{source}` has one answer for the app, and a screen of a route asks again for each visit. Declare `{name}` in the root, and `provide` its value for the screen to `inject`.")
+                        by_hand = format!(" Declare `{name}` in the root, and `provide` its value for the screen to `inject`.");
+                        format!("`{source}` has one answer for the app, and a screen of a route asks again for each visit.")
+                    };
+                    let message = match declaring(self.file, &ex.instances, &r.name) {
+                        Some(c) => self.file.misplaced(c, &r.name, rule, &by_hand),
+                        None => rule + &by_hand,
                     };
                     return Err(LowerError {
                         id: "lower-resource-for-source",
@@ -117,18 +123,25 @@ impl Lowerer<'_> {
             if let Some(gate) = &r.gate {
                 let gate_scope = if r.pages.is_some() { scope } else { &inner };
                 let code = self.expr_code(gate, gate_scope, 0)?;
-                // @ref LLP 1161.002 D2 — a closed gate drops an answer, so the next question never
-                // reads it, also in a page of a route or a row of a list. A host's own reading,
-                // such as the time, stays. Pages reset by themselves.
+                // @ref LLP 1161.002 D2 — a closed gate drops the answer. A host fact
+                // survives a closed gate and pages reset themselves.
                 let stays = r.pages.is_some()
                     || exact_plan::runner_owned_source(&r.source)
                     || exact_plan::host_owned_source(&r.source);
-                // @ref LLP 1191 S4b — and what mounts its owning instance.
-                let shown = owned.iter().find(|o| o.name == r.name);
-                match shown.and_then(|o| o.shown.as_ref()) {
-                    _ if !stays => self.b.set_resource_mount(self.resources[i], code, code),
-                    Some(mounts) => {
-                        let mounts = self.expr_code(mounts, gate_scope, 0)?;
+                // @ref LLP 1191 S4b — a row keeps both answers while its authored
+                // `when` holds, even when a retry closes the second request's gate.
+                let owner = ex.owned.iter().find(|o| o.name == r.name);
+                let mount = if stays || r.each.is_some() && owner.is_some() {
+                    owner.and_then(|o| o.shown.as_ref())
+                } else {
+                    Some(gate)
+                };
+                match mount {
+                    Some(m) if m == gate => {
+                        self.b.set_resource_mount(self.resources[i], code, code)
+                    }
+                    Some(m) => {
+                        let mounts = self.expr_code(m, gate_scope, 0)?;
                         self.b.set_resource_mount(self.resources[i], code, mounts);
                     }
                     None => self.b.set_resource_gate(self.resources[i], code),

@@ -74,7 +74,7 @@ mod jni_measure;
 mod kept_secrets;
 #[cfg(exact_app_library)]
 pub(crate) mod library_factory;
-#[cfg(all(exact_app_library, exact_app_http))]
+#[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
 pub mod library_http;
 #[cfg(any(
     test,
@@ -97,7 +97,7 @@ pub mod library_services;
 #[cfg(all(exact_app_secrets, exact_rust_sources))]
 pub use kept_secrets::query_secrets;
 #[cfg(all(feature = "data-actor", exact_local_calls))]
-mod data_actor;
+pub mod data_actor;
 #[cfg(any(test, exact_android_keyframes, exact_exit_motion, exact_page_keyframes))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]

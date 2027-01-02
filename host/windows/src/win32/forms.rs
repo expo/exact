@@ -121,6 +121,12 @@ pub(super) struct Editor {
     busy: Cell<bool>,
     /// The last press on the page, in case it gives a field the focus.
     click: Cell<Option<(i32, i32)>>,
+    /// The field repeats a press that the page has heard.
+    #[cfg(feature = "pointers")]
+    repeats: Cell<bool>,
+    /// The field holds the mouse in a press that the page hears too.
+    #[cfg(feature = "pointers")]
+    pressed: Cell<bool>,
     /// What the next edit pastes, for a field that hears of it.
     copied: RefCell<Option<Copied>>,
     /// The focused field and its selection when the Edit menu opened.
@@ -139,9 +145,11 @@ fn alike(a: &Face, b: &Face) -> bool {
     shape(a) == shape(b)
 }
 
-/// Whether the control also says the same about them. It is made with these.
+/// Whether the control also says the same about them. It is made with these. An open one can
+/// change the words of its hint, and another is made when a hint comes or goes.
 fn worded(a: &Face, b: &Face) -> bool {
-    let words = |f: &Face| (f.keyboard, f.spellcheck, f.placeholder.clone());
+    let hint = |f: &Face| f.placeholder.as_ref().map(|hint| (hint.colour, hint.size));
+    let words = |f: &Face| (f.keyboard, f.spellcheck, hint(f));
     words(a) == words(b) && a.label == b.label
 }
 
@@ -274,6 +282,10 @@ impl Editor {
             )
             .0));
         }
+        #[cfg(feature = "pointers")]
+        if let Err(error) = self.tell(port, &open, msg, w, l) {
+            return Some(Err(error));
+        }
         let window = Window { port, editor: self };
         let outer = !self.busy.replace(true);
         let result = open.control.handle(&window, msg, WPARAM(w), LPARAM(l));
@@ -287,6 +299,51 @@ impl Editor {
             }
             Ok(v.0)
         }))
+    }
+
+    /// Whether `hwnd` is the field, and the mouse still holds the press that the page heard. The
+    /// field takes the mouse over and tells its end, or the window keeps the mouse and does.
+    #[cfg(feature = "pointers")]
+    pub unsafe fn takes_over(&self, hwnd: isize) -> bool {
+        let field = self
+            .current()
+            .is_some_and(|o| o.control.hwnd.0 as isize == hwnd);
+        field && GetKeyState(VK_LBUTTON.0.into()) < 0
+    }
+
+    /// Tell the page of a press in the field, which Windows sends to the field alone.
+    #[cfg(feature = "pointers")]
+    unsafe fn tell(&self, port: &Port, open: &Open, msg: u32, w: usize, l: isize) -> Result<()> {
+        use crate::Input;
+        let post = |input| port.post_field(port.targets.capture(input));
+        let area = open.control.area.get();
+        let (x, y) = (
+            l as i16 as i32 + area.left,
+            (l >> 16) as i16 as i32 + area.top,
+        );
+        match msg {
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if self.repeats.get() => {
+                // A released press is over for the page too.
+                self.pressed.set(GetKeyState(VK_LBUTTON.0.into()) < 0);
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                super::shell::begin(port, (x, y));
+                self.pressed.set(true);
+                post(Input::FieldDown(x, y, super::message_keys()))?;
+            }
+            WM_MOUSEMOVE if self.pressed.get() => super::shell::follow(port, (x, y), w),
+            WM_LBUTTONUP if self.pressed.take() => {
+                super::shell::lift(port, (x, y), w);
+                post(Input::Lift(x, y, super::message_keys()))?;
+            }
+            // The field takes the mouse again for its own drag.
+            WM_CAPTURECHANGED if l == open.control.hwnd.0 as isize => (),
+            WM_CAPTURECHANGED | WM_KILLFOCUS | WM_CANCELMODE if self.pressed.take() => {
+                post(Input::Cancel)?;
+            }
+            _ => (),
+        }
+        Ok(())
     }
 
     /// The driver posts to the parent even when the editor holds the mouse.
@@ -433,6 +490,9 @@ impl Editor {
         {
             return Ok(true);
         }
+        if down && !composing && self.answer.get().is_none() {
+            self.modifier(port, control, msg, sample)?;
+        }
         let at = control.store().caret_offset();
         if !chord && control.key(&window, &key)? {
             // An arrow can leave the part of a tall field that the page shows.
@@ -455,7 +515,9 @@ impl Editor {
         control.finish_input(&window)?;
         let repeat = msg.lParam & (1 << 30) != 0;
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
-        let mut message = self.left(port, control.id, name, sample, repeat);
+        let mut message = self
+            .left(port, control.id, name, sample, repeat)
+            .with_key(crate::key_code(msg.wParam, msg.lParam));
         // A shortcut presses its button, which can save a file or copy text.
         #[cfg(feature = "copy-text")]
         if !repeat {
@@ -463,6 +525,34 @@ impl Editor {
         }
         port.post_field(message)?;
         Ok(true)
+    }
+
+    /// Tell the page of a modifier key pressed alone. The editor and its text service get it too. A
+    /// password field tells the page of no key that it uses, and Shift types its capitals.
+    unsafe fn modifier(
+        &self,
+        port: &Port,
+        control: &Control,
+        msg: &super::MSG,
+        held: crate::Held,
+    ) -> Result<()> {
+        let Some((name, held)) = port.targets.modifier(msg.wParam, msg.lParam, held) else {
+            return Ok(());
+        };
+        if control.is_private() {
+            return Ok(());
+        }
+        control.finish_input(&Window { port, editor: self })?;
+        let repeat = msg.lParam & (1 << 30) != 0;
+        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+        let mut message = (port.targets)
+            .field_key(control.id, name, held, repeat)
+            .with_key(crate::key_code(msg.wParam, msg.lParam));
+        #[cfg(feature = "copy-text")]
+        if !repeat {
+            message.press = Some(port.targets.copies.lock().unwrap().interval());
+        }
+        port.post_field(message)
     }
 
     /// The message for a key that the editor leaves to the page, which may have heard it already.
@@ -505,12 +595,13 @@ impl Editor {
         let window = port.hwnd as usize;
         let repeat = msg.lParam & (1 << 30) != 0;
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
-        let mut message =
-            (port.targets).field_offer(control.id, key, held, repeat, move |offered| {
+        let mut message = (port.targets)
+            .field_offer(control.id, key, held, repeat, move |offered| {
                 let answer = WPARAM(offered as usize);
                 // It fails only when the window is gone.
                 let _ = unsafe { PostMessageW(Some(HWND(window as _)), ANSWER, answer, LPARAM(0)) };
-            });
+            })
+            .with_key(crate::key_code(msg.wParam, msg.lParam));
         #[cfg(feature = "copy-text")]
         if !repeat {
             message.press = Some(port.targets.copies.lock().unwrap().interval());
@@ -703,10 +794,18 @@ impl Editor {
         if ours && GetFocus() != open.control.hwnd {
             let _ = SetFocus(Some(open.control.hwnd));
         }
-        let click = self.click.get();
-        if let Some(at) = click.filter(|&at| open.active.borrow().takes(at)) {
+        // A field can also have the focus for another reason, and be at that place later.
+        let pressed = open.active.borrow().pressed;
+        let click = pressed.filter(|_| self.click.get() == pressed);
+        if click.is_some() {
             self.click.take();
+        }
+        if let Some(at) = click.filter(|&at| open.active.borrow().takes(at)) {
+            #[cfg(feature = "pointers")]
+            self.repeats.set(true);
             open.press(at);
+            #[cfg(feature = "pointers")]
+            self.repeats.set(false);
         }
         open.commands
             .install(commands, open.control.store().is_composing());
@@ -1023,7 +1122,7 @@ impl Open {
         if recolor {
             control.invalidate(WM_SIZE)?;
         }
-        Ok(())
+        control.set_hint(next.face.placeholder.as_ref())
     }
 }
 
@@ -1115,7 +1214,7 @@ impl FieldHost for Window<'_> {
         Ok(())
     }
 
-    unsafe fn traverse(&self, _: HWND, shift: bool) -> Result<()> {
+    unsafe fn traverse(&self, _: HWND, shift: bool, key: LPARAM) -> Result<()> {
         let Some(open) = self.editor.current() else {
             return Ok(());
         };
@@ -1124,8 +1223,11 @@ impl FieldHost for Window<'_> {
             locks: message_keys().locks,
             ..Default::default()
         };
-        let key = (self.editor).left(self.port, open.control.id, "Tab", held, false);
-        self.port.post_field(key)
+        let repeat = key.0 & (1 << 30) != 0;
+        let message = (self.editor)
+            .left(self.port, open.control.id, "Tab", held, repeat)
+            .with_key(crate::key_code(VK_TAB.0.into(), key.0));
+        self.port.post_field(message)
     }
 
     unsafe fn install(&self) -> Result<()> {

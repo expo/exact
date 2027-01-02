@@ -5,6 +5,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 
+#[path = "lsp/stores.rs"]
+mod stores;
+
 const EXACT: &str = env!("CARGO_BIN_EXE_exact");
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -287,6 +290,34 @@ fn component_rename_includes_the_import_and_members_header_after_a_refusal() {
     }
     contract::compile_path(&app).unwrap();
     editor.finish();
+}
+
+#[test]
+fn a_store_is_renamed_in_every_file_and_its_members_complete_in_a_test() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    let desk = dir.path().join("desk.contract");
+    let root = "use Desk, Field from \"./desk.contract\"\ncomponent App:\n  store desk = Desk(\"Hi\")\n  provide:\n    desk\n  view:\n    Field()\n";
+    let source = "store Desk(first: string):\n  state draft = first\n  members \"./more.contract\"\n\ncomponent Field:\n  inject:\n    desk: Desk\n  view:\n    text desk.draft\n";
+    let more = dir.path().join("more.contract");
+    let members = "members Desk\n  derive long = draft.length > 3\n";
+    std::fs::write(&desk, source).unwrap();
+    std::fs::write(&more, members).unwrap();
+    let mut editor = Editor::start(json!({}), json!([]));
+    editor.edit(&uri(&app), 1, root);
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    let tests = uri(&dir.path().join("app.test.contract"));
+    let items = editor.complete(&tests, 1, false, "test \"draft\":\n  expect state des|");
+    assert_eq!(labels(&items), ["desk.draft", "desk.long"]);
+    let edits = editor.request(
+        "textDocument/rename",
+        json!({"textDocument":{"uri":uri(&app)},"position":{"line":2,"character":16},"newName":"Bench"}),
+    );
+    for (file, src) in [(&app, root), (&desk, source), (&more, members)] {
+        apply_rename(&edits, file, src, "Desk", "Bench");
+    }
+    contract::compile_path(&app).unwrap();
+    editor.quit();
 }
 
 fn apply_rename(edits: &Value, file: &Path, src: &str, old: &str, new: &str) {

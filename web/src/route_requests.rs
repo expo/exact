@@ -298,7 +298,7 @@ pub(crate) fn document(
         )
     });
     let helpers = if needs_request_helpers {
-        format!("{}{}", helpers, sources::REQUEST_HELPERS)
+        format!("{}{}", helpers, sources::request_helpers_js(plan))
     } else {
         helpers
     };
@@ -819,7 +819,7 @@ pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool, answers: bo
     };
     let open = pick(startup, "if(routeOpen())return[];");
     let read = pick(answers, "readAnswers(true);");
-    format!("{OPENING}{{{open}{read}{ask}{waits}return {visits}{allowed}.map(e=>e[1]);}}routeAfBc=routeAfOpenBc();turn.listen();")
+    format!("{OPENING}{{{open}{read}{ask}{waits}return {visits}{allowed}.map(e=>e[1]);}}turn.listen();routeAfBc=routeAfOpenBc();")
 }
 
 macro_rules! hides {

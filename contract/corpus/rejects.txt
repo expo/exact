@@ -412,13 +412,10 @@ component App:
     column:
       Card() key=1
 component Card:
-  state shown = false
-  action show:
-    shown = true
-  task hint mount:
-    after(3000, show, wait=idle)
+  state note = "Long text"
   view:
-    text (shown ? "Hint" : "Hidden")
+    scroll:
+      text note
 ---
 == lower-component-style
 component App:
@@ -3240,6 +3237,8 @@ component App:
 == syntax-members-section
 members App:
   state step = 1
+  provide:
+    step
   view:
     text "x"
 ---
@@ -5442,3 +5441,155 @@ component Clock:
     every(1000, beat)
   view:
     text `${beats}`
+---
+== syntax-store-access
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    input bind=desk.draft aria-label="Title"
+---
+== syntax-store-member
+store Counter():
+  state count = 0
+  provide:
+    count
+
+component App:
+  store counter = Counter()
+  view:
+    text `${counter.count}`
+---
+== syntax-store-cycle
+store Cart():
+  store prices = Prices()
+  state dishes = 0
+
+store Prices():
+  store cart = Cart()
+  derive total = 10
+
+component App:
+  store cart = Cart()
+  view:
+    text `${cart.dishes}`
+---
+== syntax-store-size
+store S0():
+  state count = 0
+
+store S1():
+  store left = S0()
+  store right = S0()
+
+store S2():
+  store left = S1()
+  store right = S1()
+
+store S3():
+  store left = S2()
+  store right = S2()
+
+store S4():
+  store left = S3()
+  store right = S3()
+
+store S5():
+  store left = S4()
+  store right = S4()
+
+store S6():
+  store left = S5()
+  store right = S5()
+
+store S7():
+  store left = S6()
+  store right = S6()
+
+store S8():
+  store left = S7()
+  store right = S7()
+
+store S9():
+  store left = S8()
+  store right = S8()
+
+store S10():
+  store left = S9()
+  store right = S9()
+
+store S11():
+  store left = S10()
+  store right = S10()
+
+store S12():
+  store left = S11()
+  store right = S11()
+
+component App:
+  store top = S12()
+  view:
+    text "a"
+---
+== syntax-store-unknown
+component App:
+  store desk = Desk("7")
+  view:
+    text "Desk"
+---
+== syntax-store-name
+store Desk(id: string):
+  state draft = id
+
+component App:
+  state desk = "Oak"
+  store desk = Desk("7")
+  view:
+    text "Desk"
+---
+== syntax-store-arguments
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk()
+  view:
+    text desk.draft
+---
+== syntax-store-inject
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    text desk.draft
+---
+== type-store-argument
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk(7)
+  view:
+    text desk.draft

@@ -320,13 +320,16 @@ fn specialize_app_code(
             )
         },
     )?;
-    let offered_by_lang = exact_library_build::check_all_sources(app, names).map_err(|why| {
-        refuse(
-            diagnostic::APP_CODE,
-            why,
-            "Check exported sources in compiled app code and app.ts",
-        )
-    })?;
+    let offered_by_lang =
+        exact_library_build::check_all_sources_for(app, names, "wasm32-unknown-unknown").map_err(
+            |why| {
+                refuse(
+                    diagnostic::APP_CODE,
+                    why,
+                    "Check exported sources in compiled app code and app.ts",
+                )
+            },
+        )?;
     if let Some((owner, overlap)) = manifest["dataActor"]["sources"]
         .as_array()
         .into_iter()
@@ -497,8 +500,6 @@ fn specialize_app_code(
         &source_owners,
         &ts_sources,
         ts_uses_direct,
-        has_direct,
-        &grants,
         resolve,
     )?;
     for (_, used, _) in &mut lang_sources {

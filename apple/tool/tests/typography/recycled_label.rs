@@ -1198,7 +1198,8 @@ fn a_cached_label_tracks_its_line_colour() {
         .unwrap();
     let options = include_str!("../../../fonts/FaceOptionsStub.swift");
     fs::write(dir.join("Support.swift"), format!("{support}\n{options}")).unwrap();
-    let sim = Simulator::fresh_named("f3-underline-offset-apple").unwrap();
+    fs::write(dir.join("ExglWire.swift"), exact_scene::EXGL_SWIFT).unwrap();
+    let sim = Simulator::fresh_named("line-inks").unwrap();
     for select in ["", r#" user-select="text""#] {
         let source = format!(
             r#"component App:
@@ -1227,6 +1228,8 @@ fn a_cached_label_tracks_its_line_colour() {
             root.join("swift/Typography.swift"),
             root.join("fonts/MarkdownText.swift"),
             root.join("fonts/LineHeight.swift"),
+            dir.join("ExglWire.swift"),
+            root.join("selection/GlyphLayout.swift"),
             root.join("fonts/UnderlinePosition.swift"),
             root.join("fonts/UnderlineReader.swift"),
             root.join("selection/SelectableParagraph.swift"),

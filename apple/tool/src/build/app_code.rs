@@ -2,16 +2,30 @@
 //! (LLP 1279 D1, D2). A development build opens it as the app starts, so an edit compiles no host.
 //! A release links it.
 use super::*;
+pub use exact_library_build::{
+    active_stream, capabilities, check_all_sources_for, check_service_grants, delivery_digest,
+    detect_all, detect_all_for, direct, drawing_only_module, file, sends, services_for_plan,
+    services_need, sources, Host, KotlinNativeDevCompiler, Language,
+};
 use exact_library_build::{
     apple_target, apple_triple, grants, lock_work, run, write_entry, xcrun_sdk_path, Built,
     CrateType, Package, WorkLock,
 };
-pub use exact_library_build::{
-    capabilities, check_all_sources, check_service_grants, delivery_digest, detect_all,
-    detect_all_for, direct, drawing_only_module, file, sends, services_need, sources, Host,
-    KotlinNativeDevCompiler, Language,
-};
 use std::{process::Command, result::Result};
+
+/// The installed library answers the same calls in the staged script check and the build record.
+pub(super) fn compiled_sources(linked: bool, app_dir: &Path) -> Result<Vec<String>, String> {
+    if linked {
+        sources(app_dir)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+pub fn delivery_sources(linked: bool, app_dir: &Path) -> Result<String, String> {
+    let native = compiled_sources(linked, app_dir)?.join(" ");
+    Ok(format!("private let deliveryNativeSources = {native:?}\n"))
+}
 
 /// Its place in a development app for the Mac.
 pub const BUNDLED: &str = "Contents/Frameworks/AppCode.dylib";
@@ -93,6 +107,9 @@ pub const HEADER: &str = "bool exact_app_libraries_install(void *, const void *)
 
 pub const ACCOUNT_HEADER: &str =
     "bool exact_account_origin_install_app_libraries(void *, const void *);\nconst void *exact_app_libraries(void);\n";
+
+pub const ACCOUNT_STREAM_HEADER: &str =
+    "bool exact_account_view_has_pending_latest(void *);\nbool exact_account_view_calls_pump_frame(void *);\n";
 
 pub const ACCOUNT_HTTP_HEADER: &str =
     "bool exact_account_origin_install_library_http(void *, void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), void (*)(void *, uint64_t), void (*)(void *));\n";
@@ -205,7 +222,11 @@ pub fn check_ios(
     }
     grants(&manifest.json)?;
     check_service_grants(app, &manifest.json, Some(Host::Ios))?;
-    let by_lang = check_all_sources(app, &exact_core_plan::app_sources(plan))?;
+    let by_lang = check_all_sources_for(
+        app,
+        &exact_core_plan::app_sources(plan),
+        "aarch64-apple-ios",
+    )?;
     for name in manifest.data_actor() {
         if let Some((lang, _)) = by_lang
             .iter()

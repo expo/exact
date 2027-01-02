@@ -436,6 +436,34 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
 }
 
 #[test]
+#[ignore = "scrolls an AppKit window under a pointer that rests"]
+fn a_link_that_passes_under_the_pointer_gets_no_view() {
+    let page = r#"component Page:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    scroll testId="pane" width=300 height=200 background-color="canvas":
+      for i in range(50) key=i:
+        row testId=`row-${i}` width=300 background-color="canvas":
+          :hover:
+            background-color="rgb(200, 220, 255)"
+          text "•" testId=`mark-${i}` width=20 user-select="none"
+          text testId=`line-${i}`:
+            text `Line ${i} with `
+            text "a link" role="link" press=flip
+"#;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.passing", "name": "Passing"});
+    let manifest = json!({"name": "Passing", "app": id, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let out = snapshot_target().join("macos-resting-pointer");
+    let exercise = include_str!("RestingPointer.swift");
+    crate::exercise_window(app.path(), &out, "Passing", exercise, false);
+}
+
+#[test]
 #[ignore = "builds a release app and presses a link in its window"]
 fn the_uniform_renderer_shows_links_and_columns_that_appkit_keeps() {
     let page = r#"component Page:
@@ -493,7 +521,10 @@ fn the_uniform_renderer_shows_an_elements_states() {
             }
         }
     });
-    let page = r##"style key:
+    let page = r##"keyframes stays:
+  from opacity=1
+  to opacity=1
+style key:
   background-color="#ffffff"
   color="#000000"
   :hover:
@@ -529,6 +560,9 @@ component Page:
         :hover:
           background-color="#000000"
       image "http://SERVER/red.png" testId="late" placeholder="assets/green.png" fadeDuration=2000 alt="" position="absolute" left=200 top=0 width=40 height=40
+      if !on:
+        box testId="goes" position="absolute" left=250 top=0 width=40 height=40 background-color="#00ff00" -exact-exit-animation="stays 9s linear both":
+          box width=40 height=20 background-color="#0000ff"
       button "Panel" testId="open" popovertarget="panel"
       column id="panel" popover="manual" width=180 height=80:
         button "Mute" testId="mute" press=flip

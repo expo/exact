@@ -144,7 +144,7 @@ pub(crate) fn run(
                     .filter(|line| !(bun && line.starts_with("Found "))),
             ),
             roots,
-            &work.mounts,
+            work,
         ));
     }
     let checker_dir = library_dir(checker).and_then(|p| p.canonicalize().ok());
@@ -169,13 +169,13 @@ pub(super) fn config(work: &crate::snapshot::CheckerWork, files: &[&str]) -> ser
             "target": "ES2020", "module": "ESNext", "moduleResolution": "bundler", "strict": true,
             "allowImportingTsExtensions": true,
             "noEmit": true, "skipLibCheck": true, "lib": [
-                "ES2020", "ES2021.String", "ES2022.Array", "ES2022.Object", "ES2022.String",
-                "ES2023.Array", "DOM"
+                "ES2020", "ES2021.String", "ES2022.Array", "ES2022.Error",
+                "ES2022.Object", "ES2022.String", "ES2023.Array", "DOM"
             ]
         },
         "files": files
     });
-    if let Some(condition) = work.package_condition.get() {
+    if let Some(condition) = work.package_target.get().condition() {
         config["compilerOptions"]["customConditions"] = serde_json::json!([condition]);
     }
     config
@@ -249,6 +249,27 @@ fn checker_input(line: &str, stage: &Path, checker_dir: Option<&Path>) -> Option
     (permitted && resolved.is_file()).then_some(resolved)
 }
 
+/// The file that was staged as `file`.
+pub(crate) fn source_file(
+    file: &Path,
+    app: &Path,
+    dep_root: Option<&Path>,
+    roots: Option<&crate::snapshot::PackageRoots>,
+    mounts: &crate::snapshot::SourceMounts,
+) -> PathBuf {
+    match (
+        roots.and_then(|r| r.root(file)),
+        dep_root,
+        file.strip_prefix("node_modules"),
+    ) {
+        (Some(root), _, Ok(rel)) => root.join(rel),
+        (_, Some(root), Ok(rel)) => crate::snapshot::dependency_directory(root).join(rel),
+        _ => mounts
+            .resolve(file)
+            .map_or_else(|| app.join(file), |(path, _)| path),
+    }
+}
+
 fn diagnostic<'a>(
     stage: &Path,
     req: &BuildRequest<'_>,
@@ -256,7 +277,7 @@ fn diagnostic<'a>(
     first: usize,
     rows: impl Iterator<Item = &'a str>,
     roots: Option<&crate::snapshot::PackageRoots>,
-    mounts: &crate::snapshot::SourceMounts,
+    work: &crate::snapshot::CheckerWork,
 ) -> BuildError {
     let mut location = None;
     let mut messages = Vec::new();
@@ -319,17 +340,7 @@ fn diagnostic<'a>(
                         .map(|row| byte_column(row, col))
                 })
                 .unwrap_or(col);
-            let file = match (
-                roots.and_then(|r| r.root(file)),
-                req.dep_root,
-                file.strip_prefix("node_modules"),
-            ) {
-                (Some(root), _, Ok(rel)) => root.join(rel),
-                (_, Some(root), Ok(rel)) => crate::snapshot::dependency_directory(root).join(rel),
-                _ => mounts
-                    .resolve(file)
-                    .map_or_else(|| req.app_dir.join(file), |(path, _)| path),
-            };
+            let file = source_file(file, req.app_dir, req.dep_root, roots, &work.mounts);
             Location { file, line, col }
         };
         messages.push(format!(
@@ -348,7 +359,8 @@ fn diagnostic<'a>(
     let mut error = BuildError::new(
         "contract-ts-typecheck",
         format!(
-            "TypeScript type check failed:\n{}",
+            "{} TypeScript type check failed:\n{}",
+            work.package_target.get().label(),
             messages.join("\n").replace(
                 stage.to_string_lossy().as_ref(),
                 &req.app_dir.to_string_lossy()

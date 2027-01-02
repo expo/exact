@@ -12,19 +12,66 @@ pub fn is_simple_leaf(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
 }
 
 /// Whether the leaf is an image whose width its style gives, in lengths or percentages of the known
-/// width around it, and whose height its style or that width gives. The caller leaves out ratios. A
-/// percentage of a height is left out too: the height around the image can follow from its own.
+/// width around it, and whose height follows from its style or from that width. In block flow a
+/// percentage of a height that is not known is `auto`.
 #[cold]
-pub fn is_image_of_given_width(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
-    let px = |v: LengthValue| v.is_nonneg_finite_px();
-    let given = |v: LengthValue| px(v) || v.is_percentage();
-    let limits = |a: usize| [style.min_size[a], style.max_size[a]].into_iter();
+pub fn is_image_in_flow(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
+    let given = |v: &LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
+    let mut all = [style.size, style.min_size, style.max_size]
+        .into_iter()
+        .flatten();
     style.leaf_sizing.is_replaced()
-        && given(style.size[0])
-        && (style.size[1].is_auto() || px(style.size[1]))
-        && limits(0).all(|v| v.is_auto() || given(v))
-        && limits(1).all(|v| v.is_auto() || px(v))
+        && given(&style.size[0])
+        && all.all(|v| v.is_auto() || given(&v))
         && !source.text_can_overflow()
+}
+
+/// [`is_image_in_flow`] without percentages of a height, from which a ratio would give the image a
+/// natural width. The caller leaves out ratios.
+pub fn is_image_of_given_width(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
+    let heights = [style.size[1], style.min_size[1], style.max_size[1]];
+    !heights.iter().any(|v| v.is_percentage()) && is_image_in_flow(style, source)
+}
+
+/// The answer for an image with an automatic size, or a height that is a percentage of an unknown
+/// one. The general solver has to find what the natural size of an image with two sizes decides.
+#[cold]
+#[inline(never)]
+pub fn measure_open_image(
+    s: &BoxStyle,
+    src: &dyn MeasureLeaf,
+    known: [Option<U>; 2],
+    edges: [U; 2],
+) -> Option<(U, U, U, Option<U>)> {
+    let open = s.size.contains(&LengthValue::Auto) || s.size[1].is_percentage();
+    if !s.leaf_sizing.is_replaced() || !open {
+        return None;
+    }
+    let [w, h] = measure_image(s, src, known, edges)?;
+    Some((w, w, h, None))
+}
+
+/// The content width of an image whose own width is a percentage without a basis: its natural
+/// width, or the width that its height gives. A percentage of a height counts as `auto`: the caller
+/// knows that there is none around it.
+#[cold]
+#[inline(never)]
+pub fn natural_image_width(
+    style: &BoxStyle,
+    source: &dyn MeasureLeaf,
+    calc: &CalcTable,
+) -> Option<U> {
+    // A limit to the height would limit the width by the ratio.
+    if !is_image_in_flow(style, source)
+        || [style.min_size[1], style.max_size[1]] != [LengthValue::Auto; 2]
+        || style.limits_width_by_ratio()
+    {
+        return None;
+    }
+    let edges = box_edges(style, None, calc).ok()?;
+    let height = resolve_length(style.size[1], None, calc).ok()?;
+    let height = height.map(|v| style.specified_border_size(v, 1, edges[1]) - edges[1]);
+    Some(measure_image(style, source, [None, height], edges)?[0])
 }
 
 /// Whether the leaf is an absolute image whose size follows from its style, its natural size and its
@@ -99,7 +146,7 @@ fn measure_sized_leaf(
     let mut measure = |sizes| measure_leaf_cached(tree, node, src, space.env, sizes, memos);
     let (_, natural_width, mut natural_height, mut baseline) = match measure(known) {
         Some(answer) => answer,
-        None => measure_open_image(style, src, known)?,
+        None => measure_open_image(style, src, known, edges)?,
     };
     let clamp = |width: U| width.min(max[0]).max(min[0]);
     let mut width = clamp(natural_width);
@@ -107,16 +154,16 @@ fn measure_sized_leaf(
         let known = [Some(width), known[1]];
         (_, _, natural_height, baseline) = match measure(known) {
             Some(answer) => answer,
-            None => measure_open_image(style, src, known)?,
+            None => measure_open_image(style, src, known, edges)?,
         };
         // With both sizes open, the ratio gives the width again from the rounded height.
         if style.leaf_sizing.is_replaced() && style.size == [LengthValue::Auto; 2] {
             let known = [None, Some(natural_height)];
-            width = clamp(measure_open_image(style, src, known)?.1);
+            width = clamp(measure_open_image(style, src, known, edges)?.1);
         }
     }
     let mut height = known[1].unwrap_or_else(|| natural_height.min(max[1]).max(min[1]));
-    if known[1].is_none() && style.uses_ratio() {
+    if known[1].is_none() && style.uses_ratio() && !style.leaf_sizing.is_replaced() {
         if let Some(ratio) = AspectRatio::preferred(style.aspect_ratio).ok()? {
             let border = style.transfer_border_size(ratio, edges, 1, width + edges[0]);
             let content = space.ratio_block_grows_to_content(style);

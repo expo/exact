@@ -38,6 +38,7 @@ mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
 pub mod sounds;
+pub mod spelling;
 mod streams;
 pub mod surfaces;
 pub use metadata::{check_dataset, check_dataset_for};
@@ -54,7 +55,7 @@ pub mod videos;
 mod vocabulary;
 pub mod workspace;
 mod world;
-pub use world::{Descriptor, World};
+pub use world::{provided, Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
 use exact_core_plan::AdmissionSite;
@@ -75,9 +76,9 @@ pub use images::{
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
-    request_headers, socket_url, transport, web_link, Transport, HEADERS_REPAIR,
-    LOOPBACK_CLIENT_HEADER,
+    asks_by_post, invalid_socket_url, leaves_for, loopback_client, names_client, read_url,
+    reads_with_headers, request_headers, request_origin, request_url, socket_url, transport,
+    web_link, Transport, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
 use serde::{Deserialize, Serialize};
@@ -240,15 +241,16 @@ mod window;
 #[cfg(any(feature = "activities", feature = "signed-live"))]
 pub(crate) use window::recolours;
 pub use window::{
-    before_unload, desktop_links, keydown, opened, opens_browser, reads_page, status_item,
+    before_unload, desktop_links, keydown, moves, opened, opens_browser, reads_page, status_item,
     window_links,
 };
 use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
-    clock, context_menus, context_part, context_presenter, field_groups, keeps_pictures, menus,
-    module_commands, opens_windows, popover_actions, reads_formats, sidebar, unsupported,
-    DataWindow, MotionWindow, CLIENT, CLIENT_REPAIR, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
+    clock, context_menus, context_part, context_presenter, field_groups, keeps_pictures,
+    links_windows, menus, module_commands, opens_windows, popover_actions, reads_formats,
+    shares_collection, sidebar, unsupported, DataWindow, MotionWindow, CLIENT, CLIENT_REPAIR,
+    CLOCK, CLOCK_REPAIR, COLLECTION_WINDOWS, COLLECTION_WINDOWS_REPAIR, CONTEXT, CONTEXT_REPAIR,
     DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR,
     OPEN_REPLY_REPAIR, ORIENTATION, ORIENTATION_REPAIR, PICTURES, PICTURES_REPAIR, POPOVERS,
     POPOVERS_REPAIR, READER, READER_REPAIR, REFRESH, REFRESH_REPAIR, SIDEBAR, SIDEBAR_REPAIR,
@@ -363,13 +365,19 @@ fn describe_build(
     }
     let uniform = json["renderer"] == "uniform";
     let mut app = App {
-        world: world::binding(&json)?,
+        world: provided(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
         #[cfg(feature = "app-code")]
         app_code,
         streams: streams::names(&json, plan),
         #[cfg(feature = "data-actor")]
-        data_actor: strings(&json["dataActor"]["sources"]),
+        data_actor: {
+            // The compiler refuses a name that no platform's Contract calls.
+            let calls = exact_core_plan::app_sources(plan);
+            let mut names = strings(&json["dataActor"]["sources"]);
+            names.retain(|name| calls.contains(name));
+            names
+        },
         drag_reads: String::new(),
         regions: regions::request(&json)?,
         images: Images::collect(root, plan, (payload.as_ref(), uniform))?,
@@ -602,6 +610,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             Provider::Commands => {}
             _ if module_commands && app.workspace.is_none() => {}
             _ if collection && !other_commands && app.workspace.is_none() => {}
+            _ if collection && opens_windows(p) && app.workspace.is_none() => {
+                presenter::opens_beside_records(app, p)?
+            }
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "wall-clock")]
             _ if presenter == Provider::TimedCommands => {}
@@ -719,7 +730,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut photo_scales = std::collections::BTreeSet::new();
     let mut gestured = std::collections::BTreeSet::new();
     let mut panes = std::collections::BTreeSet::new();
-    let mut browser_links = std::collections::BTreeSet::new();
+    let mut apart = std::collections::BTreeSet::new();
     let mut search_tabs = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
     let hints = hints::named(p);
@@ -843,8 +854,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             (n.bindings.iter().map(|id| p.binding(id)))
                 .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
         };
-        if exact_core_plan::opens_browser(p, &n, &["https://"]) {
-            browser_links.extend(n.bindings.iter().map(|id| id.0));
+        if exact_core_plan::opens_apart(p, &n, &["https://"]) {
+            apart.extend(n.bindings.iter().map(|id| id.0));
         }
         if exact_core_plan::marks_search_tab(p, &n) {
             search_tabs.extend(n.bindings.iter().map(|id| id.0));
@@ -1101,10 +1112,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     return Ok(());
                 }
                 if !vocabulary::style(style) {
-                    let name = style.name().replace('_', "-");
+                    let name = spelling::style(style);
                     let why = app.uniform.then(|| drawn::refusal(style, &name)).flatten();
                     return Err(why.unwrap_or_else(|| {
-                        format!("Linux does not support the style `{name}`. Remove it from the Linux entry.")
+                        format!("Linux does not support the style {name}. Remove it from the Linux entry.")
                     }));
                 }
             }
@@ -1146,7 +1157,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     if exact_core_plan::binding_literal_value(p, &b)
                         != Some(exact_plan::Value::Bool(false))
                     {
-                        return Err(format!("Linux supports only literal false for {prop:?}"));
+                        return Err(format!(
+                            "Linux supports only literal false for `{}`",
+                            spelling::property(prop)
+                        ));
                     }
                     return Ok(());
                 }
@@ -1171,10 +1185,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     return Ok(());
                 }
                 if prop == Target {
-                    if browser_links.contains(&(index as u32)) {
+                    if apart.contains(&(index as u32)) {
                         return Ok(());
                     }
-                    return Err(r#"Linux opens a link with `target="_blank"` in the person's browser. Start its `href` with https://, or remove `target` or `window`"#.into());
+                    return Err(r#"Linux opens a link with `target="_blank"` or `window` to a page of the app in another window, and one with `target="_blank"` to the web in the person's browser. Start its `href` with / in an app with `routes`, or with https:// for the browser. Otherwise remove `target` or `window`"#.into());
                 }
                 if !vocabulary::property(prop) && prop.widget_aria().is_none() {
                     if let Some(why) = exact_core_plan::spin_value_refusal(&b, "Linux") {
@@ -1183,18 +1197,35 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     if let Some(why) = exact_core_plan::swipes::delete_refusal(p, &b, "Linux") {
                         return Err(why);
                     }
-                    let name = prop.name();
+                    let name = spelling::property(prop);
                     return Err(format!(
                         "Linux does not support the property `{name}`. Remove it from the Linux entry."
                     ));
                 }
-                if matches!(prop, Href | Command | SemanticTag) {
+                if prop == Command {
+                    let mut unsupported = None;
+                    let closed = exact_core_plan::closed_string_words(p, &b, |value| {
+                        if !matches!(value, "show-modal" | "close" | "request-close") {
+                            unsupported = Some(format!("unsupported Linux command {value:?}"));
+                        }
+                    });
+                    if let Some(reason) = unsupported {
+                        return Err(reason);
+                    }
+                    if !closed {
+                        return Err(r#"Linux needs to know every value of `command`. Use "show-modal", "close" or "request-close" in each branch."#.into());
+                    }
+                }
+                if matches!(prop, Href | SemanticTag) {
                     let Some(id) = exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str)
                     else {
                         if prop == Href {
                             return Ok(());
                         }
-                        return Err(format!("Linux needs a literal {prop:?}"));
+                        return Err(format!(
+                            "Linux needs a literal `{}`",
+                            spelling::property(prop)
+                        ));
                     };
                     let value = p.str(exact_plan::StrId(id));
                     match prop {
@@ -1213,9 +1244,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                             return Err(
                                 "Linux links must name an in-app path or an HTTPS address".into()
                             )
-                        }
-                        Command if !matches!(value, "show-modal" | "close" | "request-close") => {
-                            return Err(format!("unsupported Linux command {value:?}"))
                         }
                         _ => {}
                     }

@@ -179,10 +179,10 @@ fn migration_agrees_with_check_about_data() {
     let plain = json!({ "app": app });
     let cases = [
         (
-            "collection: macOS, Linux, Android and standalone iOS admit local rows.",
+            "collection: the web, macOS, Linux, Android and standalone iOS admit local rows.",
             &plain,
             rows("", "", "", ""),
-            &["ios", "macos", "android", "linux"][..],
+            &["web", "ios", "macos", "android", "linux"][..],
         ),
         (
             "iOS, macOS and Linux admit account rows.",
@@ -191,7 +191,19 @@ fn migration_agrees_with_check_about_data() {
             &["ios", "macos", "linux"],
         ),
         (
-            "On macOS and iPad, an account app can open several windows",
+            "On Linux, the windows of an app share its local rows.",
+            &plain,
+            rows(
+                "routes nav:\n  home \"/\"\n",
+                "",
+                "  action another:\n    openWindow(path(\"home\"))\n",
+                "      button \"Another\" press=another\n",
+            ),
+            // Android opens the second window, which then closes.
+            &["web", "ios", "macos", "android", "linux"],
+        ),
+        (
+            "On macOS and iPad, an app can open several windows over local or account rows.",
             &auth,
             rows(
                 &format!("routes nav:\n  home \"/\"\n{account}"),

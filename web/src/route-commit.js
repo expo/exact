@@ -7,9 +7,12 @@
 /*owner-kept{*//*}else{*//*recent-push{*/  if(at>0&&recentPush?.visit===id&&recentPush.entry.index===at-1&&recentPush.entry.url?.split('#',1)[0]===url)
     return recentPush;
 /*}else{*//*}recent-push*//*}owner-kept*/  let target;
-  navigation.entries().findLast(e=>{
+  /*cold-opener{*/const first=left||current().left;
+  /*}else{*//*}cold-opener*/navigation.entries().findLast(e=>{
     const state=e.index<at&&/*cover{*/(nav.was||/*}else{*//*}cover*//*shell-travel{*/e.url?.split(/[?#]/,1)[0]===url.split('?',1)[0]/*}else{*/e.url?.split('#',1)[0]===url/*}shell-travel*//*cover{*/)/*}else{*//*}cover*/&&(e.getState());
-    return state?.scope===routeScope&&/*cover{*/routeStood(state.router?.stack.at(-1),id,path)/*}else{*/state.router?.stack.at(-1)[0]===id/*}cover*/&&(target={key:e.key,state/*cover{*/:state.router.stack.at(-1)[0]===id?state:{}/*}else{*//*}cover*/});
+    /*cold-opener{*/if(state!==false&&!state?.router&&first?.key===e.key&&first.publication===scopeKey&&first.focusVisit===id)
+      return target={key:e.key,state:first};
+    /*}else{*//*}cold-opener*/return state?.scope===routeScope&&/*cover{*/routeStood(state.router?.stack.at(-1),id,path)/*}else{*/state.router?.stack.at(-1)[0]===id/*}cover*/&&(target={key:e.key,state/*cover{*/:state.router.stack.at(-1)[0]===id?state:{}/*}else{*//*}cover*/});
   });
   return target;
 }/*}else{*//*}native-pop*/
@@ -39,7 +42,7 @@ function routeCommit(){publishing++;try{/*commit-blur{*//*}else{*/if(publishing>
     if(traversing==='install')traversing='stamp';
     /*}else{*//*}continuation*/stamp(
     (changed/*native-pop{*/||pending&&prev!==top/*}else{*//*}native-pop*//*continuation{*/||traversing===true/*}else{*//*}continuation*//*commit-blur{*/||routeBlur.arrival/*}else{*//*redirect-link{*/||traversing/*}else{*//*}redirect-link*//*}commit-blur*/)&&(published&&!traversing||routeAddress()!==url/*commit-blur{*//*stack-hash{*/||routeBlur.arrival?.redirected&&top[5]!==location.hash.slice(1)/*}else{*//*}stack-hash*//*}else{*//*}commit-blur*/)&&url,
-    published&&!traversing&&/*opened{*/(routeOpened.has(now)||/*}else{*//*}opened*//*tabs{*/(tabChanged||/*}else{*//*}tabs*//*native-pop{*/(now.length>old.length&&old.every((e,i)=>e[0]===now[i][0]/*cover{*/||routeTook(nav,e,now[i])/*}else{*//*}cover*/)/*split-push{*/||routeSplitPush/*}else{*//*}split-push*/)/*}else{*/(old.length<now.length/*split-push{*/||routeSplitPush/*}else{*//*}split-push*/)/*}native-pop*//*tabs{*/)/*}else{*//*}tabs*//*opened{*/)/*}else{*//*}opened*/);/*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*native-pop{*/
+    published&&!traversing&&/*opened{*/(routeOpened.has(now)||/*}else{*//*}opened*//*tabs{*/(tabChanged/*reset{*/&&!routeResets.has(now)/*}else{*//*}reset*/||/*}else{*//*}tabs*//*native-pop{*/(now.length>old.length&&old.every((e,i)=>e[0]===now[i][0]/*cover{*/||routeTook(nav,e,now[i])/*}else{*//*}cover*/)/*split-push{*/||routeSplitPush/*}else{*//*}split-push*/)/*}else{*/(old.length<now.length/*split-push{*/||routeSplitPush/*}else{*//*}split-push*/)/*}native-pop*//*tabs{*/)/*}else{*//*}tabs*//*opened{*/)/*}else{*//*}opened*/);/*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*native-pop{*/
     if(pending?.opener&&now.at(-2)===prev)prev[opener]=pending.opener;
     pending=null;/*}else{*//*}native-pop*//*undrawn*/}
 /*continuation{*/if(traversing==='stamp'){
