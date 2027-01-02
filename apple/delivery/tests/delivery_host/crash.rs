@@ -14,6 +14,20 @@ static LINKED: unsafe extern "C" fn(*const c_void) =
 const APP: &str = "EXACT_CRASHING_APP";
 
 const APP_SOURCE: &str = r#"
+// A crash reporter of the app, there before the host: it reports and lets the signal end the app.
+func installReporter() {
+  var action = sigaction()
+  action.sa_flags = SA_SIGINFO
+  action.__sigaction_u.__sa_sigaction = { signal, info, _ in
+    let known = signal == SIGABRT || Int(bitPattern: info!.pointee.si_addr) == 64
+    let text: StaticString = known ? "reported\n" : "fault lost\n"
+    write(1, text.utf8Start, text.utf8CodeUnitCount)
+    Darwin.signal(signal, SIG_DFL)
+  }
+  sigaction(SIGSEGV, &action, nil)
+  sigaction(SIGABRT, &action, nil)
+}
+
 func overflow(_ depth: Int) -> Int { overflow(depth + 1) + depth }
 
 // The threads of the test program have a signal stack. Like the main thread of an app, a new
@@ -21,6 +35,7 @@ func overflow(_ depth: Int) -> Int { overflow(depth + 1) + depth }
 @_cdecl("exact_crashing_app")
 public func crashingApp(_ end: Int32) {
   Thread {
+    if end >= 6 { installReporter() }
     guard let host = DeliveryHost.launchBundled() else { _exit(1) }
     // Reading the host after the report waits until the first pixel is on record.
     host.notifyFirstPixelAndScheduleHealth()
@@ -36,6 +51,8 @@ public func crashingApp(_ end: Int32) {
       let heap = malloc_default_zone()!
       heap.pointee.introspect.pointee.force_lock(heap)
       abort()
+    case 6: UnsafeMutablePointer<Int>(bitPattern: 64)!.pointee = 1
+    case 7: abort()
     default: _exit(0)
     }
   }.start()
@@ -88,7 +105,7 @@ fn an_update_that_crashes_after_its_first_pixel_twice_is_left() {
     let update = serde_json::to_vec(&update).unwrap();
     let library = build_library(tmp.path());
     let resources = resources.to_str().unwrap();
-    for [first, second, third] in [[1, 2, 0], [3, 4, 5]] {
+    for [first, second, third] in [[1, 2, 0], [3, 4, 5], [6, 7, 0]] {
         let home = tmp.path().join(format!("home-{first}"));
         let store = home.join("Library/Application Support/app.exact.crash/ExactDelivery");
         fs::create_dir_all(&store).unwrap();
@@ -127,12 +144,16 @@ fn an_update_that_crashes_after_its_first_pixel_twice_is_left() {
             let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
             let signal = match end {
                 0 => None,
-                1 | 5 => Some(libc::SIGABRT),
+                1 | 5 | 7 => Some(libc::SIGABRT),
                 2 => Some(libc::SIGBUS),
+                6 => Some(libc::SIGSEGV),
                 _ => Some(libc::SIGTRAP),
             };
             assert_eq!(out.status.signal(), signal, "end {end}: {text}");
             assert!(text.contains(&format!("release {release}")), "{text}");
+            // The action that was there before the host gets the same fault, once.
+            let reports = text.matches("reported\n").count();
+            assert_eq!(reports, usize::from(end >= 6), "end {end}: {text}");
         }
     }
 }

@@ -357,6 +357,10 @@ pub(crate) fn transaction(root: &Path) -> Result<Lock> {
 }
 
 pub(crate) fn lock_file(path: &Path) -> Result<File> {
+    #[cfg(test)]
+    if WRITES_LEFT.get() == Some(0) && !path.exists() {
+        return Err(io::Error::from(io::ErrorKind::StorageFull).into());
+    }
     let file = OpenOptions::new()
         .read(true)
         .write(true)

@@ -293,6 +293,14 @@ impl Error {
     }
 }
 
+/// A damaged file counts as a missing one.
+fn intact<T>(read: Result<Option<T>>) -> Result<Option<T>> {
+    match read {
+        Err(error) if error.is_damage() => Ok(None),
+        read => read,
+    }
+}
+
 /// Unified author-facing opt-in bootstrap configuration carried in `delivery.json`
 /// across Web, Apple, and Android builds (LLP 1172.014; LLP 1193 D1).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

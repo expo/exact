@@ -1,6 +1,6 @@
 --- a/delivery/src/record.rs
 +++ b/delivery/src/record.rs
-@@ -380,6 +380,10 @@
+@@ -384,6 +384,10 @@
      } else {
          NonBlockingLockExclusive
      };

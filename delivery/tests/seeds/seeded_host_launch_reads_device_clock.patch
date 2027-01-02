@@ -1,6 +1,6 @@
 --- a/delivery/src/lib.rs
 +++ b/delivery/src/lib.rs
-@@ -345,7 +345,7 @@
+@@ -353,7 +353,7 @@
      /// or the clock predates issuance. An online update can rotate an expired
      /// root only with a valid successor (LLP 1172.014 E5, LLP 1193 D1).
      pub fn parse_for_launch(bytes: &[u8]) -> Result<(Self, exact_trust::RootMetadata)> {

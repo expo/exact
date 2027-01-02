@@ -206,7 +206,15 @@ impl Delivery {
                     });
                 }
             } else {
-                lease = self.launch_lease(boot.activation)?;
+                lease = match self.launch_lease(boot.activation) {
+                    // No space for the lease is none for the attempt, so the release starts without one.
+                    Err(error)
+                        if error.is_full_disk() && boot.stable && !upgraded && admit.is_none() =>
+                    {
+                        None
+                    }
+                    lease => lease?,
+                };
                 if lease.is_none() {
                     if !active.schema.reads(schema_version) {
                         return Err(Error::Schema("selected release cannot read on-disk state"));

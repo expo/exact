@@ -210,6 +210,7 @@ fn a_damaged_file_does_not_stop_the_next_update() {
             _ => ActiveRelease::Embedded,
         };
         assert_eq!(launch.active, expected);
+        store.prune_unreferenced().unwrap();
         let next = fixture.install(&mut store, 2, &[("plan", b"next")]);
         assert_eq!(store.select_launch().unwrap(), ActiveRelease::Staged(next));
     }

@@ -1130,7 +1130,8 @@ launch without an app command. On macOS it also
 On iOS and macOS, an update that crashes twice in a row, before its first
 frame or within 30 seconds after it, is left at the next launch. The app
 returns to the last release that ran for 30 seconds, or to the one built
-into it. On a full disk, an update that has not yet run for 30 seconds
+into it. After the first frame, a stack overflow counts only on the main
+thread. On a full disk, an update that has not yet run for 30 seconds
 waits, and the built-in release runs.
 
 Before selecting an update, iOS checks the verified plan against the

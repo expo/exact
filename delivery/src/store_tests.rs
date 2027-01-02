@@ -942,6 +942,43 @@ fn a_disk_that_fills_after_an_attempt_is_on_record_fails_no_later_step() {
 }
 
 #[test]
+fn a_release_the_host_refuses_is_left_for_the_healthy_one_on_a_full_disk() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    let first = fixture.install(&mut store, 1, &[("plan", b"first")]);
+    healthy(&mut store, first);
+    fixture.install(&mut store, 2, &[("plan", b"second")]);
+    drop(store);
+    let mut session = launch_session(&fixture).unwrap();
+    // Space for the quarantine, its refusal and the attempt, and none for the crash marker.
+    let writes = 2 + u32::from(cfg!(feature = "refusals"));
+    let left = with_space(writes, || session.reject_launch()).unwrap();
+    assert_eq!(left, ActiveRelease::Staged(first));
+    assert!(session.boot_id().is_some());
+    assert!(!session.crash_marker_slot().is_armed());
+}
+
+#[test]
+fn a_full_disk_starts_the_release_that_a_rollback_left() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    let first = fixture.install(&mut store, 1, &[("plan", b"first")]);
+    healthy(&mut store, first);
+    fixture.install(&mut store, 2, &[("plan", b"second")]);
+    drop(store);
+    let mut session = launch_session(&fixture).unwrap();
+    session.mark_first_pixel(0).unwrap();
+    session.report_unhealthy("broken", 1).unwrap();
+    drop(session);
+    // The rollback began an activation that has no launch lock yet.
+    let session = with_space(0, || launch_session(&fixture));
+    assert_eq!(
+        session.unwrap().active_release(),
+        ActiveRelease::Staged(first)
+    );
+}
+
+#[test]
 fn an_unfinished_first_launch_leaves_the_next_binary_its_updates() {
     for allowed in 0..2 {
         let mut fixture = Fixture::new();
