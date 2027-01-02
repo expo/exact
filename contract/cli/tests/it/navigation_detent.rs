@@ -270,3 +270,24 @@ fn automatic_sheet_heights_belong_to_ios_popovers() {
     )
     .is_err());
 }
+
+#[test]
+fn dialog_presentation_is_a_literal_and_only_sheets_take_detents() {
+    let compile = |attrs: &str| {
+        contract::compile(&format!(
+            "component App:\n  view:\n    dialog id=\"card\" aria-label=\"Info\" navigationPresentation={attrs}:\n      text \"Details\"\n"
+        ))
+    };
+    compile(r#""sheet" background-color="white" navigationDetent="medium""#).unwrap();
+    compile(r#""overlay""#).unwrap();
+    for attrs in [
+        r#""push""#,
+        r#""overlay" navigationDetent="medium""#,
+        r#""overlay" navigationGrabber="visible""#,
+        r#""sheet" role="alertdialog""#,
+        r#""overlay" popover="auto""#,
+    ] {
+        let error = compile(attrs).unwrap_err().to_string();
+        assert!(error.contains("navigationPresentation"), "{error}");
+    }
+}

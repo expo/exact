@@ -707,7 +707,7 @@ final class Snapshot {
     }
     func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
         guard table == .dialog, activeNodes.contains(id), T.self == ExactSceneDialog.self else { return nil }
-        let d = ExactSceneDialog(node: id, kind: 1, commanded: 1, closedby: 1, has_detents: 0, grabber: 0, title_or_detents_offset: 0, title_or_detents_count: 0)
+        let d = ExactSceneDialog(node: id, kind: 1, commanded: 1, closedby: 1, has_detents: 0, grabber: 0, placement: 0, title_or_detents_offset: 0, title_or_detents_count: 0)
         return d as? T
     }
 }

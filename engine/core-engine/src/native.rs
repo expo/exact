@@ -997,6 +997,24 @@ impl Dialogs {
                     .0
                     .unwrap_or_default()
             };
+            let placement = numbers
+                .id(node)
+                .filter(|_| root.kind == 1)
+                .map_or(0, |slot| {
+                    let props = reader.get(slot).and_then(|r| r.properties.carried());
+                    let mode = match props
+                        .as_ref()
+                        .and_then(|p| p.get(PropId::NavigationPresentation as u16))
+                    {
+                        Some(Value::Str(s)) if *s == "sheet" => 1,
+                        Some(Value::Str(s)) if *s == "overlay" => 2,
+                        _ => 0,
+                    };
+                    let pinned = _core
+                        .computed_style(slot)
+                        .is_some_and(|s| s.insets.iter().any(|v| !matches!(v, StyleValue::Auto)));
+                    mode | (u32::from(pinned) << 2)
+                });
             let dialog = Dialog::new(
                 node,
                 root.kind,
@@ -1008,6 +1026,7 @@ impl Dialogs {
                 root.closes,
                 u32::from(has_detents),
                 root.grabber,
+                placement,
             );
             #[cfg(exact_popover_side)]
             let dialog = Dialog {

@@ -63,6 +63,7 @@ struct ExactSceneDialog {
   var closedby: UInt32
   var has_detents: UInt32 = 0
   var grabber: UInt32 = 0
+  var placement: UInt32 = 0
 }
 struct ExactSceneDialogPart {
   var node: UInt32
@@ -755,7 +756,35 @@ struct DialogsMain {
       "reopened alert: \(host.events), \(host.toggles)")
   }
 
+  static func checkOverlay() {
+    let host = makeSheet()
+    host.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let scene = host.snapshot!
+    scene.paint[1] = ExactScenePaint(background_light: 255)
+    check(
+      host.dialogues.make(1)?.modalPresentationStyle == .overFullScreen, "paint selects overlay")
+    scene.dialogs[1]?.placement = 1
+    check(host.dialogues.make(1)?.modalPresentationStyle == .pageSheet, "painted sheet")
+    scene.paint[1] = nil
+    scene.dialogs[1]?.placement = 2
+    let panel = host.dialogues.make(1)!
+    host.dialogues.controllers[1] = panel
+    check(panel.modalPresentationStyle == .overFullScreen, "transparent overlay")
+    let root = UIView(frame: CGRect(x: 0, y: 1600, width: 300, height: 180))
+    host.views[1] = root
+    for size in [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390)] {
+      host.frame.size = size
+      panel.view.frame = host.bounds
+      panel.view.addSubview(root)
+      root.frame.origin = host.dialogues.dialogOrigin(1, root.frame)
+      check(
+        root.center == CGPoint(x: size.width / 2, y: size.height / 2),
+        "overlay center \(root.center) in \(size)")
+    }
+  }
+
   static func main() {
+    checkOverlay()
     checkReopenedAlert()
     checkMenuReuse()
     checkSheet()

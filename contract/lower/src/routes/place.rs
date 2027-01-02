@@ -340,15 +340,38 @@ impl NavPlace {
                 a.span,
             );
         }
-        // Only a route is presented, or the list of a `select` (`controls::pushed_select`). A
-        // form drawn in place with no `navigationKey` would put its header under the status
-        // bar, where its buttons get no touches.
+        // A dialog owns its presentation even outside a navigation stack.
+        if tag == "dialog" && !has("navigationKey") {
+            for a in attrs.iter().filter(|a| a.name == "navigationPresentation") {
+                let overlay = matches!(&a.value, Expr::Str(s, _) if s == "overlay");
+                if !overlay && !matches!(&a.value, Expr::Str(s, _) if s == "sheet")
+                    || has("popover")
+                    || attrs.iter().any(|a| {
+                        a.name == "role"
+                            && matches!(&a.value, Expr::Str(s, _) if s == "alertdialog")
+                    })
+                {
+                    return err(
+                        "lower-attr-value",
+                        r#"Use navigationPresentation="sheet" or "overlay" on a modal dialog. Remove navigationPresentation on an alert or popover."#,
+                        a.span,
+                    );
+                }
+                if overlay && (has("navigationDetent") || has("navigationGrabber")) {
+                    return err(
+                        "lower-attr-value",
+                        r#"Detents and grabbers belong to sheets. Use navigationPresentation="sheet" or remove navigationDetent and navigationGrabber."#,
+                        a.span,
+                    );
+                }
+            }
+        }
         if let Some(a) = attrs
             .iter()
             .rev()
             .find(|a| a.name == "navigationPresentation")
             .filter(|a| {
-                tag != "select"
+                !matches!(tag, "select" | "dialog")
                     && !has("navigationKey")
                     && !matches!(&a.value, Expr::Str(s, _) if s.is_empty())
             })

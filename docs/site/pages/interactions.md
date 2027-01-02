@@ -457,21 +457,23 @@ A page listening for `keydown` hears only finished characters. The canvas has no
 
 A `dialog` opens with `command="show-modal"` on a button, or the `showModal("id")` action, and closes with `command="close"` or the `close("id")` action. Escape closes it too. `closedby="any"` lets a click outside close it as well. With `closedby="none"`, for example during a save, only the app's own buttons and actions close it. Its `close` event calls an action. An action can close a dialog and also leave the screen that holds it. Every host draws a dialog.
 
-An iPhone shows a dialog as a sheet, as tall as its content until the screen is full. If the content can be taller, put all of it in one `scroll height="100%"` directly inside the `dialog`. To keep a title or a button in view, use `display="flex" flex-direction="column"` on the `dialog` and `flex=1 min-height=0` on the `scroll` between them. Leave out the dialog's own height so that the `scroll` can end above the keyboard.
+An iPhone normally shows a dialog as a sheet, as tall as its content until the screen is full. If the content can be taller, put all of it in one `scroll height="100%"` directly inside the `dialog`. To keep a title or a button in view, use `display="flex" flex-direction="column"` on the `dialog` and `flex=1 min-height=0` on the `scroll` between them. Leave out the dialog's own height so that the `scroll` can end above the keyboard.
 
-A `background-color` on the `dialog` itself replaces the sheet with a box of your own. A browser centers that box, and an iPhone places it at the top left of the page. To center it on both, give it a place and a size:
+On iOS, set `navigationPresentation="sheet"` to keep the sheet when you give it a background. Set `navigationPresentation="overlay"` to show a panel over the page, even with a transparent background. The panel centers in the safe area above the docked keyboard and follows rotation. Its height fits its content by default. Set a width for a narrower card.
+
+Without the attribute, a visible background on the dialog itself selects an overlay unless you set detents or show or hide the grabber. Use detents and grabbers only with sheets. Both values keep the host's usual modal dialog on the web, macOS, Android, Linux and Windows. The browser centers the dialog and Android uses a sheet.
 
 ```contract
 component Menu:
   view:
     column:
       button "Open" commandfor="menu" command="show-modal"
-      dialog id="menu" aria-label="Menu" position="absolute" inset=0 margin="auto" width="20rem" height="fit-content" background-color="-exact-secondary-background" border-radius=16 padding=20:
+      dialog id="menu" aria-label="Menu" navigationPresentation="overlay" width="20rem" background-color="-exact-secondary-background" border-radius=16 padding=20:
         text "Choose a view"
         button "Close" commandfor="menu" command="close"
 ```
 
-On an iPhone this box lies inside the safe area. With `viewport-fit="cover"` on the app's root it lies in the whole window instead, so one of full height reaches under the status bar and the home indicator. To keep its content clear of them, write `padding-top="var(--exact-safe-area-inset-top)"` and `padding-bottom="var(--exact-safe-area-inset-bottom)"` on the `dialog`. Android shows the box as a sheet that ends below the status bar, where the top padding is 0. `env(safe-area-inset-top)` would leave a gap there.
+To place the panel yourself on iOS, pin an edge, for example with `position="absolute" top=0 left=0 right=0`. The offsets start inside the safe area. With `viewport-fit="cover"` on the app's root it lies in the whole window instead, so one of full height reaches under the status bar and the home indicator. To keep its content clear of them, write `padding-top="var(--exact-safe-area-inset-top)"` and `padding-bottom="var(--exact-safe-area-inset-bottom)"` on the `dialog`. Android shows the box as a sheet that ends below the status bar, where the top padding is 0. `env(safe-area-inset-top)` would leave a gap there.
 
 A `dialog role="alertdialog"` is the platform's alert, such as iOS's. Its `aria-label` is the question, a `text` the message, each action a `button` with a `press` that also closes it, and one Cancel button that only closes it:
 

@@ -124,6 +124,14 @@ extension DialogHost {
     if let banner = view as? Banner { return frontmost(banner) }
     return controller.presentingViewController != nil && !controller.isBeingDismissed
   }
+  // The keyboard and safe area can change without a new scene.
+  func placeOverlay(_ panel: ContentController, _ id: UInt32) {
+    guard controllers[id] === panel, let root = host?.views[id], root.superview === panel.view,
+      let frame = host?.snapshot?.node(id)?.frame
+    else { return }
+    root.frame.origin = dialogOrigin(id, frame)
+  }
+
   func dialogOrigin(_ id: UInt32, _ frame: CGRect) -> CGPoint {
     guard let panel = controllers[id] as? ContentController else { return .zero }
     let covers = panel.modalPresentationStyle == .overFullScreen
@@ -144,7 +152,20 @@ extension DialogHost {
     guard covers, let host, panel.view is SceneContent else {
       return covers || panel.lastLayout != nil ? frame.origin : .zero
     }
-    // The modal fills the window. The engine laid the dialog out in the document's viewport.
+    if let dialog = declaredDialog(id), dialog.placement & 4 == 0 {
+      let view = panel.view!
+      var area = view.bounds.inset(by: view.safeAreaInsets)
+      if #available(iOS 15.0, *) {
+        let keyboard = view.keyboardLayoutGuide.layoutFrame
+        if keyboard.maxY >= view.bounds.maxY - 1 && keyboard.width >= area.width {
+          area.size.height = max(0, min(area.maxY, keyboard.minY) - area.minY)
+        }
+      }
+      if !area.isEmpty {
+        return CGPoint(x: area.midX - frame.width / 2, y: area.midY - frame.height / 2)
+      }
+    }
+    // Edge offsets belong to the document, even under a navigation bar.
     let document = host.contentRect
     return host.convert(frame.offsetBy(dx: document.minX, dy: document.minY).origin, to: nil)
   }

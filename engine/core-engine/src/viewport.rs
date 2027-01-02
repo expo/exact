@@ -333,7 +333,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         (paint.background_light | paint.background_dark) & 255 != 0
                     });
             match dialog.kind {
-                1 => !painted,
+                1 => match dialog.placement & 3 {
+                    1 => true,
+                    2 => false,
+                    _ => !painted,
+                },
                 3 => !painted || dialog.closedby != 0,
                 _ => false,
             }

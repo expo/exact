@@ -153,6 +153,7 @@ final class GuardedPresenterVC: UIViewController {
     var closedby: UInt32
     var has_detents: UInt32 = 0
     var grabber: UInt32 = 0
+    var placement: UInt32 = 0
   }
   struct ExactSceneDialogPart {
     var node: UInt32

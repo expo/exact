@@ -1321,3 +1321,29 @@ fn a_popover_stands_at_the_named_box_of_its_own_row_or_of_a_row_around_it() {
     assert_eq!(anchors(&mut host)[..4], [None, None, Some(b), Some(b)]);
     crate::work_tests::in_place_equals_rebuild(&mut host.engine);
 }
+
+#[test]
+fn modal_placement_keeps_the_authored_edges_and_presentation() {
+    let mut host = presented(
+        r#"component App:
+  view:
+    column:
+      dialog id="plain" aria-label="Plain" testId="plain" background-color="white"
+      dialog id="sheet" aria-label="Sheet" testId="sheet" navigationPresentation="sheet" background-color="white"
+      dialog id="overlay" aria-label="Overlay" testId="overlay" navigationPresentation="overlay"
+      dialog id="top" aria-label="Top" testId="top" position="absolute" top=0
+      dialog id="fill" aria-label="Fill" testId="fill" position="absolute" inset=0 navigationPresentation="overlay"
+"#,
+    );
+    for (name, placement) in [
+        ("plain", 0),
+        ("sheet", 1),
+        ("overlay", 2),
+        ("top", 4),
+        ("fill", 6),
+    ] {
+        let node = host.node(name);
+        let row = host.scene.row::<exact_scene::Dialog>(node).unwrap().0;
+        assert_eq!(row.placement, placement, "{name}");
+    }
+}

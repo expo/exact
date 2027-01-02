@@ -2743,6 +2743,7 @@
             2
           ]
         ],
+        ["placement", "u32", [0, 6]],
         [
           "title_or_detents",
           "str"
@@ -2752,6 +2753,7 @@
         "commanded": "0 inline, 1 presented by a command, 2 presented by a command with a popover toggle handler on UIKit.",
         "backdrop_flags": "Bit 0 selects the light and dark RGBA colours. Bit 1 asks for the lightest system blur behind the colour.",
         "side": "Preferred popover side, 0 automatic, 1 above, 2 below, 3 left, 4 right. Other dialogs use 0.",
+        "placement": "Low two bits select automatic (0), sheet (1) or overlay (2) on UIKit. Bit 2 preserves the authored document position of an edge-pinned box.",
         "has_detents": "Only a sheet with explicit heights sets this bit. Its string holds the space-separated heights. Otherwise the string holds the title.",
         "grabber": "0 follows the number of sheet heights, 1 shows the grabber and 2 hides it."
       },

@@ -127,7 +127,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",
         ),
         "navigationPresentation" => Some(
-            r#"On a route, how it opens: `"modal"`, `"fullscreen"` or `"popover"`; without it the route is pushed. On a `select`, `navigationPresentation="push"` opens the options on iOS as a page of the navigation stack the `select` is in, with the chosen one checked. Back closes the list without a `change`. The list is no route: it has no URL. Outside a stack and on the other targets the `select` is the usual pop-up menu."#,
+            r#"On a route, how it opens: `"modal"`, `"fullscreen"` or `"popover"`; without it the route is pushed. On a modal `dialog`, `"sheet"` or `"overlay"` selects an iOS sheet or a panel over the page regardless of background colour. Other hosts keep their usual modal dialog. On a `select`, `navigationPresentation="push"` opens the options on iOS as a page of the navigation stack the `select` is in, with the chosen one checked. Back closes the list without a `change`. The list is no route: it has no URL. Outside a stack and on the other targets the `select` is the usual pop-up menu."#,
         ),
         "-exact-scroller-style" => Some(
             r#"On macOS, `scroll -exact-scroller-style="overlay"` draws scrollbars over the document. Omit the attribute or use `"system"` to follow the system preference."#,

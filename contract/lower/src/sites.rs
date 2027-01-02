@@ -132,8 +132,10 @@ impl Backdrop {
             alert: last("role")
                 .is_some_and(|a| matches!(&a.value, Expr::Str(role, _) if role == "alertdialog")),
             popover: last("popover").is_some(),
-            painted_panel: last("background-color").is_some_and(|a| panel_background(&a.value))
-                && last("navigationDetent").is_none()
+            painted_panel: last("navigationPresentation").map_or_else(
+                || last("background-color").is_some_and(|a| panel_background(&a.value)),
+                |a| matches!(&a.value, Expr::Str(s, _) if s == "overlay"),
+            ) && last("navigationDetent").is_none()
                 && last("navigationGrabber")
                     .is_none_or(|a| matches!(&a.value, Expr::Str(s, _) if s == "auto")),
         })

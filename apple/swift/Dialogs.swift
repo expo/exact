@@ -360,7 +360,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
       if let content = viewIfLoaded as? SceneContent, let host = content.host {
-        paintFitSheet(host, UInt32(content.tag))
+        if modalPresentationStyle == .overFullScreen {
+          host.dialogues.placeOverlay(self, UInt32(content.tag))
+        } else {
+          paintFitSheet(host, UInt32(content.tag))
+        }
       }
       if needsFirstLayout {
         pending = false
@@ -530,7 +534,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
     let controller = dialogController(r)
     controller.modalPanel = r.kind == 1 && declaredDialog(id)?.kind == 3
-    // Only a surface on the box itself selects document placement.
     let paint: ExactScenePaint? = s.row(id, .paint)
     let painted =
       r.has_detents == 0 && r.grabber == 0
@@ -548,7 +551,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     content.accessibilityViewIsModal = r.kind == 1
     if r.kind == 1 { content.accessibilityLabel = s.name(id) }
     controller.view = content
-    if painted && r.kind == 1 {
+    let mode = r.placement & 3
+    if r.kind == 1 && (mode == 2 || mode == 0 && painted) {
       controller.modalPresentationStyle = .overFullScreen
       content.backgroundColor = UIColor.black.withAlphaComponent(0.2)
       paintDialogBackdrop(controller, r, host)

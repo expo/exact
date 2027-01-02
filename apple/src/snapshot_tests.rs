@@ -291,10 +291,10 @@ fn only_inline_content_extends_the_scroll_view() {
     add(3, 0, -68., 200., vec![4]);
     add(4, 0, 0., 500., vec![]);
     let extent = |mut scene: Tables, kind, commanded| {
-        scene
-            .sides
-            .dialogs
-            .insert(3, (Dialog::new(3, kind, commanded, 0, 0, 0), String::new()));
+        scene.sides.dialogs.insert(
+            3,
+            (Dialog::new(3, kind, commanded, 0, 0, 0, 0), String::new()),
+        );
         let revision = Producer::new(1, 1).unwrap().walked(scene).unwrap().unwrap();
         measure_scroll_extent(&revision)
     };

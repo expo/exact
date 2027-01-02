@@ -316,12 +316,14 @@ final class Observe: XCTestCase {{
 fn dialogs_keep_their_place_in_every_kind_of_page() -> Result<()> {
     const PAGE: &str = r##"      text "Head"
       column padding-top="PAD":
-        for name in ["top", "middle", "bottom", "fill"] key=name:
+        for name in ["auto", "top", "middle", "bottom", "fill"] key=name:
           button `Open ${name}` commandfor=name command="show-modal"
       text "Foot"
 "##;
     // XCTest cannot tap under the status bar, so the buttons stay clear of the edges.
-    const DIALOGS: &str = r##"      dialog id="top" aria-label="At the top" position="absolute" top=0 left=0 right=0 margin=0 width="100%" max-width="100%" height="fit-content" background-color="#ffeecc":
+    const DIALOGS: &str = r##"      dialog id="auto" aria-label="Centered" padding=16 border-radius=12 background-color="#ffeecc":
+        button "Close auto" commandfor="auto" command="close"
+      dialog id="top" aria-label="At the top" position="absolute" top=0 left=0 right=0 margin=0 width="100%" max-width="100%" height="fit-content" background-color="#ffeecc":
         text "Top"
         button "Close top" commandfor="top" command="close" margin-top=160
       dialog id="middle" aria-label="In the middle" position="absolute" inset=0 margin="auto" width=280 height="fit-content" background-color="#ffeecc":
@@ -352,7 +354,21 @@ fn dialogs_keep_their_place_in_every_kind_of_page() -> Result<()> {
     let device = Simulator::named_for_automation(&format!("dialog-places-{}", std::process::id()))?;
     let mut apps = Vec::new();
     for (name, source) in [
-        ("dialog-plain", single("")),
+        (
+            "dialog-plain",
+            single("")
+                .replace("component App:", "component App:\n  state note = \"\"")
+                .replace(
+                    "      text \"Foot\"",
+                    r#"      scroll height=60:
+        button "Open note" commandfor="note" command="show-modal"
+        column height=1800
+        dialog id="note" navigationPresentation="overlay" width=280 padding=12 aria-label="Edit":
+          input bind=note aria-label="Note" height=44
+          button "Done" commandfor="note" command="close" height=44
+      text "Foot""#,
+                ),
+        ),
         ("dialog-cover", single(" viewport-fit=\"cover\"")),
         ("dialog-bar", routed(bar, "0px")),
         // This page reads its own insets. Its text stays inside the safe area, and its dialogs are
@@ -377,6 +393,7 @@ fn dialogs_keep_their_place_in_every_kind_of_page() -> Result<()> {
         r#"import XCTest
 final class Observe: XCTestCase {{
   @MainActor func testDialogPlaces() {{
+    var safeCenter: CGFloat = 0
     for (name, id) in [{}] {{
       let app = XCUIApplication(bundleIdentifier: id)
       app.launch()
@@ -386,13 +403,16 @@ final class Observe: XCTestCase {{
       var foot = app.staticTexts["Foot"].frame.maxY
       let bar = app.navigationBars.firstMatch
       switch name {{
-      case "dialog-plain": XCTAssertTrue(head > 20 && foot < window.maxY - 20, "\(name) \(head) \(foot)")
+      case "dialog-plain":
+        safeCenter = (head + foot) / 2
+        XCTAssertTrue(head > 20 && foot < window.maxY - 20, "\(name) \(head) \(foot)")
       case "dialog-bar": XCTAssertTrue(bar.exists && head >= bar.frame.maxY - 1, "\(name) \(head)")
       case "dialog-owner": (head, foot) = (window.minY, window.maxY)
       default: XCTAssertTrue(head < 1 && foot > window.maxY - 1, "\(name) \(head) \(foot)")
       }}
       let texts = app.staticTexts
       let places: [(String, [(XCUIElement, @MainActor (CGRect) -> CGFloat, CGFloat)])] = [
+        ("auto", [(app.buttons["Close auto"], {{ $0.midY }}, safeCenter)]),
         ("top", [(texts["Top"], {{ $0.minY }}, head)]),
         ("middle", [(app.buttons["Close middle"], {{ $0.midY }}, (head + foot) / 2)]),
         ("bottom", [(texts["Bottom"], {{ $0.maxY }}, foot)]),
@@ -411,6 +431,25 @@ final class Observe: XCTestCase {{
         }}
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 10), "\(name) \(dialog) stays")
+      }}
+      if name == "dialog-plain" {{
+        app.buttons["Open note"].tap()
+        let field = app.textFields["Note"]
+        let done = app.buttons["Done"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        func centered(_ bottom: CGFloat) {{
+          let deadline = Date(timeIntervalSinceNow: 5)
+          while abs(field.frame.midY + done.frame.midY - head - bottom) > 2 && Date() < deadline {{
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+          }}
+          XCTAssertEqual(field.frame.midY + done.frame.midY, head + bottom, accuracy: 2)
+        }}
+        centered(foot)
+        field.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        centered(keyboard.frame.minY)
+        done.tap()
       }}
     }}
   }}

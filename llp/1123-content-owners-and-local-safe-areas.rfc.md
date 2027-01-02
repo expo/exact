@@ -158,15 +158,19 @@ top band, a scroll port at the document origin gets 86 points on the
 page, in a document dialog or in a banner. A port at the origin of
 an unreported sheet or anchored popover gets zero.
 
-In UIKit, a nontransparent background color on the dialog itself at
-mount gives the author its surface. Present it over the document and
-keep modal focus and dismissal. Place it where the document starts.
-That is inside the safe area, below a navigation bar if one takes
-height from the document. It is the window’s edge under
-`viewport-fit="cover"`, and in an app whose pages read their own
-insets. To center a box, set
-`position="absolute" inset=0 margin="auto"` with a width and
-`height="fit-content"`. A manual popover with its own background
+On a modal dialog, `navigationPresentation="sheet"` requests a UIKit
+page sheet and `"overlay"` a panel over the window. Other hosts keep
+their usual modal presentation. Without the attribute, paint on the
+dialog itself in either colour scheme selects the panel unless detents
+or a nonautomatic grabber select the sheet. Keep modal focus and dismissal.
+
+Center an unpinned panel in the window’s safe area above the docked
+keyboard. Recompute its origin on each layout, including rotation.
+An authored edge keeps document placement, including auto margins.
+The document starts below any bar that takes height from it, or at
+the window edge under `viewport-fit="cover"` or local inset ownership.
+
+A manual popover with its own background
 and no light dismissal can draw a banner. Set `top=0 left=0 right=0`
 on the absolute box. Leave controls outside the banner reachable.
 A banner belongs to the page, route sheet or dialog that contains it.
