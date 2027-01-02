@@ -1152,3 +1152,21 @@ component App:
         "client sources frozen at build time: {frozen:?}"
     );
 }
+
+#[test]
+fn module_build_directories_include_the_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut paths = Vec::new();
+    for scope in ["modules", "packages"] {
+        let app = root.join(scope).join("deck");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(
+            app.join("module.contract"),
+            "module:\n  read deal() -> string\n",
+        )
+        .unwrap();
+        paths.push(library_dir(root, &app, Language::C));
+    }
+    assert_ne!(paths[0], paths[1]);
+}
