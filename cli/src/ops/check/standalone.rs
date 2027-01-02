@@ -75,6 +75,9 @@ pub(super) fn check_standalone(
     if let Some((manifest, _)) = map.admitted_manifest().filter(|_| host == "ios") {
         use exact_apple_stamp::{plist, SdkTarget};
         use exact_apple_tool::build::extensions;
+        if request.verb == "build" {
+            manifest.admit_watch_build()?;
+        }
         let has_products = manifest.json.pointer("/host/ios/extensions").is_some();
         if has_products && !source_ios {
             return Err(format!("host.ios.extensions needs a standalone iOS build. Omit host packs. {STANDALONE_BUILD}"));
@@ -126,7 +129,7 @@ pub(super) fn check_standalone(
         }
     }
     use exact_apple_tool::build::app_code;
-    if app_code::file(root).is_some() {
+    if app_code::file(root, exact_library_build::Host::for_target(Some(host))).is_some() {
         if host == "ios" {
             let lang = app_code::detect_all_for(root, app_code::Host::Ios)?[0].0;
             if !source_ios {
