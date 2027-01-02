@@ -1,4 +1,5 @@
 mod actor;
+mod guide;
 mod notebook;
 mod packages;
 mod presenter;
@@ -6,6 +7,7 @@ mod programs;
 mod ranges;
 mod refresh;
 mod reminders;
+mod scroll_boxes;
 mod sounds;
 mod videos;
 

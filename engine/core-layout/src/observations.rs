@@ -1098,18 +1098,6 @@ impl CoreLayoutDriver {
         Ok(dirty)
     }
 
-    /// Whether all that boxes read is as two rounds ago, from what those that changed had `before`.
-    /// Expansions and the margins of lists are not in it, so a page with them never is.
-    pub(super) fn swings(&self, before: &BTreeMap<(SlotId, usize), Depths>, pass: usize) -> bool {
-        let state = self.observations.as_ref().filter(|s| {
-            s.expansions.is_empty() && s.card_ports.is_empty() && s.readable_lists.is_empty()
-        });
-        let mut had = before.iter().filter(|&(&(id, at), _)| {
-            at + 1 == pass || at == pass && !before.contains_key(&(id, pass - 1))
-        });
-        state.is_some_and(|s| had.all(|((id, _), had)| s.readers.get(id) == Some(had)))
-    }
-
     /// Whether a box starts the turn with insets or margins from the one before.
     pub(super) fn starts_measured(&self) -> bool {
         let mut readers = self.observations.iter().flat_map(|s| s.readers.values());
@@ -1312,7 +1300,7 @@ impl CoreLayoutDriver {
                 .and_then(|p| self.key_of(p))
                 .map(|p| tree.style(p))
             {
-                if parent.display == Display::Flex {
+                if matches!(parent.display, Display::Flex | Display::InlineFlex) {
                     let main = usize::from(matches!(
                         parent.flex_direction,
                         FlexDirection::Column | FlexDirection::ColumnReverse
