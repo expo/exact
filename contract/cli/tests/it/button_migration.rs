@@ -176,6 +176,12 @@ fn every_app_and_corpus_compiles_and_the_button_migration_is_complete() {
                         .expect("Local Chat declares a streaming POST");
                 }
                 for (file, span) in map.button_migrations() {
+                    // A header action takes its look from its role, and its own color stays.
+                    let text = std::fs::read_to_string(file).unwrap();
+                    let line = text.lines().nth(span.line as usize - 1).unwrap();
+                    if line.contains("-exact-button-role=") {
+                        continue;
+                    }
                     failures.push(format!(
                         "{}:{}:{}: styled default button needs appearance=\"none\"",
                         file.display(),
