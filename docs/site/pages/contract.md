@@ -2740,7 +2740,7 @@ component DishRow(dish: Dish, busy: bool, problem: string, take: action(string))
 
 The clauses of a mutation go under it in this order: `queue` or `parallel`, `refreshes`, `then` and `on failed(e):`. The first line takes no `:`, and the actions of `on failed(e):` go on the lines below it, indented once more.
 
-- `refreshes items` asks the named resources again after a reply or a failure. Name a local resource or one passed directly through a prop or an injection. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
+- `refreshes items` asks the named resources again after each successful save. On failure, it asks again only for resources with no other pending writes. Name a local resource, a store resource such as `desk.note`, or one passed directly through a prop or an injection. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
 - `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there. A backend's refusal, such as "only the crew may do this", is also such a reply: `on failed` does not run, and no check warns you if no action reads it. An action such as `action act(r: Reply):` receives that reply.
 - Give each mutation its own action after `then` when the action has to know which of them answered, and put what they share in another action that both call. Each mutation keeps its last reply, so in one action with `if accepted(added)` and `elif accepted(removed)`, the first branch stays true after the first addition and later removals take it too (`lower-shared-then`).
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
@@ -2978,13 +2978,19 @@ Declare a timer with `task`. Each use of a child component gets its own timer. I
 
 A component in a tab panel can own a task when all of these are true:
 
-- The panel is outside every route's screen and every other tab panel.
+- The panel is not inside another tab panel.
 - No `for`, `if` or `match` surrounds the panel or the component.
 - Neither the component nor a component around it has a `key=`.
 
 Its timers and requests do not wait for its tab to be selected, and they continue while another tab is selected.
 
-A route's screen can own a task, and each visit gets its own timer. So can a child that supplies the page element. A child inside that element needs a `state` of its own and a task without scheduling options. If it declares a mutation or a data resource, keep the task on the screen or in the root. See [Pause while a page is covered](#pause-while-a-page-is-covered). tvOS refuses these tasks. A component in an optional `match` arm of the root cannot own a task (`syntax-child-request-place`).
+A route's screen can own any task, even without a `state`. Use scheduling options supported by the host. Each visit gets its own timer. See [Pause while a page is covered](#pause-while-a-page-is-covered).
+
+The same rules apply to a child that supplies the page element. A child inside that element needs local state, its own component frame and a task without scheduling options. On a screen shown by `outlet`, this also holds in a tab panel, and the limits on panels above do not apply. If the child declares a mutation, a data resource or `provide`, keep the task on the screen or in the root.
+
+`exact check tvos` and `exact build tvos` refuse every task and route, including a task in the root. In an [Apple TV game](platforms/index.md), read HUD values from the game record with `exactSurface` in the root and pass them to the child as props.
+
+A component in an optional `match` arm of the root cannot own a task (`syntax-child-request-place`).
 
 When a component cannot own the task, declare the task and the state that it uses in the root. Pass them to a component in a panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
 

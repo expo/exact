@@ -355,3 +355,37 @@ fn a_ratio_gives_a_text_less_height_than_its_scrollbar() {
         assert_eq!(size, [width, height].map(units), "a vertical text");
     }
 }
+
+/// A scrollbar at the inline start takes only the room that the padding leaves in a box of 6px, so
+/// the content, 40px long, starts where the padding at the other side ends. The places are those of
+/// Chromium and Firefox in vertical text. In horizontal right-to-left text they have the scrollbar
+/// at the left, and Exact has it at the right on macOS.
+#[test]
+fn a_scrollbar_at_the_start_takes_no_more_than_the_box_has() {
+    for display in DISPLAYS {
+        for (size, padding, wanted) in [(6., 0., -40), (6., 16., -24), (30., 0., -22)] {
+            for vertical in [false, true] {
+                let mut s = scroller(display, vertical, |s| s.box_sizing = BoxSizing::BorderBox);
+                s.writing.direction = Direction::Rtl;
+                let (mut content, mut end) = ([px(40.), px(4.)], 3);
+                if vertical {
+                    s.writing.mode = WritingMode::VerticalLr;
+                    s.overflow = [Overflow::Scroll, Overflow::Hidden];
+                    (content, end) = ([px(4.), px(40.)], 0);
+                }
+                let [width, height] = content;
+                let mut content = sized(width, height);
+                content.flex_shrink = 0.;
+                (s.size[0], s.padding[end]) = (px(size), px(padding));
+                let page = node(
+                    style(Display::Block),
+                    vec![node(s, vec![node(content, vec![])])],
+                );
+                let place = turns(&in_width(320), &page, &[], Lay::Fresh).0[0][2].1;
+                let place = if vertical { place.y } else { place.x };
+                let name = format!("{display:?} of {size}px, padding {padding}px, {vertical}");
+                assert_eq!(place, units(wanted), "{name}");
+            }
+        }
+    }
+}
