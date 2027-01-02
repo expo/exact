@@ -171,25 +171,42 @@ func markOffset(
   attrs[underlineBands] = bands(metrics) { colour($0, $1) as? LineColor }
 }
 
+private final class StrikeEdge: CALayer {
+  override func action(forKey event: String) -> CAAction? { nil }
+}
+
+@discardableResult
+func resetGlyphStrikeEdges(_ layer: CALayer?) -> CALayer? {
+  for case let edge as StrikeEdge in layer?.sublayers ?? [] { edge.removeFromSuperlayer() }
+  return layer
+}
+
 private func strikeLines(
-  _ lines: [Band], _ ctx: CGContext, _ left: CGFloat, _ width: CGFloat, _ baseline: CGFloat
+  _ lines: [Band], _ ctx: CGContext, _ left: CGFloat, _ width: CGFloat, _ baseline: CGFloat,
+  _ layer: CALayer? = nil
 ) {
   for line in lines {
     guard let distance = line.distance, let ink = line.ink else { continue }
+    let top = baseline - distance
     ctx.setFillColor(ink.cgColor)
-    ctx.fill(
-      CGRect(x: left, y: baseline - distance - line.thickness, width: width, height: line.thickness)
-    )
+    ctx.fill(CGRect(x: left, y: top - line.thickness, width: width, height: line.thickness))
+    // A shaped run has no label to extend its bitmap above the first baseline.
+    guard let layer, top > layer.bounds.height else { continue }
+    let y = layer.bounds.height - top
+    let edge = StrikeEdge()
+    edge.frame = CGRect(x: left, y: y, width: width, height: min(-y, line.thickness))
+    edge.backgroundColor = ink.cgColor
+    layer.addSublayer(edge)
   }
 }
 
 func drawGlyphStrikes(
   _ ink: TextLineInk?, _ ctx: CGContext, _ left: CGFloat, _ width: CGFloat, _ baseline: CGFloat,
-  _ dark: Bool, _ color: (UInt32) -> CGColor
+  _ dark: Bool, _ color: (UInt32) -> CGColor, _ layer: CALayer?
 ) -> Bool {
   guard let ink, !ink.metrics.strikes.isEmpty else { return false }
   let lines = bands(ink.metrics, strike: true) { LineColor(cgColor: color(dark ? $1 : $0)) }
-  strikeLines(lines, ctx, left, width, baseline)
+  withGlyphAppearance(dark) { strikeLines(lines, ctx, left, width, baseline, layer) }
   return ink.metrics.inheritsStrike
 }
 
@@ -206,7 +223,7 @@ func drawGlyphUnderlines(
   ctx.saveGState()
   defer { ctx.restoreGState() }
   ctx.translateBy(x: 0, y: baseline)
-  func draw() {
+  withGlyphAppearance(dark) {
     glyphs.withUnsafeBufferPointer { buffer in
       for line in lines {
         ctx.setFillColor(line.ink?.cgColor ?? own)
@@ -214,6 +231,10 @@ func drawGlyphUnderlines(
       }
     }
   }
+  return true
+}
+
+private func withGlyphAppearance(_ dark: Bool, _ draw: () -> Void) {
   #if canImport(UIKit)
     draw()
   #else
@@ -224,7 +245,6 @@ func drawGlyphUnderlines(
       ? current : NSAppearance(named: dark ? .darkAqua : .aqua)!
     drawing.performAsCurrentDrawingAppearance(draw)
   #endif
-  return true
 }
 
 extension Band {
@@ -258,11 +278,15 @@ func drawUnderlines(_ line: CTLine, _ ctx: CGContext, strikes: Bool = false) -> 
       guard attrs[NSAttributedString.Key.attachment] == nil,
         let lines = attrs[strikeBands] as? [Band], CTRunGetGlyphCount(run) > 0
       else { continue }
+      // A combining mark can come first in visual order. Its offset belongs to the
+      // glyph, while the strike starts at the run’s origin on the baseline.
+      let first = CFRange(location: 0, length: 1)
       var point = CGPoint.zero
-      CTRunGetPositions(run, CFRange(location: 0, length: 1), &point)
-      strikeLines(
-        lines, ctx, point.x, CGFloat(CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)),
-        point.y)
+      var offset = CGPoint.zero
+      CTRunGetPositions(run, first, &point)
+      CTRunGetBaseAdvancesAndOrigins(run, first, nil, &offset)
+      let width = CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)
+      strikeLines(lines, ctx, point.x - offset.x, CGFloat(width), point.y - offset.y)
       continue
     }
     if attrs[strikeBands] != nil { hasStrikes = true }
@@ -378,11 +402,13 @@ private final class OffsetLayout: NSLayoutManager {
   }
 }
 
-private func hasOffset(_ source: NSAttributedString) -> Bool {
+func hasOffset(_ source: NSAttributedString, strikes: Bool? = nil) -> Bool {
   var found = false
   source.enumerateAttributes(in: NSRange(location: 0, length: source.length)) {
     value, _, stop in
-    if value[underlineBands] != nil || value[strikeBands] != nil {
+    if strikes != true && value[underlineBands] != nil
+      || strikes != false && value[strikeBands] != nil
+    {
       found = true
       stop.pointee = true
     }
@@ -428,12 +454,13 @@ private func includeEdge(
         label.textContentBounds.minY + box.minY + layout.location(forGlyphAt: row.location).y
       let range = layout.characterRange(forGlyphRange: row, actualGlyphRange: nil)
       lines.storage.enumerateAttributes(in: range) { attrs, _, _ in
-        guard let bands = attrs[underlineBands] as? [Band],
-          let font = attrs[.font] as? UIFont
-        else { return }
-        for band in bands {
-          let top = base + band.offset(font)
-          includeEdge(&result, bounds, top, top + band.width(font), margin: 1)
+        guard let font = attrs[.font] as? UIFont else { return }
+        for key in [underlineBands, strikeBands] {
+          guard let bands = attrs[key] as? [Band] else { continue }
+          for band in bands {
+            let top = base + band.offset(font)
+            includeEdge(&result, bounds, top, top + band.width(font), margin: 1)
+          }
         }
       }
     }
@@ -477,7 +504,9 @@ private func includeEdge(
   @MainActor func needsUnderlineEdges(_ view: SceneTextView, _ label: MacLabel) -> Bool {
     clearUnderlineEdges(view)
     if label.runs.joined != nil { return hasOffset(view.readerText(label)) }
-    return label.decoration & 1 != 0 && label.lineInk.metrics.positioned
+    let metrics = label.lineInk.metrics
+    return label.decoration & 1 != 0 && metrics.positioned
+      || label.decoration & 2 != 0 && !metrics.strikes.isEmpty
   }
 
   @MainActor func drawWithUnderlineEdges(
@@ -493,12 +522,14 @@ private func includeEdge(
     var strips = [CGRect]()
     for run in CTLineGetGlyphRuns(line) as! [CTRun] {
       let attrs = CTRunGetAttributes(run) as NSDictionary
-      guard let bands = attrs[underlineBands] as? [Band],
-        let face = attrs[kCTFontAttributeName]
-      else { continue }
-      for band in bands {
-        let top = baseline - band.offset(face as! CTFont)
-        includeEdge(&strips, clip, top - band.width(face as! CTFont), top)
+      guard let face = attrs[kCTFontAttributeName] else { continue }
+      let font = face as! CTFont
+      for key in [underlineBands, strikeBands] {
+        guard let bands = attrs[key] as? [Band] else { continue }
+        for band in bands {
+          let top = baseline - band.offset(font)
+          includeEdge(&strips, clip, top - band.width(font), top)
+        }
       }
     }
     for rect in strips {
@@ -553,11 +584,11 @@ private func clipUnderline(_ ctx: CGContext, _ used: CGRect) {
 
 // TextKit reports the width of the displayed line, but its range can include
 // the characters replaced by an ellipsis. They must not cut gaps in the line.
-func readerUnderline(
+func readerDecoration(
   _ text: NSAttributedString, _ box: CGRect, _ baseline: CGFloat, _ mode: NSLineBreakMode,
-  _ ctx: CGContext
+  _ ctx: CGContext, _ strikes: Bool
 ) {
-  guard hasOffset(text), box.width > 0 else { return }
+  guard hasOffset(text, strikes: strikes), box.width > 0 else { return }
   var line = CTLineCreateWithAttributedString(text)
   if mode == .byTruncatingTail || mode == .byTruncatingMiddle,
     CTLineGetTypographicBounds(line, nil, nil, nil) > box.width + 0.5
@@ -572,11 +603,12 @@ func readerUnderline(
   defer { ctx.restoreGState() }
   clipUnderline(ctx, box)
   ctx.textPosition = CGPoint(x: box.minX, y: -baseline)
-  if drawUnderlines(line, ctx) { drawUnderlines(line, ctx, strikes: true) }
+  drawUnderlines(line, ctx, strikes: strikes)
 }
 
 @MainActor func drawOffsetLines(
-  _ layout: NSLayoutManager, _ glyphs: NSRange, _ origin: CGPoint, _ ctx: CGContext
+  _ layout: NSLayoutManager, _ glyphs: NSRange, _ origin: CGPoint, _ ctx: CGContext,
+  _ strikes: Bool
 ) {
   guard let storage = layout.textStorage else { return }
   ctx.saveGState()
@@ -588,6 +620,6 @@ func readerUnderline(
     let range = layout.characterRange(forGlyphRange: row, actualGlyphRange: nil)
     let text = storage.attributedSubstring(from: range)
     let baseline = box.minY + layout.location(forGlyphAt: row.location).y
-    readerUnderline(text, used, baseline, container.lineBreakMode, ctx)
+    readerDecoration(text, used, baseline, container.lineBreakMode, ctx, strikes)
   }
 }
