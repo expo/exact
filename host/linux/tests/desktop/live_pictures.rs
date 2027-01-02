@@ -1,13 +1,17 @@
 //! Two releases have other pictures under the same names (LLP 1231.000 D30).
 use super::*;
 use crate::desktop::{
+    backend::{Backend, Surface},
     origin::tests::{channels, target, wait_for, Pages},
     raster,
     updates::tests::{bootstrap, common::Fixture},
     worker::{self, Control, Frame},
     LaunchUrl,
 };
+use crate::Painted;
 use cairo::{Context, Format, ImageSurface};
+use exact_image_api::ImageSize;
+use std::borrow::{Borrow, BorrowMut};
 
 const SIDE: i32 = 8;
 const MORNING: [u8; 3] = [0xe0, 0x20, 0x10];
@@ -148,7 +152,7 @@ struct Opened {
     owner: Owner,
     host: Host,
     catalogue: vector::Catalogue,
-    images: api::Images,
+    images: raster::Opening,
 }
 
 /// Opens the release that the store selects, as a launch does. `next` is published once the window
@@ -156,8 +160,7 @@ struct Opened {
 fn open(f: &Fixture, install: Installation, next: Option<&[u8]>) -> Opened {
     let session = install.launch().unwrap();
     let mut content = install.load(&session).unwrap();
-    let catalogue = std::mem::take(&mut content.catalogue);
-    let images = content.app.images.clone();
+    let (catalogue, images) = content.opening(1);
     let (seen, measure) = (Default::default(), Box::new(crate::font::Measurer));
     let (mut owner, host) =
         Owner::start(install, session, content, (540, 480), &seen, measure).unwrap();
@@ -177,10 +180,16 @@ fn open(f: &Fixture, install: Installation, next: Option<&[u8]>) -> Opened {
 
 impl Opened {
     /// `lose` is the number of a replacement that brings the pictures of the release before it.
-    fn drive(self, channels: worker::Channels, lose: Option<u32>) -> Result<(), String> {
+    fn drive<B: Backend + BorrowMut<Host>>(
+        self,
+        window: impl FnOnce(Host) -> B,
+        channels: worker::Channels,
+        lose: Option<u32>,
+    ) -> Result<(), String> {
         let (mut owner, mut boundary, mut replaced) = (self.owner, Boundary::default(), 0);
-        let mut last = lose.map(|_| (self.images.clone(), self.catalogue.clone()));
-        let mut control = |host: &mut Host, event: Event| {
+        let mut last = lose.map(|_| (owner.app.images.clone(), self.catalogue.clone()));
+        let mut control = |window: &mut B, event: Event| {
+            let host = window.borrow_mut();
             let step = boundary.turn(&mut owner, host, event)?;
             if step == Step::Replace {
                 if let Some((images, drawings)) = &mut last {
@@ -195,7 +204,7 @@ impl Opened {
             Ok(step)
         };
         worker::drive::<false, _>(
-            self.host,
+            window(self.host),
             Default::default(),
             self.catalogue,
             self.images,
@@ -210,6 +219,15 @@ impl Opened {
     /// Answers what `hand` sees in the frames.
     fn show<T: Send + 'static>(
         self,
+        lose: Option<u32>,
+        hand: impl FnOnce(&mut Page) -> T + Send + 'static,
+    ) -> T {
+        self.show_in(|host| host, lose, hand)
+    }
+
+    fn show_in<T: Send + 'static, B: Backend + BorrowMut<Host>>(
+        self,
+        backend: impl FnOnce(Host) -> B,
         lose: Option<u32>,
         hand: impl FnOnce(&mut Page) -> T + Send + 'static,
     ) -> T {
@@ -229,7 +247,7 @@ impl Opened {
                 numbers: Default::default(),
             })
         });
-        self.drive(channels, lose).unwrap();
+        self.drive(backend, channels, lose).unwrap();
         window.join().unwrap()
     }
 }
@@ -303,6 +321,101 @@ fn seeded_a_live_update_and_its_rollback_each_show_their_own_pictures() {
 fn seeded_a_window_can_show_the_pictures_of_the_wrong_release() {
     assert_eq!(live(Some(0))[1].0, [MORNING; 3]);
     assert_eq!(live(Some(1))[2].0, [EVENING; 3]);
+}
+
+/// The uniform renderer finds a symbol by the name that the engine gives it, and an `svg` by its place.
+#[cfg(feature = "uniform")]
+#[test]
+fn seeded_the_uniform_sheets_draw_the_symbol_and_the_svg_of_each_release() {
+    let (f, install, next) = installed();
+    let sheets = open(&f, install, Some(&next)).show(None, |page| {
+        updated(page, |_| {}).map(|frame| frame.sheets.outlines())
+    });
+    let drawn = [MORNING, EVENING, MORNING].into_iter().zip(sheets);
+    let symbols = drawn.map(|([red, green, blue], outlines)| {
+        let (marks, symbols): (Vec<_>, Vec<_>) = outlines
+            .into_iter()
+            .partition(|(colour, _)| *colour == [red, green, blue, 255]);
+        assert_eq!(marks.len(), 1, "the svg element");
+        assert!(!symbols.is_empty(), "no symbol");
+        symbols
+    });
+    let [star, heart, back] = symbols.collect::<Vec<_>>().try_into().unwrap();
+    assert!(
+        star != heart && star == back,
+        "the symbol of another release"
+    );
+}
+
+/// A window of a drawing app. Its pictures are those of its installation.
+struct Drawing(Host);
+
+impl Borrow<Host> for Drawing {
+    fn borrow(&self) -> &Host {
+        &self.0
+    }
+}
+
+impl BorrowMut<Host> for Drawing {
+    fn borrow_mut(&mut self) -> &mut Host {
+        &mut self.0
+    }
+}
+
+impl Backend for Drawing {
+    fn surface(&self) -> Surface<'_> {
+        Backend::surface(&self.0)
+    }
+    fn provider(&self) -> &impl crate::Http {
+        Backend::provider(&self.0)
+    }
+    fn stale(&self) -> bool {
+        Backend::stale(&self.0)
+    }
+    fn hold(&mut self) {
+        Backend::hold(&mut self.0);
+    }
+    fn present(&mut self, painted: Painted, sizes: &[ImageSize]) -> Result<(), String> {
+        Backend::present(&mut self.0, painted, sizes)
+    }
+    fn settle(&mut self) -> Result<(), String> {
+        Backend::settle(&mut self.0)
+    }
+    fn input(&mut self, action: Action) -> Result<(), String> {
+        Backend::input(&mut self.0, action)
+    }
+    #[cfg(feature = "commands")]
+    fn pick_files(&mut self, _: Target, _: Option<&str>) -> Result<bool, String> {
+        Ok(false)
+    }
+    #[cfg(feature = "sounds")]
+    fn sounds(&mut self) -> &mut crate::sounds::Sounds {
+        &mut self.0.sounds
+    }
+}
+
+#[test]
+fn seeded_an_update_of_a_drawing_keeps_the_pictures_of_its_installation() {
+    let (f, install, _) = installed();
+    let next = release("Evening", MORNING, "star-fill");
+    let shown = open(&f, install, Some(&next)).show_in(Drawing, None, |page| {
+        let mut sources = Default::default();
+        updated(page, |_| {}).map(|frame| shown(&frame, &mut sources))
+    });
+    let [first, next, back] = shown;
+    assert_eq!(first.0, [MORNING; 3]);
+    assert!(first.1.is_some() && first == next && next == back);
+}
+
+/// A photo that is decoded on demand asks for this many pixels.
+#[test]
+fn seeded_a_live_window_opens_with_the_scale_of_its_display() {
+    let (_f, install, _) = installed();
+    let session = install.launch().unwrap();
+    for (scale, pixels) in [(1, (8, 8)), (2, (16, 16))] {
+        let (_, opening) = install.load(&session).unwrap().opening(scale);
+        assert_eq!(opening.device((8., 8.)), pixels);
+    }
 }
 
 /// The window keeps nothing of a release with pictures once it shows one without.
@@ -394,7 +507,7 @@ fn an_update_changes_the_pictures_in_its_window() {
         };
         crate::desktop::window(name, options, |_, channels| {
             let (f, install, next) = installed();
-            open(&f, install, Some(&next)).drive(channels, None)
+            open(&f, install, Some(&next)).drive(|host| host, channels, None)
         })
     });
 }

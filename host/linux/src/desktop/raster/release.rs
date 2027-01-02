@@ -12,8 +12,7 @@ impl Cache {
             // Loads of the last release still end here.
             serial: self.serial,
             pending: self.pending,
-            codec: self.codec.clone(),
-            ..Self::new(opening, self.events.clone())
+            ..Self::with_codec(opening, self.events.clone(), self.codec.clone())
         };
     }
 }
@@ -29,10 +28,13 @@ fn seeded_a_replaced_release_cannot_finish_a_picture_of_the_next_one() {
         images
     };
     let codec = heif::Codec::decoding(|_, _| Err("no codec".into()));
-    let mut cache = Cache::with_codec(images(), mpsc::channel().0, codec);
+    let mut opening = Opening::from(images());
+    opening.scale = 2;
+    let mut cache = Cache::with_codec(opening, mpsc::channel().0, codec);
     cache.start(&(), "assets/a.heic", (8, 8), &mut None);
     cache.replace(images());
     assert!(cache.current.is_empty());
+    assert_eq!(cache.opening.device((8., 8.)), (16, 16));
     cache.start(&(), "assets/a.heic", (8, 8), &mut None);
     let url = || "assets/a.heic".to_string();
     cache.finish(url(), 1, Loaded::failed());

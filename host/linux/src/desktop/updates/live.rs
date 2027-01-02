@@ -83,6 +83,17 @@ impl Installation {
     }
 }
 
+impl Content {
+    /// The drawings and the pictures with which a window opens on a display of this scale.
+    fn opening(&mut self, scale: i32) -> (vector::Catalogue, raster::Opening) {
+        let images = self.app.images.clone();
+        (
+            std::mem::take(&mut self.catalogue),
+            raster::Opening::prepare(images, &self.plan, scale),
+        )
+    }
+}
+
 struct Retired<A, H> {
     host: H,
     app: A,
@@ -621,8 +632,7 @@ impl Installation {
                 });
                 let mut content = health::started(content, &mut session)?;
                 let routed = content.plan.router.is_some();
-                let catalogue = std::mem::take(&mut content.catalogue);
-                let images = content.app.images.clone();
+                let (catalogue, images) = content.opening(channels.scale);
                 let measure = font
                     .prepare(&content.plan)
                     .unwrap_or_else(|| font.measurer());

@@ -428,12 +428,13 @@ pub(super) async fn run<const MOTION: bool, B: Backend>(
                     _ => {}
                 }
                 if step == Step::Replace {
-                    let art = host.take_art();
-                    symbols = vector::symbols(&art.images)?;
-                    catalogue = art.drawings;
-                    cache.replace(art.images);
-                    #[cfg(feature = "uniform")]
-                    painter.replace(&catalogue, &symbols);
+                    if let Some(art) = host.take_art() {
+                        symbols = vector::symbols(&art.images)?;
+                        catalogue = art.drawings;
+                        cache.replace(art.images);
+                        #[cfg(feature = "uniform")]
+                        painter.replace(&catalogue, &symbols);
+                    }
                     design = None;
                     // An update can bring the first read of the orientation.
                     let now = host.surface().engine.viewport_sample().preferences;

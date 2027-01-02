@@ -136,7 +136,7 @@ pub use typing::Offered;
     feature = "place"
 ))]
 mod window;
-#[cfg(feature = "signed-live")]
+#[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use media::Art;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub(crate) use media::{media_for, Media};

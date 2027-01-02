@@ -91,6 +91,16 @@ impl Sheets {
             gone.copied().collect(),
         ]
     }
+
+    /// The shapes that it draws, such as those of an `svg` and of a symbol, each with its colour.
+    pub fn outlines(&self) -> Vec<([u8; 4], Arc<uniform::Outline>)> {
+        let items = self.all.iter().flat_map(|sheet| &sheet.sheet.page.items);
+        let outlines = items.filter_map(|item| match item {
+            uniform::Item::Outlined(drawn) => Some((drawn.colour, drawn.outline.clone())),
+            _ => None,
+        });
+        outlines.collect()
+    }
 }
 
 type Symbols = HashMap<String, Arc<exact_vector::record::Record>>;
