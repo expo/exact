@@ -129,9 +129,10 @@ leaving, a loop closing or a realm ending retires that ticket. A pull carries
 the next promise on the same ticket and admits one sample. If the provider
 ends or fails between pulls, the next pull receives that outcome. When the
 last caller leaves, the worker rejects any pending pull so the loop can run
-its cleanup. The account provider reports sign-out success independently
-of the fields the app reads. A successful sign-out or a refused token refresh
-ends that window’s client without retrying its reads. A cancelled sign-out leaves it running.
+its cleanup. The account provider reports whether sign-in or sign-out succeeded
+even when the app reads no result fields. Either success or a refused token
+refresh ends that window’s client without retrying its reads. A cancelled
+operation or a successful refresh leaves the client running.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the
