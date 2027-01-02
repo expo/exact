@@ -542,6 +542,15 @@ impl<'a> NodeContext<'a> {
                     let head = (node.node_type == NodeType::Head as u8)
                         .then(|| crate::head::field(prop))
                         .flatten();
+                    if split && prop == PropId::NavigationScroll && split::sidebar::enabled(plan) {
+                        let raw = read(census);
+                        let name = keep(census, raw)?;
+                        form_attrs
+                            .as_mut()
+                            .unwrap_or(&mut attrs)
+                            .push(format!("'data-route-sidebar':{name}"));
+                        return Ok(());
+                    }
                     if prop == PropId::NavigationBack && split::names_back(plan) {
                         let name = read(census);
                         attrs.push(format!("'data-sheet-back':{name}"));

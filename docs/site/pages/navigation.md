@@ -1281,7 +1281,7 @@ test "Three panes, then two, then one":
 
 ### Show the list as a sidebar
 
-On an iPad or a Mac, use `listStyle="sidebar"` for the destinations of a split. The selected row identifies the first detail route in the next column.
+Use `listStyle="sidebar"` to mix destinations and actions in a split. Only a link to the detail column can take the selection. Open New Deck from Trees and Trees stays selected while the sheet is open and after it closes.
 
 ```contract
 routes nav:
@@ -1296,10 +1296,10 @@ component App:
   view:
     main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
       outlet
+      column id="help" popover="auto" width="14rem" height=100:
+        button "Close help" popovertarget="help" popovertargetaction="hide"
 
 component Library:
-  action compose:
-    nav = push(nav, "/compose")
   view:
     column navigationScroll="decks" height="100%":
       list id="decks" listStyle="sidebar" flex=1 min-height=0:
@@ -1309,7 +1309,8 @@ component Library:
           link "Birds" id="deck-birds" href="/deck/birds"
           link "Trees" id="deck-trees" href="/deck/trees"
         section:
-          button "New Deck" press=compose
+          link "New Deck" href=path("compose")
+          button "Help" popovertarget="help"
 
 component NoDeck:
   view:
@@ -1335,17 +1336,19 @@ component Compose:
 
 - Give the list an `id` and name it in `navigationScroll` on the split’s primary page. Keep the two names in sync if you compute them. The compiler refuses the style outside a split.
 - By default, the sidebar selects the one link whose `href` matches the whole address of the first page in the next column. Two matches or no matches leave the list unselected.
-- To keep Birds selected at `/deck/birds/cards?q=owl`, give the link a unique `id` and name it in `navigationSource` on the root of Cards. This works even when the app opens directly at that address. The link still opens `/deck/birds`. If the source is missing or isn't a local link in this list, the whole address decides.
-- A sheet or a page pushed by the detail leaves the selection and scroll position in place.
+- On iPad and Mac, to keep Birds selected at `/deck/birds/cards?q=owl`, give the link a unique `id` and name it in `navigationSource` on the root of Cards. This works even when the app opens directly at that address. The link still opens `/deck/birds`. If the source is missing or isn't a destination in this list, the whole address decides.
+- A button, a link to a modal route and an external link keep their usual actions and accessibility roles. On iPad and Mac, Help opens its popover at the button. A button that opens a list of choices with `commandfor` and `command="show-modal"` anchors it there too.
+- On iPad and Mac, opening a detail URL or changing destinations brings an offscreen selection into view. An already visible row stays put. Changing a count or pushing a page within the detail leaves the scroll position alone.
 - In this example, choosing a sidebar link calls `follow`. If the top route is `deck` or `cards`, `follow` replaces it with the link’s destination. Choose Trees from `/deck/birds` and the detail changes to `/deck/trees`. The selection moves from Birds to Trees. Without `follow`, Trees opens on top of Birds and Birds stays selected.
 - On iPadOS 26 or later, select Birds and choose **Sidebar and detail** in the VoiceOver rotor. Swipe down from Birds to reach Cards, the first enabled control on the visible detail page. Swipe up from Cards to return to Birds. Select Trees and the same gesture returns to Trees. Start each jump on one of those two controls. The rotor disappears when the sidebar is hidden or overlays the detail, the panes fold together, a sheet or dialog covers either pane, or the detail has no enabled control. On a Mac, the same pair appears as linked elements.
 - On macOS 26 or later, when the split fills the window, the system draws the sidebar behind the window controls and down to the bottom edge. Leave the primary page’s background clear. To use your own colour, set `background-color` on the `column` with `navigationScroll`. Give it `height="100%"` to fill the pane even with one row.
 - On a Mac, click a destination to give the list the keyboard. Type the start of a title to open the first matching link and scroll it into view. For example, type `tre` to reach Trees past Travel. Section headings and counts do not take part. When a search field has focus, typing edits the search.
-- Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
+- Up and Down open the destination above or below. Option-Up and Option-Down go to the first and last destinations. Tab stops once for the destinations and separately for each action. The arrow keys skip actions.
 - On a Mac the list can also be the middle column of a nested split. Rows, symbols and labels follow “Sidebar icon size” in System Settings. Changing the size keeps the selected row in view.
 - While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
 - The sidebar appearance on iPad requires iOS 26 or later and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
-- The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
+- On the web, the rows are links and buttons. In the list named by `navigationScroll`, Exact adds `aria-current="page"` to the one link whose address matches the detail. If you set `aria-current` on a link, Exact keeps your value.
+- Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
 
 To suggest a colour for just the icon, put `-exact-symbol-color-rendering-mode="preferred"` on the symbol. With Multicolor selected on a Mac, the folders use their own colours. Choose a single accent in System Settings and both use it. The focused selection shows a white icon and an inactive sidebar dims its icons. On iPad the suggested colour applies directly. Omit the mode to keep a fixed colour.
 
