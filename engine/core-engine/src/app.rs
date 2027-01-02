@@ -1163,31 +1163,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(exact_restoration_state)]
     fn read_window_values(&self, scope: &str, record: &str) -> Option<WindowWrites> {
         let (saved, text) = record.split_once('\n')?;
-        let [mut live, mut old] = [scope.strip_suffix('\n')?, saved].map(|s| s.splitn(3, ' '));
-        let routes = live.next()? == old.next()?;
-        let same_states = live.next()? == old.next()?;
-        if !routes || live.next()? != old.next()? {
-            return None;
-        }
+        let live = scope.strip_suffix('\n')?.splitn(3, ' ');
+        let mut same = live.zip(saved.splitn(3, ' ')).map(|(a, b)| a == b);
+        let (routes, same_states, account) = (same.next()?, same.next()?, same.next()?);
         let rows = &self.plan.restoration_state;
-        if same_states && text.split_terminator('\n').count() != rows.len() {
+        let lines = text.split_terminator('\n');
+        if !routes || !account || same_states && lines.clone().count() != rows.len() {
             return None;
         }
         let mut writes = Vec::new();
-        for line in text.split_terminator('\n').filter(|line| !line.is_empty()) {
+        for line in lines.filter(|line| !line.is_empty()) {
             let (name, value) = line.split_once('=')?;
-            let slot = (rows.iter().map(|row| row.slot))
-                .find(|slot| self.plan.str(self.plan.slot(*slot).name) == name);
-            let value = slot.and_then(|slot| {
-                let ty = self.plan.slot(slot).ty;
-                let value = exact_plan_observe::restore(&self.plan, ty, value.as_bytes())?;
-                Some((slot, value))
+            let mut slots = rows.iter().map(|row| (row.slot, self.plan.slot(row.slot)));
+            let slot = slots.find(|(_, slot)| self.plan.str(slot.name) == name);
+            let write = slot.and_then(|(id, slot)| {
+                let value = exact_plan_observe::restore(&self.plan, slot.ty, value.as_bytes());
+                value.map(|value| (id, value))
             });
-            match value {
-                Some(write) => writes.push(write),
-                None if same_states => return None,
-                None => {}
+            if same_states && write.is_none() {
+                return None;
             }
+            writes.extend(write);
         }
         Some(writes)
     }
@@ -1253,7 +1249,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if text.len() > exact_plan::WINDOW_STATE_LIMIT {
                 #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
                 eprintln!("Exact saved the window without its state, which exceeds 16 KiB.");
-                // The page does not count toward the limit.
                 return self.route_snapshot();
             }
             let mut bytes = text.into_bytes();
