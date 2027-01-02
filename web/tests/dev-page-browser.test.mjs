@@ -358,6 +358,194 @@ for (const engine of engines) test(`${engine} shows the loaded pages until the n
     await stays();
   }), 60_000);
 
+const timed = `routes nav:
+  home "/" Home
+  item "/item/:id" Item
+component App:
+  state more = false
+  action show:
+    more = true
+  action go(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=go:
+      text "Before"
+      button "More" press=show
+      Timer(title="a")
+      Timer(title="b")
+      if more:
+        Timer(title="c")
+      outlet
+component Home:
+  view:
+    a "Item 7" href="/item/7"
+component Item(id: string):
+  state likes = 0
+  state age = 0
+  action like:
+    likes = likes + 1
+  action grow:
+    age = age + 1
+  task own mount:
+    every(20, grow)
+  view:
+    column:
+      button \`Likes \${likes}\` press=like
+      text \`\${age}\` testId="screen beats"
+      Timer(title=\`item \${id}\`)
+component Timer(title: string):
+  state taps = 0
+  state beats = 0
+  action tap:
+    taps = taps + 1
+  action beat:
+    beats = beats + 1
+  task pulse mount:
+    every(20, beat)
+  view:
+    row:
+      button \`\${title} taps \${taps}\` press=tap
+      text \`\${beats}\` testId=\`\${title} beats\`
+`;
+// The same components in an app without routes.
+const timedPlain = `component App:
+  state more = false
+  action show:
+    more = true
+  view:
+    column:
+      text "Before"
+      button "More" press=show
+      Timer(title="a")
+      Timer(title="b")
+      if more:
+        Timer(title="c")
+      for id in [7, 8] key=id:
+        Timer(title=\`item \${id}\`)
+${timed.slice(timed.indexOf('component Timer('))}`;
+
+for (const engine of engines) for (const [kind, source] of [['with routes', timed], ['without routes', timedPlain]])
+  test(`${engine} goes on with the timers of each component in an app ${kind}`, () =>
+    dev(engine, {'app.contract': source}, async ({page, save, text, stays}) => {
+      const beats = async title => +await page.getByTestId(`${title} beats`).textContent();
+      const goesOn = async title => {
+        const last = await beats(title);
+        await page.waitForFunction(([id, last]) => +document.querySelector(`[data-testid="${id}"]`).textContent > last + 2, [`${title} beats`, last]);
+        return last;
+      };
+      if (source === timed) {
+        await page.getByText('Item 7').click();
+        await page.getByText('Likes 0').click();
+      }
+      await page.getByText('More').click();
+      for (const title of ['a', 'c', 'item 7']) await page.getByText(`${title} taps 0`).click();
+      await goesOn('item 7');
+      const last = await goesOn('b');
+      save('app.contract', ['"Before"', '"After"']);
+      await text('After');
+      for (const label of ['a taps 1', 'b taps 0', 'c taps 1', 'item 7 taps 1']) await text(label);
+      if (source === timed) await text('Likes 1');
+      assert.ok(await beats('b') >= last);
+      for (const title of ['a', 'b', 'c', 'item 7', ...source === timed ? ['screen'] : []]) await goesOn(title);
+      await stays();
+    }), 60_000);
+
+const starts = `component App:
+  resource label = title() as shape string
+  state early = limit * 2
+  state limit = 3
+  state moved = limit * 3
+  action move:
+    moved = moved + 1
+  view:
+    column:
+      text "Before"
+      text label
+      text \`Early \${early}\`
+      button \`Moved \${moved}\` press=move
+      Counter(title="First", start=3)
+      Counter(title="Second", start=3)
+      for n in [10, 20] key=n:
+        Counter(title="Row", start=n)
+component Counter(title: string, start: number):
+  state count = start
+  state pick: number? = some(start)
+  action add:
+    count = count + 1
+  action clear:
+    pick = none
+  view:
+    row:
+      button \`\${title} \${count}\` press=add
+      button \`\${title} pick \${match pick { case some(n) => n, case none => 0 }}\` press=clear
+`;
+
+for (const engine of engines) test(`${engine} starts an unchanged state from its edited initial value`, () =>
+  dev(engine, {...counter, 'app.contract': starts}, async ({page, save, text, stays}) => {
+    await text('One');
+    await text('Early 6');
+    await page.getByText('Moved 9').click();
+    await page.getByText('First 3').click();
+    await page.getByText('First pick 3').click();
+    await page.getByText('Row 10').click();
+    save('app.contract', ['"Before"', '"After"']);
+    await text('After');
+    const changed = ['Moved 10', 'First 4', 'First pick 0', 'Row 11'];
+    for (const label of [...changed, 'Early 6', 'Second 3', 'Second pick 3', 'Row 20']) await text(label);
+    // An edit of the argument, and then of the initial value itself.
+    save('app.contract', ['"Second", start=3', '"Second", start=5'], ['"First", start=3', '"First", start=5'], ['"After"', '"Argument"']);
+    await text('Argument');
+    for (const label of [...changed, 'Second 5', 'Second pick 5', 'Row 20']) await text(label);
+    save('app.contract', ['state count = start', 'state count = start + 100'], ['limit * 2', 'limit * 4'], ['limit * 3', 'limit * 5'], ['"Argument"', '"Initial"']);
+    await text('Initial');
+    for (const label of [...changed, 'Early 12', 'Second 105', 'Second pick 5', 'Row 120']) await text(label);
+    await stays();
+  }), 60_000);
+
+const screens = `routes nav:
+  home "/" Home
+  item "/item/:id" Item
+component App:
+  action go(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=go:
+      text "Before"
+      outlet
+component Home:
+  view:
+    column:
+      a "Item 7" href="/item/7"
+component Item(id: string):
+  state draft = \`Note \${id}\`
+  state other = \`Other \${id}\`
+  state fixed = 1
+  action type(value: string):
+    draft = value
+  view:
+    column:
+      input aria-label="Draft" value=draft input=type
+      text other
+      text \`Fixed \${fixed}\`
+`;
+
+for (const engine of engines) test(`${engine} starts an unchanged state of a screen from its edited initial value`, () =>
+  dev(engine, {'app.contract': screens}, async ({page, save, text, stays}) => {
+    await page.getByText('Item 7').click();
+    await text('Other 7');
+    await page.getByLabel('Draft').fill('typed');
+    save('app.contract', ['"Before"', '"After"']);
+    await text('After');
+    await text('Other 7');
+    assert.equal(await page.getByLabel('Draft').inputValue(), 'typed');
+    save('app.contract', ['`Other ${id}`', '`Another ${id}`'], ['fixed = 1', 'fixed = 2'], ['"After"', '"Initial"']);
+    await text('Initial');
+    assert.equal(await page.getByLabel('Draft').inputValue(), 'typed');
+    await text('Another 7');
+    await text('Fixed 2');
+    await stays();
+  }), 60_000);
+
 const beacon = {
   'app.json': JSON.stringify({app: {name: 'Beacon', id: 'dev.example.beacon'}, packages: ['local/beacon']}),
   'app.contract': `use name from "local/beacon"
@@ -457,6 +645,22 @@ test('a save waits for the reply of a mutation, for up to five seconds', () =>
     save('app.contract', ['"Second"', '"Third"']);
     await text('Third');
     await text('Kept');
+    await stays();
+  }), 60_000);
+
+const sheets = (...names) => `"head":[${names.map(name => `{"link":{"rel":"stylesheet","href":"/assets/${name}.css"}}`).join()}]`;
+
+test('the stylesheets of the head take their new order', () =>
+  dev('chromium', {
+    'app.json': `{"app":{"name":"Page","id":"test.dev.page"},"host":{"web":{${sheets('a', 'b')}}}}`,
+    'app.contract': 'component App:\n  view:\n    text "Before" id="words"\n',
+    'assets/a.css': '#words { color: rgb(1, 0, 0) }',
+    'assets/b.css': '#words { color: rgb(0, 2, 0) }',
+  }, async ({page, save, stays}) => {
+    const color = value => page.waitForFunction(value => getComputedStyle(document.getElementById('words')).color === value, value);
+    await color('rgb(0, 2, 0)');
+    save('app.json', [sheets('a', 'b'), sheets('b', 'a')]);
+    await color('rgb(1, 0, 0)');
     await stays();
   }), 60_000);
 

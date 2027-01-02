@@ -80,7 +80,7 @@
     let after=null;
     const kept=rows(next.head).filter(([node])=>!isTitle(node)).map(([node,html])=>{
       const live=old.get(html)?.shift()??document.importNode(node,true);
-      if(!live.parentNode)after?after.after(live):document.head.prepend(live);
+      if(!live.parentNode||after&&live.compareDocumentPosition(after)&4)after?after.after(live):document.head.prepend(live);
       after=live;
       return [live,html];
     });

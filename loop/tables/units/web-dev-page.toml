@@ -8,4 +8,4 @@ platform = "linux"
 paths = ["cli/src/ops/dev", "cli/src/ops/dev.rs", "plan/observe/src", "web/src", "web/tests/dev-page-browser.test.mjs", "web/tests/support/browser.mjs", "tools/browser"]
 builds = "Build the exact CLI before the browser opens the apps that it serves."
 exclusive = ["browser", "build-directory", "bun-install"]
-reason = "In Chromium and Firefox, an open page of exact dev keeps its state, focus and scroll when a view that it shows or app.ts is saved, and a changed grant reloads it (LLP 1243.001 D7). WebKit requires Linux runtime libraries absent on the hourly host."
+reason = "In Chromium and Firefox, an open page of exact dev keeps its state, focus and scroll when a view that it shows or app.ts is saved, and a changed grant of a module reloads it (LLP 1243.001 D7). WebKit requires Linux runtime libraries absent on the hourly host."

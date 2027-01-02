@@ -34,9 +34,21 @@ pub(crate) fn turn(plan: &Plan, census: &Census, runtime: &mut String) -> Result
         return Ok(());
     }
     runtime.patch_all(&[
-        ("/*mode.body*/", "r.exactLive?.open?.();/*mode.body*/"),
+        (
+            "/*mode.body*/",
+            "r.exactLive?.open?.();/*mode.body*/r.exactLive?.visit?.();",
+        ),
         ("/*turn.commit*/", "r.exactLive?.settle?.();/*turn.commit*/"),
     ])
+}
+
+/// Notes each write of an instance's state, which tells a changed value from a late initial one.
+pub(crate) fn writes(plan: &Plan, census: &Census, runtime: &mut String) -> Result<(), String> {
+    let write = "function routeWrite(slot,key,value){";
+    if !enabled(plan, census) || !runtime.contains(write) {
+        return Ok(());
+    }
+    runtime.after(write, "r.exactLive?.wrote(slot,key);")
 }
 
 /// What the page's documents admitted when they loaded. A page that needs anything else reloads.
@@ -67,7 +79,13 @@ pub(crate) fn runtime(plan: &Plan, census: &Census, reached: &[u32]) -> Result<S
         slots.push(if own {
             Value::Null
         } else {
-            named(&mut names, plan, row.name, row.ty)?
+            let mut name = named(&mut names, plan, row.name, row.ty)?;
+            if let (Some(name), true) = (name.as_array_mut(), plan.delayed_slot(id as usize)) {
+                name.push(json!(
+                    ["root", "instance"][usize::from(row.owner.is_some())]
+                ));
+            }
+            name
         });
     }
     let mut names = Names::default();

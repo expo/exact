@@ -8,6 +8,10 @@ const exactNeeds=/*needs*/;
   const has=(list,row)=>row?list.findIndex(other=>other&&other[0]===row[0]&&other[1]===row[1]):-1;
   const asks=typeof resources==='undefined'?[]:resources,sends=typeof mutations==='undefined'?[]:mutations;
   for(const row of asks)started.push(row.value);
+  // The view computes a late initial value. A late state of an instance has changed once it was written.
+  const late=slots.flatMap((name,i)=>name?.[2]==='root'?[i]:[]),wrote=new Set();
+  const changed=(slot,value,own)=>slots[slot][2]==='instance'?own:!same(value,first[slot]);
+  const restored=r.exactHeld||typeof current==='undefined'?{}:current().kept??{};
   // The calls and loops around an instance, by name or by number.
   const path=(steps,use,loop)=>steps.map(([kind,key,...rest])=>{
     if(kind==='s'){const [step]=rest.length?path([rest],use,loop):[[]];return [kind,key,...step];}
@@ -22,27 +26,28 @@ const exactNeeds=/*needs*/;
     if(typeof routeLocals==='undefined')return [];
     const cells=[];
     for(const [identity,cell]of routeLocals){
-      if(cell.mutation!==undefined)continue;
+      // The mount of a timer has no value.
+      if(cell.mutation!==undefined||!('value'in cell))continue;
       const [slot,steps]=JSON.parse(identity),place=named(steps);
-      if(slots[slot]&&!lost(place)&&!same(cell.value,first[slot]))cells.push([slots[slot],place,cell.value]);
+      if(slots[slot]&&!lost(place)&&changed(slot,cell.value,cell.wrote))cells.push([slots[slot],place,cell.value]);
     }
     return cells;
   };
   const holdVisits=()=>typeof keptRows==='undefined'||typeof routeOwn==='undefined'?[]:Object.entries(keptRows).flatMap(([id,row])=>
-    slots.flatMap((name,slot)=>name&&routeOwn[slot]in row&&!same(row[routeOwn[slot]],first[slot])?[[id,name,row[routeOwn[slot]]]]:[]));
+    slots.flatMap((name,slot)=>name&&routeOwn[slot]in row&&changed(slot,row[routeOwn[slot]],id in restored||wrote.has(id+' '+slot))?[[id,name,row[routeOwn[slot]]]]:[]));
   const put=(held,cells,undo)=>{
+    if(late.length&&typeof initialize==='function'){
+      // As on a page load, before any answer.
+      initialize();
+      const now=read();
+      for(const i of late)write(i,first[i]=now[i]);
+    }
     for(const [name,value]of held.state){const i=has(slots,name);if(i>=0)write(i,value);}
     for(const [name,place,value]of held.cells){
       const slot=has(slots,name),steps=numbered(place);
       if(slot<0||lost(steps)||typeof routeLocals==='undefined')continue;
       const identity=JSON.stringify([slot,steps]);
-      routeLocals.set(identity,{...routeLocals.get(identity),value});cells.push(identity);
-      if(typeof $bv!=='undefined')$bv[slot]++;
-    }
-    for(const [id,name,value]of held.visits){
-      const slot=has(slots,name);
-      if(slot<0||typeof keptSet==='undefined'||routeOwn[slot]===undefined)continue;
-      const row=(keptRows[id]??[]).slice();row[routeOwn[slot]]=value;keptSet(id,row);
+      routeLocals.set(identity,{...routeLocals.get(identity),identity,value,wrote:true});cells.push(identity);
       if(typeof $bv!=='undefined')$bv[slot]++;
     }
     // The last answer stays on screen while the new build asks again.
@@ -71,8 +76,29 @@ const exactNeeds=/*needs*/;
       if(row)Object.assign(row,{value,failure},'failed'in row?{failed:!!failure}:{});
     }
   };
+  // A history entry, which the body of the turn can load, also holds the states that nobody changed.
+  const putVisits=held=>{
+    if(typeof keptSet==='undefined')return;
+    for(const id of Object.keys(keptRows))keptSet(id,[]);
+    for(const [id,name,value]of held.visits){
+      const slot=has(slots,name);
+      if(slot<0||routeOwn[slot]===undefined)continue;
+      const row=keptRows[id]?.slice()??[];row[routeOwn[slot]]=value;keptSet(id,row);wrote.add(id+' '+slot);
+    }
+    if(typeof $bv!=='undefined')for(const slot in routeOwn)$bv[slot]++;
+  };
   r.exactLive={
     needs:exactNeeds,
+    wrote(slot,key){
+      if(typeof routeOwn!=='undefined'&&typeof routeDepth!=='undefined'&&routeOwn[slot]!==undefined)
+        wrote.add(parseInt(JSON.parse(key)[routeDepth[slot]-1][1])+' '+slot);
+      else if(typeof routeLocal!=='undefined')routeLocal(slot,key).wrote=true;
+    },
+    settle(){
+      const now=read();
+      for(const i of late)first[i]=now[i];
+      r.exactLive.settle=null;
+    },
     // A send belongs to the build that made it.
     busy:()=>sends.some(row=>row.pending||row.active?.length||row.waiting?.length),
     hold(){
@@ -111,12 +137,13 @@ const exactNeeds=/*needs*/;
     const back=()=>{for(const run of undo.splice(0))run();};
     Object.assign(r.exactLive,{
       open(){back();cells=[];put(held,cells,undo);},
+      visit(){putVisits(held);},
       settle(){
         back();
         // An instance that the new view does not show starts afresh when it appears.
         const live=identity=>typeof scopeRefs!=='undefined'?scopeRefs.has(identity):typeof routeSeen==='undefined'||(routeSeen.has?.(identity)??true);
         for(const identity of cells)if(!live(identity))routeLocals.delete(identity);
-        r.exactLive.open=r.exactLive.settle=null;
+        r.exactLive.open=r.exactLive.visit=r.exactLive.settle=null;
         r.exactLive.opened=true;
       },
     });

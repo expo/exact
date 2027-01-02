@@ -1236,6 +1236,7 @@ pub(crate) fn script(
             routed,
             (&instance_slots, paths),
         )?;
+        crate::live_page::writes(plan, census, &mut head)?;
     }
     if cold_patch && plan.route_guards.is_empty() {
         js = crate::tx_opt::skip_cold_snapshot(plan, &js);

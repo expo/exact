@@ -46,12 +46,14 @@ impl Request {
             }
             write_headers(stream, status, kind, size + tag.len() as u64, &headers)?;
             if !self.head {
-                let mut page = Vec::new();
-                body.take(size).read_to_end(&mut page)?;
+                // The tag goes at the end of the head, and the rest needs no buffer.
+                let mut body = body.take(size);
+                let page = page::read_head(&mut body)?;
                 let (before, after) = page.split_at(page::place(&page));
                 for part in [before, tag.as_bytes(), after] {
                     stream.write_all(part)?;
                 }
+                io::copy(&mut body, stream)?;
             }
             return Ok(());
         }

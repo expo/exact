@@ -1,5 +1,6 @@
 //! The script of an open page of `exact dev`, and what the terminal says when a page cannot take
 //! a save (LLP 1243.001 D7).
+use std::io::{self, Read};
 
 /// The document policy without the digests of its inline scripts, which change with every page.
 fn rule(policy: &str) -> String {
@@ -20,10 +21,26 @@ pub(super) fn script(revision: &str, since: u64, policy: Option<&str>) -> (Strin
     )
 }
 
+fn head(page: &[u8]) -> Option<usize> {
+    page.windows(7).position(|w| w == b"</head>")
+}
+
+/// Reads `body` until the head has ended, or to its end if it has none.
+pub(super) fn read_head(mut body: impl Read) -> io::Result<Vec<u8>> {
+    let mut page = Vec::new();
+    loop {
+        let from = page.len().saturating_sub(6);
+        let more = body.by_ref().take(1 << 16).read_to_end(&mut page)?;
+        if more == 0 || head(&page[from..]).is_some() {
+            return Ok(page);
+        }
+    }
+}
+
 /// Where the script goes: after everything else in the head, or last in a page without one.
 pub(super) fn place(page: &[u8]) -> usize {
-    let head = page.windows(7).position(|w| w == b"</head>");
-    head.or_else(|| page.windows(7).rposition(|w| w == b"</body>"))
+    head(page)
+        .or_else(|| page.windows(7).rposition(|w| w == b"</body>"))
         .unwrap_or(page.len())
 }
 
@@ -44,4 +61,14 @@ pub(super) fn reason(name: &str) -> Option<&'static str> {
         "refused" => "the new page is not available at its address",
         _ => return None,
     })
+}
+
+#[test]
+fn only_the_start_of_a_page_is_read_to_find_its_head() {
+    // The closing tag lies across the end of the first read.
+    let (start, rest) = ("a".repeat((1 << 16) - 3), "b".repeat(1 << 20));
+    let page = format!("{start}</head>{rest}");
+    let read = read_head(page.as_bytes()).unwrap();
+    assert_eq!((read.len(), place(&read)), (1 << 17, start.len()));
+    assert_eq!(read_head(rest.as_bytes()).unwrap(), rest.as_bytes());
 }

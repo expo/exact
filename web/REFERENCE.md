@@ -432,13 +432,14 @@ show. A mutation that is waiting for its reply finishes first, for up to five
 seconds.
 
 Tasks, CSS animations, media and frames start again, and so does what a module
-drew itself. Nothing is stored: a reload by hand starts the app from its
-initial state.
+drew itself. Nothing is stored for this: a reload by hand starts the app as it
+does without an edit.
 
 The page reloads, and the terminal says why, after
 
-- a change to a grant, a source module that the page did not have, a `fetch`
-  origin in `app.json` or the use of WebAssembly
+- a change to a grant that a module of the page uses, a source module that
+  the page did not have, a `fetch` origin in `app.json` or the use of
+  WebAssembly
 - a change to the Content Security Policy, and after any edit of a page that
   has one in development, such as a page with stateless packages
 - a change to a script in the document's head, or a page that starts from a
