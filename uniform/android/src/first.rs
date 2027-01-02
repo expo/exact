@@ -30,8 +30,7 @@ pub fn read(texts: &mut Texts, scene: &Snapshot, part: Part) -> Result<Read, Str
 #[cfg(exact_native)]
 fn translation(scene: &Snapshot, node: u32) -> Option<[f32; 2]> {
     let (row, _) = scene.row::<exact_scene::Transform>(node)?;
-    let by = [row.tx, row.ty];
-    scene.plain_translation(node, by).then_some(by)
+    scene.plain_offset(row)
 }
 
 /// A press or a drag lives on the host. The page can take over only a plain translation.
@@ -78,24 +77,23 @@ pub fn surfaces(
 
     let mut hosts = hosts.peekable();
     let first = hosts.next();
-    let mut parts: QuickSet<_> = exact_painted::movers(scene).collect();
-    let outside = |id| {
+    let outside = |id, leaf| {
         let Some(item) = scene.item(id) else {
             return false;
         };
         // The group has one parent and none of its children can be pressed.
-        let leaf = parts.iter().copied().next();
         item.node.kind == Kind::Pressable as u32
             && item.node.flags & flag::PRESSABLE != 0
-            && !std::iter::successors(leaf, |&at| scene.parent(at)).any(|at| at == id)
+            && !std::iter::successors(Some(leaf), |&at| scene.parent(at)).any(|at| at == id)
     };
     if only_page
         && hosts.peek().is_none()
-        && exact_painted::together(scene, exact_scene::Host::Painted, parts.iter().copied())
-        && first.is_none_or(outside)
+        && let Some(leaf) = exact_painted::page_group(scene)
+        && first.is_none_or(|id| outside(id, leaf))
     {
-        parts.clear();
+        return first.into_iter().collect();
     }
+    let mut parts: QuickSet<_> = exact_painted::movers(scene).collect();
     parts.extend(first.into_iter().chain(hosts));
     parts
 }
@@ -461,8 +459,13 @@ mod tests {
         for (index, shared) in [false, true, true, false].into_iter().enumerate() {
             if shared {
                 page.sides.transforms.insert(101, last.clone());
-            } else {
+            } else if index == 0 {
                 page.sides.transforms.remove(&101);
+            } else {
+                // A hundred rows can describe only ninety-nine moving boxes.
+                let mut idle = last.clone();
+                (idle.0.tx, idle.0.ty) = (0., 0.);
+                page.sides.transforms.insert(101, idle);
             }
             let tx = 10. + index as f32;
             page.sides.transforms.get_mut(&2).unwrap().0.tx = tx;
