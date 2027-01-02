@@ -97,24 +97,34 @@ pub fn tests(src: &str) -> Result<Vec<TestDecl>, CompileError> {
 }
 
 /// [`tests`] to run on `platform` against the app whose entry is `entry`, each with the steps of
-/// that platform. `{env:NAME}` in a request address is the API base that the app's own `url`
+/// that platform, or without one those of the web, as `exactPage()` says. `{env:NAME}` in a request address is the API base that the app's own `url`
 /// would read. The caller opens the collections of the app.
-pub fn app_tests(src: &str, entry: &Path, platform: &str) -> Result<Vec<TestDecl>, CompileError> {
+pub fn app_tests(
+    src: &str,
+    entry: &Path,
+    platform: Option<&str>,
+) -> Result<Vec<TestDecl>, CompileError> {
+    let runs_as = platform.unwrap_or("web");
     let mut file = contract_syntax::parse(src)?;
     let root = crate::app_root(entry).map_err(|mut errors| errors.remove(0))?;
-    let skipped = Step::select(&mut file.launch, platform);
+    let skipped = Step::select(&mut file.launch, runs_as);
     for test in &mut file.tests {
         test.skipped = skipped.clone();
-        test.skipped.extend(Step::select(&mut test.steps, platform));
+        test.skipped.extend(Step::select(&mut test.steps, runs_as));
     }
     // A skipped step may name a setting that the app has on another platform only.
     crate::sources::resolve_test_addresses(&mut file, &root)?;
-    resolve_saved_names(&mut file, entry, &root);
+    resolve_saved_names(&mut file, entry, &root, platform);
     Ok(launched(file))
 }
 
 /// The plan names a state by its `key`. Let the steps of `file` name it as the app's source does.
-fn resolve_saved_names(file: &mut contract_syntax::File, entry: &Path, root: &Path) {
+fn resolve_saved_names(
+    file: &mut contract_syntax::File,
+    entry: &Path,
+    root: &Path,
+    platform: Option<&str>,
+) {
     let tests = file.tests.iter_mut().flat_map(|test| &mut test.steps);
     let mut paths = Vec::new();
     for step in file.launch.iter_mut().chain(tests) {
@@ -125,7 +135,14 @@ fn resolve_saved_names(file: &mut contract_syntax::File, entry: &Path, root: &Pa
     }
     // The compile for the tests reports an app that does not load.
     let app = crate::read_source(entry).ok();
-    let app = app.and_then(|source| crate::sources::load(entry, &source, root).ok());
+    // A platform can have a file of its own, with other keys.
+    let mut cx = crate::cx::CompileCx {
+        page_target: platform.map(str::to_owned),
+        authored_test: true,
+        hostless: true,
+        ..Default::default()
+    };
+    let app = app.and_then(|s| crate::sources::load_in(&mut cx, entry, &s, root).ok());
     let keyed: Vec<_> = (app.iter().flat_map(|(app, _)| app.components.first()))
         .flat_map(|c| &c.persist)
         .filter_map(|p| Some((p.name.as_str(), p.key.as_deref()?)))

@@ -1003,3 +1003,35 @@ test "traded":
     let out = run_inline(traded);
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
 }
+
+/// Each target reads the keys of its own file of a store.
+#[test]
+fn a_test_finds_the_key_in_the_file_of_its_platform() {
+    let fixture = include_str!("../../../engine/core-plan/tests/fixtures/scheme-store.contract");
+    let (store, app) = fixture.split_once("\n\n").unwrap();
+    let dir = Dir::fresh().unwrap();
+    for (name, text) in [
+        ("app.contract", format!("use Appearance from \"./look.contract\" by platform\n\n{app}")),
+        ("look.contract", store.replace(" key=\"scheme\"", "")),
+        ("look.ios.contract", store.into()),
+        ("look.web.contract", store.replace("key=\"scheme\"", "key=\"theme\"")),
+        (
+            "app.test.contract",
+            "test \"kept\":\n  stored appearance.scheme \"dark\"\n  expect state appearance.scheme == \"dark\"\n".into(),
+        ),
+    ] {
+        std::fs::write(dir.0.join(name), text).unwrap();
+    }
+    for target in [None, Some("ios"), Some("web"), Some("android")] {
+        let mut request = request(&dir.0, "app.test.contract");
+        let names = target.map(|name: &str| exact_op::Arg::Strings(vec![name.into()]));
+        request.args = [("target", names)].into();
+        let out = crate::cli::authored_test(&request);
+        assert!(
+            out.text.ends_with("1 tests, 0 failed"),
+            "{target:?}: {} {:?}",
+            out.text,
+            out.findings
+        );
+    }
+}
