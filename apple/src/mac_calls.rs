@@ -246,7 +246,7 @@ enum Request {
     Opened(mpsc::Sender<bool>),
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     Configure(url_session::Sender<Ticket>),
-    #[cfg(exact_app_direct)]
+    #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
     DirectLibraries(Vec<exact_library_session::Library>),
     #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
     Fetched(exact_js_ibex::actor::http::FetchReply, actor::Lease, Ticket),
@@ -300,7 +300,7 @@ struct Worker {
     libraries: library::Libraries,
     #[cfg(exact_app_library)]
     library_plan: Option<WorkerPlan>,
-    #[cfg(exact_app_direct)]
+    #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
     bytecode: Vec<u8>,
     #[cfg(exact_live_queries)]
     woken: Arc<AtomicBool>,
@@ -365,7 +365,7 @@ impl Worker {
         let wake = Arc::new(wake);
         #[cfg(exact_app_library)]
         let libraries = library::Libraries::new(&wake);
-        #[cfg(exact_app_direct)]
+        #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
         let direct_bytecode = bytecode.clone();
         #[cfg(exact_live_queries)]
         let woken = Arc::new(AtomicBool::new(false));
@@ -446,7 +446,7 @@ impl Worker {
                             }
                             continue;
                         }
-                        #[cfg(exact_app_direct)]
+                        #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
                         Request::DirectLibraries(libs) => {
                             runtime.ibex = runtime
                                 .ibex
@@ -568,7 +568,7 @@ impl Worker {
             libraries,
             #[cfg(exact_app_library)]
             library_plan,
-            #[cfg(exact_app_direct)]
+            #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
             bytecode: direct_bytecode,
             #[cfg(exact_live_queries)]
             woken,

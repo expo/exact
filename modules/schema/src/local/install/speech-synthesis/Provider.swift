@@ -9,17 +9,12 @@ import Foundation
 
 final class SpeechSynthesisModule: ExactModule {
   private let reader = SpeechReader()
+  private var monitor: SpeechAudioMonitor?
 
   func speak(
     context: CallContext, args: LocalSpeechSynthesis_SpeakArgs
   ) async throws -> SpeechUtteranceInfo {
-    #if os(macOS)
-      if args.audioSession != nil {
-        throw ModuleCallError.invalidArgument(
-          field: "audioSession", detail: "Omit audioSession outside iOS.")
-      }
-    #endif
-    return try await reader.speak(
+    try await reader.speak(
       args.text, lang: args.lang, rate: args.rate, queue: args.queue == true, uri: args.voice ?? "",
       audioSession: args.audioSession)
   }
@@ -61,87 +56,93 @@ final class SpeechSynthesisModule: ExactModule {
     reader.voices()
   }
 
-  #if os(iOS)
-    private var monitor: SpeechAudioMonitor?
-
-    func speechSynthesisAudioStatus(context: CallContext) -> AsyncStream<SpeechSynthesisAudioStatus>
-    {
-      let audio = monitor ?? SpeechAudioMonitor()
-      monitor = audio
-      return audio.statuses()
-    }
-  #endif
+  func speechSynthesisAudioStatus(context: CallContext) -> AsyncStream<SpeechSynthesisAudioStatus> {
+    let audio = monitor ?? SpeechAudioMonitor()
+    monitor = audio
+    return audio.statuses()
+  }
 
   override func destroy() {
-    #if os(iOS)
-      monitor?.close()
-      monitor = nil
-    #endif
+    monitor?.close()
+    monitor = nil
     reader.close()
   }
 }
 
-#if os(iOS)
-  @MainActor
-  private final class SpeechAudioMonitor {
-    private let session = AVAudioSession.sharedInstance()
-    private var volume: NSKeyValueObservation?
-    private var observers = [NSObjectProtocol]()
-    private var listeners = [UUID: AsyncStream<SpeechSynthesisAudioStatus>.Continuation]()
-    private var last: SpeechSynthesisAudioStatus?
+/// macOS has no secondary audio hint and no audio session to read a volume from. Both flags stay false.
+@MainActor
+private final class SpeechAudioMonitor {
+  private var volume: NSKeyValueObservation?
+  private var observers = [NSObjectProtocol]()
+  private var listeners = [UUID: AsyncStream<SpeechSynthesisAudioStatus>.Continuation]()
+  private var last: SpeechSynthesisAudioStatus?
 
-    func statuses() -> AsyncStream<SpeechSynthesisAudioStatus> {
-      let key = UUID()
-      return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { listener in
-        if listeners.isEmpty {
-          volume = session.observe(\.outputVolume) { [weak self] _, _ in
-            Task { @MainActor in self?.refresh() }
-          }
-          for name in [
-            AVAudioSession.routeChangeNotification,
-            AVAudioSession.silenceSecondaryAudioHintNotification,
-            SpeechReader.activation,
-          ] {
-            observers.append(
-              NotificationCenter.default.addObserver(
-                forName: name, object: nil, queue: nil
-              ) { [weak self] _ in
-                Task { @MainActor in self?.refresh() }
-              })
-          }
-        }
-        listener.yield(refresh())
-        listeners[key] = listener
-        listener.onTermination = { [weak self] _ in
-          Task { @MainActor in
-            self?.listeners[key] = nil
-            if self?.listeners.isEmpty == true { self?.close() }
-          }
+  func statuses() -> AsyncStream<SpeechSynthesisAudioStatus> {
+    let key = UUID()
+    return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { listener in
+      if listeners.isEmpty { observe() }
+      listener.yield(refresh())
+      listeners[key] = listener
+      listener.onTermination = { [weak self] _ in
+        Task { @MainActor in
+          self?.listeners[key] = nil
+          if self?.listeners.isEmpty == true { self?.close() }
         }
       }
-    }
-
-    @discardableResult
-    private func refresh() -> SpeechSynthesisAudioStatus {
-      let status = SpeechSynthesisAudioStatus(
-        outputVolumeZero: session.outputVolume == 0,
-        secondaryAudioShouldBeSilencedHint: session.secondaryAudioShouldBeSilencedHint)
-      if status != last {
-        last = status
-        for listener in listeners.values { listener.yield(status) }
-      }
-      return status
-    }
-
-    func close() {
-      volume = nil
-      for observer in observers { NotificationCenter.default.removeObserver(observer) }
-      observers.removeAll()
-      for listener in listeners.values { listener.finish() }
-      listeners.removeAll()
     }
   }
-#endif
+
+  private func observe() {
+    #if os(iOS)
+      volume = AVAudioSession.sharedInstance().observe(\.outputVolume) { [weak self] _, _ in
+        Task { @MainActor in self?.refresh() }
+      }
+      for name in [
+        AVAudioSession.routeChangeNotification,
+        AVAudioSession.silenceSecondaryAudioHintNotification,
+        SpeechReader.activation,
+      ] {
+        observers.append(
+          NotificationCenter.default.addObserver(
+            forName: name, object: nil, queue: nil
+          ) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+          })
+      }
+    #endif
+  }
+
+  private func read() -> SpeechSynthesisAudioStatus {
+    #if os(iOS)
+      let session = AVAudioSession.sharedInstance()
+      // The lowest volume can be a little above zero.
+      return SpeechSynthesisAudioStatus(
+        outputVolumeZero: session.outputVolume <= 0.001,
+        secondaryAudioShouldBeSilencedHint: session.secondaryAudioShouldBeSilencedHint)
+    #else
+      return SpeechSynthesisAudioStatus(
+        outputVolumeZero: false, secondaryAudioShouldBeSilencedHint: false)
+    #endif
+  }
+
+  @discardableResult
+  private func refresh() -> SpeechSynthesisAudioStatus {
+    let status = read()
+    if status != last {
+      last = status
+      for listener in listeners.values { listener.yield(status) }
+    }
+    return status
+  }
+
+  func close() {
+    volume = nil
+    for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    observers.removeAll()
+    for listener in listeners.values { listener.finish() }
+    listeners.removeAll()
+  }
+}
 
 @MainActor
 final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {

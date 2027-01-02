@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -1188,6 +1188,7 @@
+@@ -1208,6 +1208,7 @@
          // candidate never falls back to it, and is not refused for the lack of it either.
          let range = sequence_range(id.sequence);
          let active = boot.active.filter(|_| boot.stable);

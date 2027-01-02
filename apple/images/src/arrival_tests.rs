@@ -327,6 +327,27 @@ fn an_input_from_a_refused_image_frame_reaches_no_control() {
     }
 }
 
+/// A drag names the frame of its press until the finger lifts, while each move changes the page.
+#[test]
+fn a_hold_outlives_the_frames_that_its_moves_make() {
+    let mut host = Clocked::new(SOURCE, false);
+    let field = host.target("field");
+    for (at, trace) in [(1., "A"), (2., "AA"), (3., "AAA")] {
+        host.post(at, "a", press);
+        assert_eq!(host.finish(at), trace);
+        host.session.publish();
+    }
+    let blur = native(NativeEvent::Blur)(field);
+    let images = &host.session.images;
+    assert!(images.input_revision(field.revision, &blur).is_some());
+    let mut queued = false;
+    let posted = host
+        .session
+        .post_judged(host.shown, field, blur, false, &mut queued);
+    assert!(posted && queued);
+    assert_eq!(host.finish(4.), "AAAL");
+}
+
 /// An input is parked with what the engine knew when it was posted: the visit that a Back is meant
 /// for, and the account that was signed in.
 fn detail() -> Clocked {

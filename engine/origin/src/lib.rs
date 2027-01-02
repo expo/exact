@@ -26,7 +26,7 @@ pub use exact_core_engine::RowPairConfig;
 use exact_core_engine::{Capability as CoreCapability, CoreEngine};
 pub use exact_core_plan::host_facts::DeliveryFacts;
 use exact_core_plan::Links;
-pub use exact_core_plan::RootSettings;
+pub use exact_core_plan::{RequestDeadline, RootSettings};
 use exact_data_seam::{FailureKind as RunnerFailure, Outcome, Response};
 use exact_engine_api::reply_authority::{ReplyEpoch, ReplyStamp};
 use exact_engine_api::*;

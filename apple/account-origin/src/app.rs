@@ -191,6 +191,7 @@ impl<W: Shows> App<W> {
         #[cfg(feature = "account-actor")] epoch: u64,
         call: Call<DoorCapability>,
         host: &Arc<Inbox>,
+        #[cfg(all(exact_app_library, exact_app_direct))] libraries: &crate::app_code::Libraries,
         #[cfg(feature = "account-files")] files: Option<crate::files::Partition>,
     ) {
         if scope != (call.capability.generation(), call.capability.login()) {
@@ -221,6 +222,8 @@ impl<W: Shows> App<W> {
             let login = Arc::new(());
             #[cfg(feature = "account-sockets")]
             let owner = Arc::downgrade(&login);
+            #[cfg(all(exact_app_library, exact_app_direct))]
+            let direct = libraries.direct();
             let (plan, script) = (self.plan.clone(), self.script.clone());
             let _ = std::thread::Builder::new().spawn(move || {
                 let carrier = IbexAppCarrier::from_plan(
@@ -232,6 +235,8 @@ impl<W: Shows> App<W> {
                 let carrier = carrier.and_then(kept_secrets::install);
                 #[cfg(feature = "account-actor")]
                 let carrier = carrier.and_then(actor::install);
+                #[cfg(all(exact_app_library, exact_app_direct))]
+                let carrier = carrier.and_then(|app| app.with_direct_libraries(direct));
                 let mut carrier = carrier;
                 #[cfg(feature = "account-actor")]
                 let mut actor = actor::Actor::default();
