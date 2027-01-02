@@ -116,7 +116,7 @@ impl Manifest {
         let mut watch_state = Vec::new();
         let mut secrets = Vec::new();
         if let Some(value) = object.get("sync") {
-            let error = "watch.sync must list each state once under state or watchState";
+            let error = "watch.sync must list each state once under state or watchState and each kept secret once under secrets";
             let lists = value.as_object().filter(|v| !v.is_empty()).ok_or(error)?;
             let mut seen = BTreeSet::new();
             for (key, names) in lists {
@@ -161,15 +161,16 @@ impl Manifest {
         }))
     }
 
-    /// Read the secret list without compiling the watch entry or selecting its state link.
-    pub fn watch_secrets(&self) -> Result<Option<Vec<String>>, String> {
-        self.json["watch"]["sync"]
-            .get("secrets")
-            .map(sync_secrets)
-            .transpose()
+    /// A build cannot honor this list until the phone can send secrets.
+    pub fn admit_watch_build(&self) -> Result<(), String> {
+        if let Some(names) = self.json.pointer("/watch/sync/secrets") {
+            sync_secrets(names)?;
+            return Err(Self::WATCH_SECRETS_UNAVAILABLE.into());
+        }
+        Ok(())
     }
 
-    /// Both the build plan and the linker refuse the list until the phone can send it.
+    /// Build plans, linked apps and development hosts share this refusal.
     pub const WATCH_SECRETS_UNAVAILABLE: &str = "The phone cannot send secrets to the watch yet. Remove watch.sync.secrets from app.json to build.";
 
     /// A plain name gives the watch no presence policy (LLP 1126.002 D8).
@@ -205,7 +206,7 @@ impl Manifest {
         manifest
     }
 
-    /// `watch.sync` and background tasks each need the iPhone app's delegate. The sender is
+    /// State sync and background tasks each need the iPhone app's delegate. The sender is
     /// linked with the core, which an app with a collection does not have.
     pub fn admit_watch_sync(&self, collection: bool) -> Result<(), String> {
         let syncs = self.watch()?.is_some_and(|watch| watch.syncs());
@@ -327,10 +328,7 @@ mod tests {
             (synced(json!({"state": [1]})), "watch.sync must list"),
             (synced(json!({"state": ["a\"b"]})), "watch.sync must list"),
             (synced(json!({"state": ["2goal"]})), "watch.sync must list"),
-            (
-                synced(json!({"state": ["a"], "every": 5})),
-                "watch.sync must list",
-            ),
+            (synced(json!({"state": ["a"], "every": 5})), "secrets"),
         ] {
             let err = manifest(json!({ "watch": watch })).watch().unwrap_err();
             assert!(err.contains(said), "{err}");
@@ -348,7 +346,9 @@ mod tests {
         assert_eq!(entry.secrets, ["totp.entries", "backup-key"]);
         assert_eq!(entry.sync, ["routine"]);
         let only = synced(json!({"secrets": ["totp.entries"]}));
-        let entry = manifest(json!({ "watch": only })).watch().unwrap().unwrap();
+        let phone = manifest(json!({ "watch": only, "background_tasks": [{"id":"refresh"}] }));
+        phone.admit_watch_sync(false).unwrap();
+        let entry = phone.watch().unwrap().unwrap();
         assert!(!entry.syncs());
         for invalid in [
             json!({"secrets": []}),

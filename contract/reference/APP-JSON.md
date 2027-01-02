@@ -993,9 +993,9 @@ Use `exact check ios` to check a proposed `watch.sync.secrets` list. Each string
 a secret that `app.ts` keeps with `secret.keep` and no presence policy. List each name once.
 The phone cannot send secrets yet, so remove the list before building for iPhone.
 
-An iPhone app cannot use both `watch.sync` and [`background_tasks`](#background-tasks-on-ios).
-`exact check ios` refuses the pair. Remove one of them from `app.json`. A `watch` entry without
-`sync` can stay beside background tasks.
+On iPhone, `exact check ios` refuses [`background_tasks`](#background-tasks-on-ios) with
+either `watch.sync.state` or `watch.sync.watchState`. Remove the background tasks or both
+state lists from `app.json`. You can keep the `watch` entry.
 
 A timer runs while the watch app is open. watchOS suspends the app some time after the wrist drops,
 and a timer that missed ticks fires once when the app wakes. For a rest or a countdown, save the

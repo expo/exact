@@ -75,8 +75,8 @@ pub(super) fn check_standalone(
     if let Some((manifest, _)) = map.admitted_manifest().filter(|_| host == "ios") {
         use exact_apple_stamp::{plist, SdkTarget};
         use exact_apple_tool::build::extensions;
-        if request.verb == "build" && manifest.watch_secrets()?.is_some() {
-            return Err(contract::Manifest::WATCH_SECRETS_UNAVAILABLE.into());
+        if request.verb == "build" {
+            manifest.admit_watch_build()?;
         }
         let has_products = manifest.json.pointer("/host/ios/extensions").is_some();
         if has_products && !source_ios {

@@ -10,12 +10,11 @@ impl Selected {
         action: &BuildAction<'_>,
         manifest: &contract::Manifest,
     ) -> Result<()> {
+        manifest.admit_watch_build()?;
         if !action.uses_app_id() {
             return Ok(());
         }
         self.watch = manifest.watch()?;
-        reject_if!(self.watch.as_ref().is_some_and(|entry| !entry.secrets.is_empty()) =>
-            "{}", contract::Manifest::WATCH_SECRETS_UNAVAILABLE);
         let Some(entry) = self.watch.as_ref().filter(|entry| entry.syncs()) else {
             return Ok(());
         };
