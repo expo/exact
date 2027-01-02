@@ -423,3 +423,153 @@ fn web_keeps_independent_typescript_inputs() {
         assert_eq!(builds, 1);
     }
 }
+
+/// Runs `exact dev web` after each edit of `file`, a script that the page's bundle does not hold.
+fn follows_script(app: &Path, file: &str, texts: [&str; 2], skips_unused: bool) {
+    use watch::{InputWatch, SourceTarget};
+
+    let root = app.canonicalize().unwrap();
+    fs::create_dir_all(root.join("benches")).unwrap();
+    let unused = root.join("benches/unused.ts");
+    fs::write(&unused, "export const n = 1").unwrap();
+    let mut watch = InputWatch::new(&root);
+    let mut run = || {
+        let mut changed = false;
+        watch.rebuild(false, |_| changed = true);
+        let mut server = start(&root, false);
+        let warm = home(&server).0 == 200;
+        let built = server.refresh();
+        assert!(
+            built.passed,
+            "{file}: {} {:?}",
+            built.summary, built.warnings
+        );
+        watch.observe(SourceTarget::Web, built.source_paths, true);
+        end(&root, server);
+        watch.rebuild(false, |_| {});
+        (warm, changed)
+    };
+    run();
+    assert_eq!(run(), (true, false), "{file}");
+    for text in texts {
+        fs::write(root.join(file), text).unwrap();
+        assert_eq!(run(), (false, true), "{file}: {text}");
+    }
+    fs::write(&unused, "export const n = 2").unwrap();
+    assert_eq!(
+        run(),
+        (skips_unused, !skips_unused),
+        "{file}: an unused script"
+    );
+}
+
+fn write_in(root: &Path, file: &str, text: &str) {
+    let path = root.join(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+#[test]
+fn web_restarts_and_live_edits_follow_scripts_that_only_the_compiler_reads() {
+    // No source of this page comes from app.ts. The compiler still reads its imports.
+    let temp = app();
+    write_in(
+        temp.path(),
+        "app.ts",
+        "import './lib/more'; export const n = 1;",
+    );
+    write_in(temp.path(), "lib/more.ts", "export const more = 1;");
+    follows_script(
+        temp.path(),
+        "lib/more.ts",
+        [
+            "export const more = 2;",
+            "import './next'; export const more = 3;",
+        ],
+        true,
+    );
+
+    // An import that nothing reads can be missing while the page builds.
+    follows_script(
+        temp.path(),
+        "lib/next.ts",
+        ["export const next = 1;", "export const next = 2;"],
+        true,
+    );
+}
+
+#[test]
+fn web_restarts_and_live_edits_keep_every_script_when_an_import_cannot_be_read() {
+    let temp = app();
+    let root = temp.path();
+    write_in(root, "app.ts", "import './bad'; import './good';");
+    fs::write(root.join("bad.ts"), [0xff]).unwrap();
+    write_in(root, "good.ts", "export const n = 1;");
+    follows_script(
+        root,
+        "good.ts",
+        ["export const n = 2;", "export const n = 3;"],
+        false,
+    );
+}
+
+#[test]
+fn web_restarts_and_live_edits_follow_referenced_types() {
+    // A referenced file adds types and no import.
+    let temp = app();
+    write_in(
+        temp.path(),
+        "app.ts",
+        "/// <reference path=\"./lib/types.ts\" />\nexport const n = 1;",
+    );
+    write_in(temp.path(), "lib/types.ts", "interface Row { n: number }");
+    follows_script(
+        temp.path(),
+        "lib/types.ts",
+        [
+            "interface Row { n: string }",
+            "interface Row { n: boolean }",
+        ],
+        true,
+    );
+}
+
+#[test]
+fn web_restarts_and_live_edits_follow_scripts_that_a_local_module_imports() {
+    // A module of the app can import scripts outside its folder.
+    let temp = app();
+    write_in(
+        temp.path(),
+        "app.json",
+        r#"{"app":{"id":"com.example.warm","name":"Warm"},"packages":["local/meter"]}"#,
+    );
+    write_in(
+        temp.path(),
+        "app.contract",
+        "use meter-view from \"local/meter\"\ncomponent App:\n  view:\n    meter-view label=\"One\" width=100 height=80\n",
+    );
+    write_in(
+        temp.path(),
+        "modules/meter/module.contract",
+        "module:\n  view meter-view:\n    prop label: string\n",
+    );
+    write_in(
+        temp.path(),
+        "modules/meter/web/index.ts",
+        "import { unit } from '../../../lib/unit';\nexport const roster = { 'meter-view': { view: class { constructor({ element }: any) { element.textContent = unit; } } } };\n",
+    );
+    write_in(temp.path(), "lib/unit/index.ts", "export const unit = 'm';");
+    follows_script(
+        temp.path(),
+        "lib/unit/index.ts",
+        ["export const unit = 'km';", "export const unit = 'cm';"],
+        true,
+    );
+    // This name comes before the folder's index.
+    follows_script(
+        temp.path(),
+        "lib/unit.ts",
+        ["export const unit = 'mi';", "export const unit = 'ft';"],
+        true,
+    );
+}

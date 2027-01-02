@@ -142,9 +142,13 @@ impl DevSession {
     /// Report the actual lookups of this generation even when publication fails.
     pub fn build_observed(&mut self, options: &Build) -> (Envelope, Vec<PathBuf>) {
         self.cache.site.translation = None;
-        let result = self.compiler.observe_source_paths(|session| {
+        let mut result = self.compiler.observe_source_paths(|session| {
             build_cached(options, session, Measure::RawOnly, Some(&mut self.cache))
         });
+        // The compiler checks the imports of app.ts even if no script of the page holds them.
+        if let (0, Ok(app)) = (result.0.exit_code, options.app.canonicalize()) {
+            result.1.extend(self.cache.app_bundle.scripts(&app));
+        }
         if result.0.exit_code != 0 {
             self.cache.site.translation = None;
         }

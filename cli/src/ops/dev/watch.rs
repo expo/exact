@@ -981,6 +981,10 @@ impl WebScripts {
         }
         let mut scripts = BTreeSet::new();
         for path in paths {
+            // The publisher could not find every script.
+            if path == root {
+                return None;
+            }
             if path.extension() == Some(OsStr::new("ts")) {
                 scripts.insert(path.clone());
                 if let Ok(target) = path.canonicalize() {
