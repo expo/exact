@@ -176,7 +176,8 @@
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 # The queue adds 174 bytes to the route script.
 # A page whose leaving elements can hold a draft removes them after the last write (+171 bytes).
-"member-deep-stack-release" = [294, 638, 15429] # A list that stands in another list finds the marks of its own range.
+# The router refuses an address that resolves to `//`, which names another site (+3 bytes).
+"member-deep-stack-release" = [294, 638, 15432] # A list that stands in another list finds the marks of its own range.
 "member-deep-tab-release" = [638, 13104] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "member-deep-tabs-twice-release" = [638, 13099]
@@ -203,7 +204,8 @@
 # A list keeps every row in its map until a write is done, so a refused one can be undone (+6 bytes).
 # A row that moves stays in the page, with its frame, popover and scroll position (+7 bytes).
 # Ordered viewport rows skip sibling placement (+56 bytes).
-"member-retire-window-release" = [294, 267, 14226] # The script checks arguments in bytecode order and settles cancelled edits.
+# The router refuses an address that resolves to `//`, which names another site (+1 byte).
+"member-retire-window-release" = [294, 267, 14227] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "member-routed-count-release" = [639, 13280]
 "member-routed-release" = [638, 13165] # The script checks arguments in bytecode order and settles cancelled edits.
@@ -225,7 +227,8 @@
 # A page whose leaving elements can hold a draft removes them after the last write (+187 bytes).
 # Ordered viewport rows skip sibling placement (+1 byte).
 # A return settles the fields of the top screen from its own state (+41 bytes).
-"member-shared-window-release" = [294, 638, 15437] # A row that stays in the list window keeps its key and its motion target.
+# The router refuses an address that resolves to `//`, which names another site (+39 bytes).
+"member-shared-window-release" = [294, 638, 15476] # A row that stays in the list window keeps its key and its motion target.
 # A row that moves stays in the page, with its frame, popover and scroll position (+18 bytes).
 # Ordered viewport rows skip sibling placement (+21 bytes).
 "member-window-release" = [294, 267, 13834] # A row that stays in the list window keeps its key and its motion target.
@@ -235,7 +238,8 @@
 # holds each press with the values of its fields, its import map, and its boot, which tries a failed
 # fetch again. The limits of a recorder and of a boot are the exact counts.
 "notes/404.html-release" = [179, 238, 365]
-"notes/routes/1.html-release" = [218, 2075, 238, 361] # The loader hands the opening modules to the runtime.
+# An argument of `.` or `..` would name another path, so its request fails (+1 byte).
+"notes/routes/1.html-release" = [218, 2076, 238, 361] # The loader hands the opening modules to the runtime.
 # The start-up fixture publishes the full list with no window helper.
 # Range and indexed reads are checked at their bytecode positions.
 "web-fixture/turn-startup/8/404.html-release" = [645, 101, 13062]

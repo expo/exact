@@ -15,5 +15,6 @@
 document = { raw = 2066, brotli = 681 }
 loader = { raw = 803, brotli = 361 }
 # Back focuses the opener in the task that shows its page (+2 Brotli bytes).
-runtime = { raw = 23550, brotli = 7433 }
+# A request fails if its argument is `.` or `..`, which would name another path (+31 Brotli bytes).
+runtime = { raw = 23550, brotli = 7464 }
 home = { raw = 3541, brotli = 1294 }
