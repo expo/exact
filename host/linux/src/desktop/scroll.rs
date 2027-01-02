@@ -969,14 +969,7 @@ impl Caret {
             return;
         }
         if !entered {
-            // GTK can still be animating the scrollers to the field that has just got the focus.
-            // Setting even the current value ends that, so a later change is another scroll.
-            for port in layers(&field).filter_map(|l| l.ancestor(ScrolledWindow::static_type())) {
-                let port = port.downcast::<ScrolledWindow>().unwrap();
-                for axis in [port.hadjustment(), port.vadjustment()] {
-                    axis.set_value(axis.value());
-                }
-            }
+            self.reveal(&field, false);
         }
         self.stood.replace(Self::stands(&field));
         self.entered.set(entered);
@@ -1019,9 +1012,13 @@ impl Caret {
             });
             return;
         }
+        self.reveal(&field, true);
+    }
+
+    fn reveal(&self, field: &Widget, moves: bool) {
         let composing = self.composing.borrow();
         let context = composing.as_ref().and_then(|c| c.context.upgrade());
-        reveal_caret(&field, context.as_ref());
+        reveal_caret(field, context.as_ref(), moves);
     }
 }
 
@@ -1154,7 +1151,10 @@ fn insertion_line(view: &gtk4::TextView) -> (i32, i32, i32) {
     (x, y, rect.height())
 }
 
-fn reveal_caret(field: &Widget, context: Option<&gtk4::IMContext>) {
+/// Show the caret of a field. Without `moves` the scrollers stay, and this only ends what moves
+/// them by itself: GTK's own animation, and a glide or a fling that has the caret out of view. A
+/// scroller that moves after that got a later scroll.
+fn reveal_caret(field: &Widget, context: Option<&gtk4::IMContext>, moves: bool) {
     let mut marked = None;
     let area = if let Some(text) = field.downcast_ref::<gtk4::Text>() {
         let start = text.position() as usize;
@@ -1184,7 +1184,7 @@ fn reveal_caret(field: &Widget, context: Option<&gtk4::IMContext>) {
     } else {
         return;
     };
-    reveal_area(field, area, marked);
+    reveal_area(field, area, marked, moves);
 }
 
 pub(super) fn reveal_keyboard_focus(window: &Window) {
@@ -1205,12 +1205,12 @@ pub(super) fn reveal_keyboard_focus(window: &Window) {
             return;
         };
         if let Some(bounds) = widget.compute_bounds(&widget) {
-            reveal_area(&widget, bounds, None);
+            reveal_area(&widget, bounds, None, true);
         }
     });
 }
 
-fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>) {
+fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>, moves: bool) {
     let at = area.top_left();
     let height = area.height();
     let mut child = field.clone();
@@ -1236,11 +1236,11 @@ fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>)
         let (Some(horizontal), Some(vertical)) = (port.hadjustment(), port.vadjustment()) else {
             return;
         };
-        fit(&port, &vertical, y - inset, y + height);
+        fit(&port, &vertical, y - inset, y + height, moves);
         let left = x - at.x();
         let width = field.width() as f32;
         if f64::from(width) <= horizontal.page_size() {
-            fit(&port, &horizontal, left, left + width);
+            fit(&port, &horizontal, left, left + width, moves);
         } else {
             // Leave room on both sides of the caret at fractional scales.
             let page = horizontal.page_size() as f32;
@@ -1249,7 +1249,7 @@ fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>)
                 .filter(|(a, b)| b - a + 1. <= page)
                 .unwrap_or((x, x));
             let pad = ((page - (b - a) - 1.) / 2.).clamp(0., 8.);
-            fit(&port, &horizontal, a - pad, b + 1. + pad);
+            fit(&port, &horizontal, a - pad, b + 1. + pad, moves);
         }
 
         // An adjustment can change before GTK allocates the new frame.
@@ -1263,7 +1263,7 @@ fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>)
     }
 }
 
-fn fit(port: &Viewport, axis: &Adjustment, start: f32, end: f32) {
+fn fit(port: &Viewport, axis: &Adjustment, start: f32, end: f32, moves: bool) {
     let scroll = axis.value();
     let next = scroll
         .min(f64::from(start).floor())
@@ -1273,7 +1273,7 @@ fn fit(port: &Viewport, axis: &Adjustment, start: f32, end: f32) {
     }
     // GTK can be animating a wide field towards its far edge.
     // Setting even the current value cancels that pending move.
-    axis.set_value(next);
+    axis.set_value(if moves { next } else { scroll });
 }
 
 /// The adjustment data that holds the tick callback of its last glide.
@@ -1488,6 +1488,6 @@ pub(super) fn reveal(widget: &Widget, focus: bool) {
     // Clear the boxes that stay in place over the scroller. `Caret` does so when the window is
     // active, but this window can become active after later scrolls.
     if let Some(field) = field.filter(|field| field.is_focus()) {
-        reveal_caret(&field, None);
+        reveal_caret(&field, None, true);
     }
 }

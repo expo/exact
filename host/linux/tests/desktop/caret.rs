@@ -1,6 +1,7 @@
 //! The caret of a scrolled editor and the candidate window at it.
 use super::*;
 use crate::desktop::focus;
+use crate::host::reveal::Align;
 
 fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
     glib::MainContext::default().block_on(future)
@@ -34,6 +35,19 @@ fn caret_window(
     window
 }
 
+/// Run `act` in the next frame, before the scrollers move in it. An idle comes only after the frame.
+fn in_frame(window: &Window, act: impl FnOnce() + 'static) {
+    let clock = window.frame_clock().unwrap();
+    let act = Cell::new(Some(act));
+    let handler = clock.connect_before_paint(move |_| {
+        if let Some(act) = act.take() {
+            act();
+        }
+    });
+    wait_for_editor_frame(window);
+    clock.disconnect(handler);
+}
+
 #[gtk4::test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
@@ -43,7 +57,7 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
         let (native, editor) = mounted_field(c, tx.clone());
         let scroll = scroll::Scroll::new(c.target, tx);
         scroll.apply(&Port {
-            extent: (320, 600),
+            extent: (320, 3000),
             hide_bars: true,
             leftward: false,
             joins_press: true,
@@ -59,6 +73,8 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
         heading.set_size_request(320, 64);
         scroll.content.put(&native.widget, 0., 220.);
         scroll.content.put(&heading, 0., 0.);
+        let foot = Button::new();
+        scroll.content.put(&foot, 0., 2500.);
         scroll.pin(
             heading.upcast_ref(),
             Rect {
@@ -80,11 +96,12 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
             wait_for_editor_frame(&window);
             assert_eq!(axis.value(), offset);
         };
-        let move_cursor = |offset| {
-            if let Some(text) = editor.downcast_ref::<gtk4::Text>() {
+        let field = editor.clone();
+        let move_cursor = move |offset| {
+            if let Some(text) = field.downcast_ref::<gtk4::Text>() {
                 text.set_position(offset);
             } else {
-                let buffer = editor.downcast_ref::<gtk4::TextView>().unwrap().buffer();
+                let buffer = field.downcast_ref::<gtk4::TextView>().unwrap().buffer();
                 buffer.place_cursor(&buffer.iter_at_offset(offset));
             }
         };
@@ -136,6 +153,55 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
         axis.set_value(300.);
         settle_composition();
         assert_eq!(axis.value(), 300.);
+
+        // A key brings the caret back from a scroll that is still on its way.
+        let wheels = scroll.window.observe_controllers();
+        let wheels = wheels.iter::<glib::Object>().flatten();
+        let wheel = wheels
+            .filter_map(|c| c.downcast::<gtk4::EventControllerScroll>().ok())
+            .next()
+            .unwrap();
+        let smooth = |to: &Widget| {
+            let how = Align {
+                smooth: true,
+                ..Align::FRAGMENT
+            };
+            scroll::align(to, how);
+        };
+        let key = |offset| {
+            let move_cursor = move_cursor.clone();
+            in_frame(&window, move || move_cursor(offset));
+            settle_composition();
+        };
+        let passes = |offset| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while axis.value() < offset {
+                let value = axis.value();
+                assert!(std::time::Instant::now() < deadline, "stays at {value}");
+                wait_for_editor_frame(&window);
+            }
+        };
+        for fling in [false, true] {
+            cover(215.);
+            if fling {
+                wheel.emit_by_name::<()>("decelerate", &[&0f64, &2000f64]);
+            } else {
+                smooth(foot.upcast_ref());
+            }
+            passes(400.);
+            key(if fling { 1 } else { 2 });
+            check("key on the way");
+            wait_for_editor_frame(&window);
+            check("frame after the key");
+        }
+        // A scroll that keeps the caret in view goes on.
+        heading.set_visible(false);
+        cover(100.);
+        smooth(native.widget.upcast_ref());
+        passes(101.);
+        key(2);
+        passes(220.);
+        heading.set_visible(true);
 
         // The field has the focus again when the window is active again. The view stays.
         cover(215.);
@@ -322,9 +388,9 @@ fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
         .and_downcast::<gtk4::Viewport>()
         .unwrap();
     viewport.scroll_to(&native.widget, None);
-    editor.set_position(1);
-    // A busy app draws the next frame, which moves the animation on, before it shows the caret.
-    std::thread::sleep(Duration::from_millis(50));
+    wait_for_editor_frame(&window);
+    let typed = editor.clone();
+    in_frame(&window, move || typed.set_position(1));
     layout();
     check();
     let before = x.value();

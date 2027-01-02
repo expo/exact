@@ -129,7 +129,9 @@ pub(super) fn traversal(window: &Window) {
         keys.connect_key_pressed(|keys, key, _, modifiers| {
             let window = keys.widget().and_then(|w| w.root().and_downcast());
             if let Some(page) = window.as_ref().and_then(page) {
-                keep(&page, direction(key, modifiers).and(keys.current_event()));
+                // WebKit also moves the focus while Alt is down.
+                let tab = direction(key, modifiers - ModifierType::ALT_MASK);
+                keep(&page, tab.and(keys.current_event()));
             }
             glib::Propagation::Proceed
         });

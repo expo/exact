@@ -980,6 +980,11 @@ fn seeded_the_keyboard_opens_the_links_of_a_document_without_scripts() {
         }
         input(&window, None, &["key", "--delay", "0", "shift+Tab", "F8"]).await;
         reaches("a/2").await;
+        // WebKit also moves the focus while Alt is down.
+        key("Tab").await;
+        reaches("b/1").await;
+        key("alt+shift+Tab").await;
+        reaches("a/2").await;
         key("shift+Tab").await;
         reaches("a/1").await;
         key("shift+Tab").await;

@@ -109,18 +109,33 @@ fn caret(widget: &Widget) -> [i32; 2] {
     [top, top + height]
 }
 
+/// Turns the animations of the theme off, and back to what they were.
+struct Still(gtk4::Settings, bool);
+
+impl Still {
+    fn new() -> Self {
+        let settings = gtk4::Settings::default().unwrap();
+        let animated = settings.is_gtk_enable_animations();
+        settings.set_gtk_enable_animations(false);
+        Self(settings, animated)
+    }
+}
+
+impl Drop for Still {
+    fn drop(&mut self) {
+        self.0.set_gtk_enable_animations(self.1);
+    }
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_sized_hints_stand_where_chromium_has_them() {
-    let settings = gtk4::Settings::default().unwrap();
-    let animated = settings.is_gtk_enable_animations();
-    settings.set_gtk_enable_animations(false);
+    let _still = Still::new();
     let mut failures = Vec::new();
     // A window has room for eight rows of fields.
     for cases in [&CASES[..8], &CASES[8..]] {
         compare(cases, &mut failures);
     }
-    settings.set_gtk_enable_animations(animated);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
