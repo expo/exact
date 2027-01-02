@@ -157,12 +157,7 @@ impl Hooks {
         } else {
             observations
         };
-        let read = if settle.is_empty() {
-            "controlSnapshot()"
-        } else {
-            "restoreVisitFields()"
-        };
-        let parsed = optional(!early, || "if(performance.getEntriesByType('navigation')[0]?.type==='back_forward'){const parsed=()=>setTimeout(()=>setTimeout(()=>/*control.read*/));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',parsed,{once:true});else parsed();}".replace("/*control.read*/", read));
+        let parsed = optional(!early && settle.is_empty(), || after_parse("controlSnapshot()"));
 
         Ok(owned(&format!("{settle}{unread}{restored}{observations}{parsed}{kept}")).into_owned())
     }
@@ -170,9 +165,11 @@ impl Hooks {
     fn settle(&self) -> String {
         optional(self.keeps_visits && (self.selected || self.several), || {
             let script = compact_script(include_str!("settle.js"))
-                .replace("/*control.targets*/", self.textarea_targets());
+                .replace("/*control.targets*/", self.textarea_targets())
+                .replace("/*control.offer*/", pick(self.change, "&&!n._offer"));
             let script = select_template(&script, "fields", self.selected);
-            select_template(&script, "choices", self.several)
+            let script = select_template(&script, "choices", self.several);
+            script + &after_parse("restoreVisitFields()")
         })
     }
 
@@ -197,4 +194,9 @@ impl Hooks {
         );
         format!("n._change=events?.find(e=>e.event[0]==='change')?.press||(row.event?.[0]==='change'?row.press:null);if(n._change){{{listener}{blur}}}")
     }
+}
+
+// With an image still loading, Chromium restores the fields in the second task after parsing.
+fn after_parse(read: &str) -> String {
+    "if(performance.getEntriesByType('navigation')[0]?.type==='back_forward'){const parsed=()=>setTimeout(()=>setTimeout(()=>/*control.read*/));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',parsed,{once:true});else parsed();}".replace("/*control.read*/", read)
 }

@@ -158,6 +158,8 @@ beforeAll(async()=>{
   servers.pages=publish('pages',guarded.replaceAll('  tab ','  '));
   servers.session=publish('session',session);
   servers.screens=publish('screens',screens);
+  servers.draft=publish('draft',screens.replace('input bind=note','input value=note change=edit')
+    .replace('  action tick','  action edit(value: string):\n    note = value\n  action tick'));
   // A large page with an initial read can start after the browser restores the fields.
   servers.large=publish('large',screens.replace('component App:',`source info() -> string:
   origin serving
@@ -320,6 +322,33 @@ for(const name of ['screens','large'])test(name+' Back leaves each screen its ow
   expect(await page.getByTestId('item-note').inputValue()).toBe('second');
   expect(await page.getByTestId('item-done').isChecked()).toBe(false);
   expect(await page.getByTestId('item-tags').evaluate(n=>Array.from(n.selectedOptions,o=>o.value))).toEqual(['b']);
+}));
+test('Back keeps an edit made while an image delays pageshow',()=>tabs(servers.draft,async open=>{
+  const page=await open(),note=page.getByTestId('item-note');
+  await page.getByTestId('home-note').fill('first');
+  await press(page,'Open');
+  await note.fill('second');
+  await note.blur();
+  await page.goto(new URL('/elsewhere',servers.draft.url).href);
+  const image=Promise.withResolvers();
+  await page.route('**/pending.png',async route=>{
+    await image.promise;
+    await route.fulfill({status:204});
+  });
+  await page.addInitScript(()=>addEventListener('DOMContentLoaded',()=>{
+    document.body.appendChild(new Image()).src='/pending.png';
+  }));
+  await page.goBack({waitUntil:'domcontentloaded'});
+  // Chromium restores form values in the second timer task after parsing.
+  await page.evaluate(()=>new Promise(done=>setTimeout(()=>setTimeout(done))));
+  const before=await note.inputValue();
+  await note.fill('mine');
+  image.resolve();
+  await page.waitForLoadState('load');
+  const after=await note.inputValue();
+  await page.keyboard.type('!');
+  await note.blur();
+  expect([before,after,await read(page,'item-kept')]).toEqual(['second','mine','mine! false a']);
 }));
 test('a value over 16 KiB or of another type is not kept, and the console names the key',()=>tabs(servers.release,async open=>{
   const page=await open(),said=[];
