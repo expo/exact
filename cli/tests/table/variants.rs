@@ -667,18 +667,19 @@ fn ios_collection_streams_check_only_the_selected_delivery_file() {
     }
 }
 
-fn ios_check_and_plan(dir: &Scratch, refusal: Option<&str>) {
+fn ios_check_and_plan(dir: &Scratch, expected: Result<&[&str], &str>) {
     for args in [
         &["check", "ios"][..],
         &["build", "ios", "--plan", "--sdk", "simulator"],
     ] {
         let (ok, out) = exact_with("", &dir.0, args);
-        assert_eq!(ok, refusal.is_none(), "{args:?} {refusal:?}: {out}");
-        if let Some(name) = refusal {
-            assert!(out.to_string().contains(name), "{args:?} {name}: {out}");
-        } else {
-            let bundle = &out["result"]["bundle_requirements"]["org.example.notes"];
-            assert_eq!(bundle["grants"], json!([]), "{out}");
+        assert_eq!(ok, expected.is_ok(), "{args:?} {expected:?}: {out}");
+        match expected {
+            Err(name) => assert!(out.to_string().contains(name), "{args:?} {name}: {out}"),
+            Ok(grants) => {
+                let bundle = &out["result"]["bundle_requirements"]["org.example.notes"];
+                assert_eq!(bundle["grants"], json!(grants), "{out}");
+            }
         }
     }
 }
@@ -702,7 +703,7 @@ fn ios_account_accepts_a_direct_module_stream() {
         "scopes":["openid","profile"], "callback":"org.example.notes:/oauth", "secret":"auth.access_token"
     });
     std::fs::write(manifest, app.to_string()).unwrap();
-    ios_check_and_plan(&dir, None);
+    ios_check_and_plan(&dir, Ok(&["module.local/recorder"]));
 }
 
 #[test]
@@ -723,7 +724,7 @@ fn ios_collection_checks_only_bundled_stream_scripts() {
         if feature == "delivery.json" {
             std::fs::write(dir.0.join(feature), stream("org.example.notes", 8, "ios")).unwrap();
         }
-        ios_check_and_plan(&dir, Some(feature));
+        ios_check_and_plan(&dir, Err(feature));
         let rust = dir.0.join("app.rs");
         let code = r#"#[derive(Default)]
 struct Notes;
@@ -736,8 +737,8 @@ impl Notes {
         let source = std::fs::read_to_string(&page).unwrap();
         std::fs::write(&page, source.replace("  view:", "  resource label = caption() as shape string else empty()\n  view:").replace("text title", "text title\n      text label")).unwrap();
         std::fs::write(&rust, code).unwrap();
-        ios_check_and_plan(&dir, Some(feature));
+        ios_check_and_plan(&dir, Err(feature));
         std::fs::write(page, source.replace("heading()", "caption()")).unwrap();
-        ios_check_and_plan(&dir, None);
+        ios_check_and_plan(&dir, Ok(&[]));
     }
 }
