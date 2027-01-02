@@ -12,6 +12,7 @@ final class ExactLocalAuthModule: ExactModule {
   #if os(iOS)
     private var waiting: [String: @MainActor () -> Void] = [:]
     private var held: [String: Hold] = [:]
+    private var covers: [ObjectIdentifier: Cover] = [:]
   #endif
 
   func canAuthenticate(
@@ -47,7 +48,7 @@ final class ExactLocalAuthModule: ExactModule {
               scene.activationState == .foregroundActive
                 || scene.activationState == .foregroundInactive
             else { throw ModuleCallError.busy(resource: "prompt") }
-            pending = Hold(scene)
+            pending = Hold(scene, cover: { [weak self] in self?.cover(scene) })
           } else {
             waiting.removeValue(forKey: name)?()
           }
@@ -98,6 +99,48 @@ final class ExactLocalAuthModule: ExactModule {
   }
 
   #if os(iOS)
+    /// Covers the scene from background entry until it is active again, so the app switcher's
+    /// picture, which iOS takes after background entry, shows no held value.
+    private func cover(_ scene: UIScene) {
+      guard let scene = scene as? UIWindowScene, covers[ObjectIdentifier(scene)] == nil else {
+        return
+      }
+      covers[ObjectIdentifier(scene)] = Cover(scene) { [weak self] in
+        self?.covers.removeValue(forKey: ObjectIdentifier(scene))
+      }
+    }
+
+    @MainActor private final class Cover {
+      private var views: [UIView] = []
+      private var observer: NSObjectProtocol?
+
+      init(_ scene: UIWindowScene, removed: @escaping @MainActor () -> Void) {
+        for window in scene.windows where !window.isHidden {
+          let view = UIView(frame: window.bounds)
+          view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+          view.backgroundColor = .systemBackground
+          view.isUserInteractionEnabled = false
+          window.addSubview(view)
+          views.append(view)
+        }
+        observer = NotificationCenter.default.addObserver(
+          forName: UIScene.didActivateNotification, object: scene, queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated {
+            self?.remove()
+            removed()
+          }
+        }
+      }
+
+      func remove() {
+        for view in views { view.removeFromSuperview() }
+        views.removeAll()
+        observer.map(NotificationCenter.default.removeObserver)
+        observer = nil
+      }
+    }
+
     /// Start observing before evaluation so a late answer cannot restore a hold after the
     /// scene entered the background. The system prompt itself can make the scene inactive.
     @MainActor private final class Hold {
@@ -105,12 +148,20 @@ final class ExactLocalAuthModule: ExactModule {
       var ended: Bool { observers.isEmpty }
       var revoke: (() -> Void)?
 
-      init(_ scene: UIScene) {
+      /// `cover` runs for a live hold as the scene enters the background. Its observer has no
+      /// queue, so it runs before the notification returns and iOS takes the picture.
+      init(_ scene: UIScene, cover: @escaping @MainActor () -> Void) {
         let center = NotificationCenter.default
         observers = [
           center.addObserver(
-            forName: UIScene.didEnterBackgroundNotification, object: scene, queue: .main
-          ) { [weak self] _ in MainActor.assumeIsolated { self?.end() } },
+            forName: UIScene.didEnterBackgroundNotification, object: scene, queue: nil
+          ) { [weak self] _ in
+            MainActor.assumeIsolated {
+              guard let self else { return }
+              if self.revoke != nil { cover() }
+              self.end()
+            }
+          },
           center.addObserver(
             forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil,
             queue: .main
@@ -138,6 +189,8 @@ final class ExactLocalAuthModule: ExactModule {
       waiting.removeAll()
       for hold in held.values { hold.end() }
       held.removeAll()
+      for cover in covers.values { cover.remove() }
+      covers.removeAll()
     #endif
   }
 }
