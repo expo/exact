@@ -81,9 +81,24 @@ pub(crate) fn load_edit(
         return sources::load_in(cx, path, text, root).map(|(file, _)| (file, 0));
     };
     cx.contract_overlays.insert(key.clone(), text.into());
-    let (file, sources) = sources::load_in(cx, &app, &entry.text, root)?;
-    if let Some(id) = sources.paths().iter().position(|p| p == &key) {
-        return Ok((file, id as u32));
+    match sources::load_in(cx, &app, &entry.text, root) {
+        Ok((file, sources)) => {
+            if let Some(id) = sources.paths().iter().position(|p| p == &key) {
+                return Ok((file, id as u32));
+            }
+        }
+        Err(errors) => {
+            // The parser drops a component that it cannot read, with its `members` lines.
+            let listed = entry.text.lines().any(|line| {
+                let path = line.trim_start().strip_prefix("members \"");
+                path.and_then(|rest| rest.split('"').next())
+                    .is_some_and(|path| crate::cx::contract_key(&root.join(path)) == key)
+            });
+            let read = sources::read_all_in(cx, &app, &entry.text, root);
+            if listed || read.paths().contains(&key) {
+                return Err(errors);
+            }
+        }
     }
     // A different entry in the directory cannot validate this file.
     sources::load_in(cx, path, text, root).map(|(file, _)| (file, 0))

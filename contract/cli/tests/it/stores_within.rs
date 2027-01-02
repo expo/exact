@@ -855,11 +855,42 @@ fn a_preview_gives_a_store_to_its_reader() {
     let bad = source.replace("Desk(\"Sample\")", "Desk(7)");
     let report = contract::verify_previews_path_json(&entry, None, Some(&bad)).unwrap();
     assert_eq!(report["ok"], false, "{report}");
+    assert_eq!(
+        contract::compile(&bad).unwrap_err().id,
+        "type-store-argument"
+    );
     let missing = source.replace("Desk(\"Sample\")", "Desk()");
     assert_eq!(
         contract::compile(&missing).unwrap_err().id,
         "syntax-store-arguments"
     );
+}
+
+/// The app compiles, because these two rules are checked against the instance of the preview.
+#[test]
+fn a_preview_is_refused_for_a_store_argument_that_breaks_a_where_or_a_refresh() {
+    let bounded = "store Desk(first: number where 0..10):\n  state count = first\ncomponent App:\n  store desk = Desk(1)\n  provide:\n    desk\n  view:\n    Reader()\ncomponent Reader:\n  inject:\n    desk: Desk\n  view:\n    text `${desk.count}`\npreview \"P\":\n  provide:\n    desk = Desk(11)\n  Reader()\n";
+    let refreshed = format!("{SOURCES}store Desk(list: string):\n  mutation sent as shape string refreshes list\n  action pay:\n    send sent = save(1)\ncomponent App:\n  resource list = load(1) as shape string else empty()\n  store desk = Desk(list)\n  provide:\n    desk\n  view:\n    Reader()\ncomponent Reader:\n  inject:\n    desk: Desk\n  view:\n    button \"Pay\" press=desk.pay\npreview \"P\":\n  provide:\n    desk = Desk(\"a\")\n  Reader()\n");
+    for (source, argument, id) in [
+        (bounded, "Desk(11)", "type-refinement-violated"),
+        (&refreshed, "Desk(\"a\")", "type-refreshes-not-resource"),
+    ] {
+        contract::compile(source).unwrap();
+        let line = source.lines().position(|l| l.contains(argument)).unwrap() + 1;
+        let entry = Folder::app(&[("app.contract", source)]);
+        let report = contract::verify_previews_path_json(&entry, None, None).unwrap();
+        let found = &report["previews"][0]["diagnostics"];
+        assert_eq!(found.as_array().unwrap().len(), 1, "{report}");
+        assert_eq!(
+            (found[0]["id"].as_str(), found[0]["line"].as_u64()),
+            (Some(id), Some(line as u64))
+        );
+        let errors = contract::CompileSession::new()
+            .compile_dev_preview(&entry, "macos", "P")
+            .err()
+            .unwrap();
+        assert_eq!((&*errors[0].id, errors[0].span.line as usize), (id, line));
+    }
 }
 
 #[test]
