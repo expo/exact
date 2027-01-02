@@ -104,7 +104,7 @@ extension ExactMacAppDelegate {
     restorationHandler: @escaping ([NSUserActivityRestoring]) -> Void
   ) -> Bool {
     guard activity.activityType == CSSearchableItemActionType,
-      let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String
+      let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String, !id.isEmpty
     else { return false }
     _ = openCollectionRow(self, id, spotlight: true)
     return true

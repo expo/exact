@@ -113,25 +113,47 @@ private final class IndexDouble: NSObject {
 enum DoubleLaunch: ExactLaunchDefaults {
   static var step: String { ProcessInfo.processInfo.environment["STEP"]! }
 
-  @MainActor static func select(_ app: ExactMacAppDelegate, _ id: String) {
+  @MainActor static func select(_ app: ExactMacAppDelegate, _ id: String, accepted: Bool = true) {
     let activity = NSUserActivity(activityType: CSSearchableItemActionType)
     activity.userInfo = [CSSearchableItemActivityIdentifier: id]
     let delegate: NSApplicationDelegate = app
-    check(delegate.application?(NSApp, continue: activity) { _ in fatalError() } == true)
+    check(
+      delegate.application?(NSApp, continue: activity) { _ in fatalError() } == accepted,
+      "unexpected Spotlight answer for \(id)")
   }
 
   // Exercise the opening event before the background runner starts a default window.
   static func registrationDefaults() -> [String: Any] {
     IndexDouble.install()
+    if step == "blocked" {
+      Task {
+        let path = macOriginDirectory().path
+        let folder = URL(fileURLWithPath: path).deletingLastPathComponent().path
+        let files = FileManager.default
+        let mode = try! files.attributesOfItem(atPath: folder)[.posixPermissions]!
+        try! files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+        await CollectionIndex.leave(path)
+        try! files.setAttributes([.posixPermissions: mode], ofItemAtPath: folder)
+        check(IndexDouble.calls == 0, "deleted the domain despite a valid, locked record")
+        check(IndexDouble.items["general"] == "Lobby")
+        print("done")
+        exit(0)
+      }
+      RunLoop.main.run()
+      fatalError()
+    }
     let early = [
       "cold", "restored", "missing", "intent", "reopen", "badCold", "pending", "duringLookup",
+      "tail", "storeRefused",
     ]
     guard early.contains(step) else { return [:] }
     let system = NSApplication.shared
     let app = ExactMacAppDelegate()
     system.delegate = app
     system.setActivationPolicy(.accessory)
-    if ["intent", "reopen", "badCold", "pending"].contains(step) {
+    if step == "storeRefused" {
+      app.startIfNeeded(presentation: .restore)
+    } else if ["intent", "reopen", "badCold", "pending"].contains(step) {
       if step == "pending" { app.startIfNeeded() }
       Task { @MainActor in
         if step == "badCold" {
@@ -153,8 +175,10 @@ enum DoubleLaunch: ExactLaunchDefaults {
         if step == "pending" {
           let view = app.sessionView!
           view.protocolOpens.accepted = true
+          view.protocolOpens.waiting = 1
           let next = Task { try await open("a b") }
-          try! await Task.sleep(for: .milliseconds(100))
+          await until("second open waiting") { RowSource.of(app).waitingForWindow }
+          view.protocolOpens.waiting = 0
           view.protocolOpens.finish(view)
           try! await next.value
           check(view.stepTarget("opened-a b").id != nil, "answered before the running open")
@@ -167,6 +191,16 @@ enum DoubleLaunch: ExactLaunchDefaults {
       app.applicationWillFinishLaunching(
         Notification(name: NSApplication.willFinishLaunchingNotification))
       select(app, step == "missing" ? "old" : "general")
+      if step == "tail" {
+        let source = RowSource.of(app)
+        _ = source.afterOpening {
+          let view = app.sessionView!
+          await until("first row") { view.stepTarget("opened-general").id != nil }
+          openMacProtocol(app, "/about")
+          check(view.stepTarget("opened-general").id != nil, "the third address passed the second")
+          check(receiveMacProtocol(app, "/rooms/a%20b"))
+        }
+      }
       if step == "duringLookup" {
         check(app.started && app.sessionView == nil)
         // A reminder arrives before the selected room has a window.
@@ -188,7 +222,29 @@ enum DoubleLaunch: ExactLaunchDefaults {
     let app = NSApp.delegate as! ExactMacAppDelegate
     Task { @MainActor in
       switch step {
-      case "duringLookup":
+      case "warm":
+        await until("home") { app.sessionView?.stepTarget("add").id != nil }
+        let first = openCollectionRow(app, "general", spotlight: true)
+        openMacProtocol(app, "/about")
+        try! await first.value
+        await until("last open") { RowSource.of(app).opening == nil }
+        check(app.sessionView!.stepTarget("rename").id != nil, "Spotlight passed the reminder")
+      case "empty":
+        await until("home") { app.sessionView?.stepTarget("add").id != nil }
+        select(app, "", accepted: false)
+      case "storeRefused":
+        let source = RowSource.of(app)
+        await until("store refusal") { source.refused }
+        var refused = false
+        Task {
+          do {
+            try await open("general")
+            fatalError("opened a row after refusal")
+          } catch is RefusedRowAddress { refused = true } catch { fatalError("\(error)") }
+        }
+        await until("refusal") { refused || source.waitingForWindow }
+        check(refused, "waiting for a frame after refusal")
+      case "duringLookup", "tail":
         await until("reminder after Spotlight") { app.sessionView?.stepTarget("rename").id != nil }
         check(app.sessionView?.startURL == "/rooms/general")
         check(appLiveWindowCount(app) == 1)
@@ -261,8 +317,6 @@ enum DoubleLaunch: ExactLaunchDefaults {
       case "refused": await deleteWhileRefused(app)
       case "stop":
         await until("interrupted submission") { false }
-      case "blocked":
-        await until("cleanup without a writable record") { IndexDouble.items.isEmpty }
       case "quiet", "quietAgain", "lost":
         let all = try! await CollectionRowQuery().suggestedEntities()
         check(all.count == (step == "lost" ? 0 : 4))
@@ -341,7 +395,7 @@ enum DoubleLaunch: ExactLaunchDefaults {
     opens.accepted = true
     opens.waiting = 1
     let next = openCollectionRow(app, "old", spotlight: false)
-    await Task.yield()
+    await until("waiting before deletion") { RowSource.of(app).waitingForWindow }
     let calls = IndexDouble.calls
     await press(app, "remove")
     await until("refusal") { IndexDouble.calls > calls }
@@ -389,7 +443,7 @@ enum DoubleLaunch: ExactLaunchDefaults {
     let missing = "e\u{301}"
     check(try! await query.entities(for: [missing]).isEmpty, "canonical match")
     await expectMissing(missing)
-    for absent in [missing, "", "old/key"] {
+    for absent in [missing, "old/key"] {
       await select("é", "opened-é")
       await select(absent, "add")
     }

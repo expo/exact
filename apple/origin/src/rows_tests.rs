@@ -480,3 +480,43 @@ fn a_row_whose_address_the_router_refuses_is_never_offered() {
     mac.launch(Some(labels()), &[&[remove("a\\b")]]);
     assert!(mac.prepare().0.is_null());
 }
+
+#[test]
+fn a_creation_page_and_a_notfound_page_are_not_room_choices() {
+    let mut mac = Mac::new();
+    let routes = ROUTES.replace(
+        r#"    room "/rooms/:id" Detail"#,
+        r#"    create "/rooms/new" Create
+    room "/rooms/:id" Detail
+  notfound Missing
+  redirect "/retired/:id" -> create
+
+component Create:
+  view:
+    text "Create"
+
+component Missing:
+  view:
+    text "Missing""#,
+    );
+    mac.plan = contract::compile(&routes).unwrap();
+    mac.plan.app_id = APP.into();
+    let edits = [add("new", "New"), add("", "Empty"), add("a b", "Library")];
+    for writes in [&[&edits[..]][..], &[]] {
+        mac.launch(Some(labels()), writes);
+        mac.take();
+        assert_eq!(mac.indexed(), [("a b", "Library")]);
+        assert_eq!(mac.rows(), given(&[("a b", Some("Library"))]));
+        assert_eq!(mac.address("new"), None);
+        assert_eq!(mac.address(""), None);
+    }
+
+    // The redirect reaches a declared route but drops its key.
+    let retired = Labels {
+        url: "/retired/%s".into(),
+        ..labels()
+    };
+    mac.launch(Some(retired), &[]);
+    mac.take();
+    assert!(mac.rows().is_empty() && mac.indexed().is_empty());
+}

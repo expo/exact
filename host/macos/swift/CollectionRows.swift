@@ -28,19 +28,22 @@ private func receiveRows<Result>(
 }
 
 /// The writer transfers one reference. Its mutex protects the map during a read.
-private final class LiveRows: @unchecked Sendable {
+final class LiveRows: @unchecked Sendable {
   let raw: UnsafeRawPointer
   init(_ raw: UnsafeRawPointer) { self.raw = raw }
   deinit { exact_rows_drop(raw) }
 }
 
-@MainActor private final class RowSource {
+@MainActor final class RowSource {
   let directory = macOriginDirectory()
   var live: LiveRows?
   var refused = false
   var waiting: [CheckedContinuation<LiveRows?, Never>] = []
   var index: CollectionIndex?
-  var opening: Task<Void, Error>?
+  private(set) var opening: Task<Void, Error>?
+  private var queued = 0
+  var starting = false
+  var waitingForWindow = false
 
   init() {
     if directory.own && !collectionRowsSearch {
@@ -69,14 +72,19 @@ private final class LiveRows: @unchecked Sendable {
     return await withCheckedContinuation { waiting.append($0) }
   }
 
-  /// Chain arrivals in order while the first lookup owns the window.
+  /// A later address must wait for the current lookup, even in a running app.
   func afterOpening(_ work: @escaping @MainActor () async throws -> Void) -> Task<Void, Error> {
     let previous = opening
+    queued += 1
     let next = Task { @MainActor in
+      defer {
+        queued -= 1
+        if queued == 0 { opening = nil }
+      }
       _ = await previous?.result
       try await work()
     }
-    if previous != nil { opening = next }
+    opening = next
     return next
   }
 }
@@ -136,7 +144,7 @@ private final class LiveRows: @unchecked Sendable {
 
 /// A start that looks a row up owns the first window. The launch finishes after it.
 @MainActor func waitsForRow(_ app: ExactMacAppDelegate) -> Bool {
-  RowSource.of(app).opening != nil
+  RowSource.of(app).starting
 }
 
 @discardableResult @MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String)
@@ -150,13 +158,15 @@ private final class LiveRows: @unchecked Sendable {
 
 /// Wait until every window has its first frame and no open runs. The router then answers the
 /// next open in the same call. Shortcuts itself gives an action 30 seconds.
-@MainActor private func waitForWindows() async throws {
+@MainActor private func waitForWindows(_ source: RowSource) async throws {
+  defer { source.waitingForWindow = false }
   let deadline = ContinuousClock.now + .seconds(10)
   while NSApp.windows.contains(where: {
     guard let view = ($0 as? ExactWindow)?.sessionView, !view.retired else { return false }
     return view.firstFrameTime == nil || !view.protocolOpens.idle
   }) {
-    guard ContinuousClock.now < deadline else { throw RefusedRowAddress() }
+    guard !source.refused, ContinuousClock.now < deadline else { throw RefusedRowAddress() }
+    source.waitingForWindow = true
     try await Task.sleep(for: .milliseconds(50))
   }
 }
@@ -170,19 +180,19 @@ private final class LiveRows: @unchecked Sendable {
   {
     source.live = nil
     source.refused = false
-    let start = Task { @MainActor in
+    source.starting = true
+    let start = source.afterOpening {
       defer {
-        source.opening = nil
+        source.starting = false
         app.finishWindowLaunch()
       }
       try await RowStartup().open(app, id)
     }
-    source.opening = start
     app.startIfNeeded(presentation: .auxiliariesOnly)
     return start
   }
   return source.afterOpening {
-    if !spotlight { try await waitForWindows() }
+    if !spotlight { try await waitForWindows(source) }
     let address = await rowAddress(app, id)
     guard address != nil || spotlight else { throw MissingCollectionRow() }
     guard receiveMacProtocol(app, address ?? app.defaultStartURL) else { throw RefusedRowAddress() }
@@ -308,11 +318,11 @@ actor CollectionIndex: NSObject, CSSearchableIndexDelegate {
   static func leave(_ directory: String) async {
     let given = URL(fileURLWithPath: directory + ".rows.given")
     let cleared = Data("cleared".utf8)
-    if let record = try? Data(contentsOf: given, options: .mappedIfSafe) {
-      guard record != cleared else { return }
-      // A stop after deletion must force a fresh publication if search returns.
-      // A failure to invalidate the record must still allow deletion.
-      try? Data().write(to: given, options: .atomic)
+    if (try? Data(contentsOf: given, options: .mappedIfSafe)) == cleared { return }
+    // If the app stops after deletion, the next launch must republish every row.
+    guard unlink(given.path) == 0 || errno == ENOENT else {
+      NSLog("Exact could not remove the Spotlight record: %s", strerror(errno))
+      return
     }
     do {
       try await CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: [domain])

@@ -115,7 +115,12 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
         cmd.env("CFFIXED_USER_HOME", &home)
             .env("INDEX", &index)
             .env("STEP", step);
-        cmd.arg("--exact-background");
+        if step == "storeRefused" {
+            // A headless app exits when the store refuses the first window.
+            cmd.arg("--exact-origin-dir").arg(&mark);
+        } else {
+            cmd.arg("--exact-background");
+        }
         let log = dir.path().join(step);
         cmd.stdout(fs::File::create(&log).unwrap());
         let errors = dir.path().join("errors");
@@ -144,10 +149,13 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
         "restored",
         "missing",
         "intent",
+        "warm",
+        "tail",
+        "empty",
+        "storeRefused",
         "pending",
         "stuck",
         "retry",
-        "io",
         "bad",
         "badCold",
         "duringLookup",
@@ -170,10 +178,13 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
         "bad",
         "duringLookup",
         "refusedBoot",
+        "io",
     ] {
         launch(&windows.executable, step);
     }
 
+    // The reindex in "io" waits for the final acknowledgement byte.
+    let acknowledged = fs::read(&mark).unwrap();
     fs::remove_file(&mark).unwrap();
     launch(&windows.executable, "stop");
     assert!(mark.is_file());
@@ -194,10 +205,11 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     launch(&quiet.executable, "quiet");
     launch(&quiet.executable, "quietAgain");
     launch(&quiet.executable, "removedRoute");
-    fs::remove_file(&mark).unwrap();
-    fs::create_dir(&mark).unwrap();
+    fs::write(&mark, &acknowledged).unwrap();
     fs::write(index.join("general"), "Lobby").unwrap();
     launch(&quiet.executable, "blocked");
+    assert_eq!(fs::read(&mark).unwrap(), acknowledged);
+    launch(&quiet.executable, "quiet");
     fs::write(index.join("general"), "Lobby").unwrap();
     fs::remove_dir_all(mark.parent().unwrap()).unwrap();
     launch(&quiet.executable, "lost");

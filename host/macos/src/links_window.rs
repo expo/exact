@@ -347,6 +347,8 @@ private extension MacOriginWindows {
   }
 }
 @MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
+  // A reminder scheduled before the app dropped tapUrl can still open a hidden window.
+  defer { if let hidden = app.keptWindow.window { showMacWindow(hidden) } }
   let views = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }
   let live = views.filter { !$0.retired }
   guard let view = live.first(where: \.isPrimaryWindow) ?? live.first,

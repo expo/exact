@@ -295,6 +295,7 @@ struct Reader {
     primary: Vec<u8>,
     labels: Labels,
     routes: Routes,
+    destination: Option<usize>,
     told: Cell<bool>,
 }
 
@@ -315,9 +316,14 @@ impl Reader {
             detail: self.labels.detail.and_then(text).filter(|t| !t.is_empty()),
         };
         let Labels { kind, url, .. } = &self.labels;
-        if self.routes.canonical_url(&address(url, id)).is_err() {
+        let destination = self
+            .routes
+            .canonical_url(&address(url, id))
+            .ok()
+            .and_then(|path| self.routes.table.matches_pattern_index(&path));
+        if destination.is_none() || destination != self.destination {
             if !self.told.replace(true) {
-                eprintln!("intents.entities.{kind}: Spotlight and Shortcuts leave out each row whose address the router refuses. Put the key in a query of `url`, as in /{kind}?id=%s.");
+                eprintln!("intents.entities.{kind}: Spotlight and Shortcuts leave out each row whose address does not open the declared route. Put the key in a query of `url`, as in /{kind}?id=%s.");
             }
             return Ok(None);
         }
@@ -382,14 +388,24 @@ pub(crate) struct Tracked {
     collection: u32,
     labels: Labels,
     routes: Arc<RouteTables>,
+    destination: Option<usize>,
 }
 
 impl Tracked {
     pub(crate) fn new(plan: &exact_plan::Plan, name: &str, labels: Labels) -> Result<Self, String> {
+        let routes = Routes::new(plan)?;
+        // Match the route admitted at build time. A redirect can drop the key, in
+        // which case even two different keys resolve to the same address.
+        let example = routes.canonical_url(&address(&labels.url, "a b"))?;
+        let destination = routes.table.matches_pattern_index(&example).filter(|_| {
+            plan.redirects.is_empty()
+                || routes.canonical_url(&address(&labels.url, "b a")).as_ref() != Ok(&example)
+        });
         Ok(Self {
             collection: collection_id(&plan.app_id, name).map_err(|e| format!("{e:?}"))?,
             labels,
-            routes: Routes::new(plan)?.tables().clone(),
+            routes: routes.tables().clone(),
+            destination,
         })
     }
 }
@@ -415,6 +431,7 @@ impl Directory {
                 primary: [&collection_prefix(tracked.collection)[..], &[1]].concat(),
                 labels: tracked.labels.clone(),
                 routes: Routes::sharing(tracked.routes.clone()),
+                destination: tracked.destination,
                 told: Cell::new(false),
             };
             let live = reader.read(&store)?;

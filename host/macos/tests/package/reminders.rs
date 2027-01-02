@@ -44,6 +44,21 @@ fn a_saved_room_reminder_opens_after_the_mac_host_starts() {
     };
     run("press:add;wait-for:remind-general:5000;press:remind-general;wait-for:opened-general:5000");
     run("wait-for:opened-general:5000");
+
+    // An update can drop its last routed reminder while one still waits in the center.
+    let clicks =
+        include_str!("../../../../modules/packages/notifications/tests/clicks/app.contract")
+            .replace(
+                "component App:",
+                "component App:\n  mutation saved as shape string keep 5m",
+            );
+    fs::write(app.join("app.contract"), clicks).unwrap();
+    let updated = build_app(&app, &release_in(dir.path().join("out"))).unwrap();
+    let mut cmd = Command::new(&updated.executable);
+    cmd.env("REMINDER", dir.path().join("request"))
+        .env("CFFIXED_USER_HOME", dir.path())
+        .arg("--exact-background");
+    assert!(run_probe_command(&updated.executable, &mut cmd).success());
 }
 
 #[test]
