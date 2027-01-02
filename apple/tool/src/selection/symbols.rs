@@ -68,7 +68,13 @@ impl<'a> SymbolIndex<'a> {
                     );
                 }
             } else if let Some(mangled) = swift_mangled_name(sym) {
-                swift_syms.push(mangled);
+                // The empty stand-in for a feature that is not linked is a generic function with
+                // the name of the real one, and a build can keep it. `lF` ends the symbol of a
+                // generic function, and `XlF` that of one whose last argument is `AnyObject`.
+                let generic = mangled.ends_with("lF") && !mangled.ends_with("XlF");
+                if host.is_none() || !generic {
+                    swift_syms.push(mangled);
+                }
             } else if let Some(c_name) = sym.strip_prefix('_') {
                 index.c_symbols.insert(c_name);
             }
@@ -293,4 +299,27 @@ T _exact_push_wake
         "exact_push_wake",
     ];
     assert_eq!(index.matching(&host), host);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_generic_stand_in_is_not_the_feature_that_it_replaces() {
+    // labelHighlights<A>(A, UInt32), and a private one with a superclass constraint.
+    let stand_ins = "\
+t _$s9ExactHost15labelHighlightsySo18NSAttributedStringCADcSgx_s6UInt32VtlF
+t _$s9ExactHost17receiveSharedText33_0123456789ABCDEF0123456789ABCDEFLL_10foregroundyx_SbtSo16UIViewControllerCRbzlF
+";
+    // labelHighlights(SessionView, UInt32) and quietPush(AnyObject).
+    let features = "\
+t _$s9ExactHost15labelHighlightsySo18NSAttributedStringCADcSgAA11SessionViewC_s6UInt32VtF
+t _$s9ExactHost9quietPushyyyXlF
+";
+    let names = ["labelHighlights", "receiveSharedText", "quietPush"];
+    let found = |nm| {
+        SymbolIndex::parse_host(nm, "ExactHost")
+            .unwrap()
+            .matching(&names)
+    };
+    assert_eq!(found(stand_ins), Vec::<&str>::new());
+    assert_eq!(found(features), ["labelHighlights", "quietPush"]);
 }
