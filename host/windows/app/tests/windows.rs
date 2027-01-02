@@ -535,7 +535,7 @@ component App:
 }
 
 #[test]
-fn a_record_of_an_app_with_other_states_is_dropped() {
+fn a_record_outlives_a_new_state_but_not_a_new_route() {
     let folder = tempfile::tempdir().unwrap();
     let folder = folder.path();
     let desktop = Desktop::returned(folder, DRAFTS, &[(0, "/", 0)]);
@@ -546,9 +546,9 @@ fn a_record_of_an_app_with_other_states_is_dropped() {
         "  state count",
         "  state more = \"\" restore\n  state count",
     );
-    let desktop = Desktop::returned(folder, &more, &[(0, "/", 0)]);
-    desktop.quit(vec![1]);
-    Desktop::returned(folder, DRAFTS, &[(0, "/", 0)]).quit(vec![1]);
+    Desktop::returned(folder, &more, &[(0, "/", 1)]).quit(vec![1]);
+    let routed = more.replacen("  home \"/\"", "  new \"/new\"\n  home \"/\"", 1);
+    Desktop::returned(folder, &routed, &[(0, "/", 0)]).quit(vec![1]);
 }
 
 #[test]

@@ -156,9 +156,13 @@ async fn step(step: &str) {
             .await;
             killed()
         }
-        "signed out" | "shape" => {
+        "signed out" => {
             first(&[(home, "Count 0 0")]).await;
             add(home, "Count 1 1").await;
+            close(home);
+        }
+        "another state" => {
+            first(&[(home, "Count 1 0")]).await;
             close(home);
         }
         _ => panic!("{step}"),
@@ -175,9 +179,9 @@ fn seeded_the_windows_of_an_app_come_back_on_a_display() {
             std::process::exit(1);
         }));
         let source = match &*launch {
-            "shape" => DRAFTS.replace(
-                "count = 0 restore",
-                "count = 0 restore\n  state more = \"\" restore",
+            "another state" => DRAFTS.replace(
+                "  state count",
+                "  state more = \"\" restore\n  state count",
             ),
             _ => DRAFTS.to_owned(),
         };
@@ -194,7 +198,15 @@ fn seeded_the_windows_of_an_app_come_back_on_a_display() {
         return run::<false, _>(app, plan, entry, false, |_| Ok(())).unwrap();
     }
     let home = tempfile::tempdir().unwrap();
-    for launch in ["one", "two", "both", "last", "link", "signed out", "shape"] {
+    for launch in [
+        "one",
+        "two",
+        "both",
+        "last",
+        "link",
+        "signed out",
+        "another state",
+    ] {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([NAME, "--exact", "--ignored", "--nocapture"])
             .env("XDG_DATA_HOME", home.path())
