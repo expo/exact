@@ -146,3 +146,37 @@ fn an_edit_that_keeps_the_width_of_a_fitted_item_stops_there() {
         }
     }
 }
+
+/// Its maximum decides how often a fitted grid repeats its columns, after an edit and after a resize.
+#[test]
+fn a_fitted_grid_repeats_its_columns_up_to_each_maximum_that_it_gets() {
+    let grid = |maximum| {
+        let mut grid = fitted(AlignSelf::End, Display::Grid);
+        let track = (GridTrackSize::Length(px(30.)), GridTrackSize::Fr(1.));
+        grid.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+            at: 0,
+            tracks: vec![GridTrackSize::MinMax(Box::new(track))],
+            fit: false,
+        });
+        grid.max_size[0] = maximum;
+        grid
+    };
+    let page_of = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    let maximum = |maximum| Edit::Style(2, grid(maximum));
+    let half = LengthValue::Percent(0.5);
+    let edits = [
+        maximum(half),
+        page_of(200.),
+        maximum(px(120.)),
+        maximum(LengthValue::Auto),
+        maximum(LengthValue::Percent(1.)),
+        page_of(300.),
+    ];
+    let content = vec![node(sized(px(10.), px(10.)), vec![])];
+    let fitted = node(grid(LengthValue::Auto), content);
+    let outer = node(style(Display::Grid), vec![fitted]);
+    assert_fresh(
+        node(sized(px(300.), LengthValue::Auto), vec![outer]),
+        &edits,
+    );
+}

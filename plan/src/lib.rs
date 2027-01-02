@@ -37,6 +37,7 @@ mod answers;
 mod components;
 mod defaults;
 mod dials;
+mod drafts;
 mod family_name;
 mod fetch_body;
 pub use fetch_body::{address_origin, not_a_server, server_address};

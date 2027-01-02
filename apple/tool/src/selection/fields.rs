@@ -113,6 +113,12 @@ fn bar_owns_search(plan: &Plan, mounts: &Mounts<'_>, node: &NodesRow) -> bool {
         })
 }
 
+pub(crate) fn list_search(plan: &Plan) -> bool {
+    field_property(plan, PropId::SearchBarPlacement, |b| {
+        literal_string(plan, b.expr) == Some("list-header")
+    })
+}
+
 pub(crate) fn inline_cancel(plan: &Plan) -> bool {
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);

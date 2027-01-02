@@ -296,6 +296,7 @@ pub(super) fn link_and_finalize(
         };
     }
     check_hosts! {
+        ctx.own.config.uikit.list_search, "list header search", "ListSearch.swift" => ["ListSearch"];
         ctx.own.config.uikit.inline_cancel, "inline search with `cancel`", "InlineSearch.swift" => ["InlineSearch"];
         ctx.own.config.uikit.show_file, "showFile", "apple/share-files" => ["ShownFile", "FilePreview", "FilePreviewCommand"];
         ctx.own.config.uikit.show_file || ctx.own.config.share_files, "file previews or shares", "apple/share-files" => ["ShareCopies"];
