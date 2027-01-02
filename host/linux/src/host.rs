@@ -136,10 +136,10 @@ pub use typing::Offered;
     feature = "place"
 ))]
 mod window;
-#[cfg(all(target_os = "linux", feature = "desktop"))]
-pub(crate) use media::{media_for, Media};
 #[cfg(feature = "signed-live")]
 pub(crate) use media::Art;
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+pub(crate) use media::{media_for, Media};
 #[cfg(feature = "motion")]
 pub use window::reduced_motion;
 #[cfg(any(feature = "contrast", feature = "signed-live"))]
