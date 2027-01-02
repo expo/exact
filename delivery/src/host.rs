@@ -108,14 +108,33 @@ pub struct SignedUpdateBundle {
     pub blobs: BTreeMap<String, Vec<u8>>,
 }
 
+/// The marker for the attempt `id`, or none once it is closed or while the disk is full. The attempt
+/// is on record by then: a host that failed for the marker would stop short of its health check.
+fn crash_marker(store: &Delivery, id: BootId) -> Result<Option<CrashMarker>> {
+    match store.open_crash_marker_if_open(id) {
+        Err(error) if error.is_full_disk() => Ok(None),
+        opened => opened,
+    }
+}
+
 /// The crash marker a host's fault handler writes, shared with the session that arms it.
 ///
 /// Every clone is the same slot. The session replaces or clears the marker under the slot's
 /// lock and a writer holds that lock for its nine-byte write, so a descriptor is never closed
 /// while it is written; the last clone, not the session, closes it. A fault handler keeps its
 /// own clone until the handler is removed.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct CrashMarkerSlot(Arc<Mutex<Option<CrashMarker>>>);
+
+impl Default for CrashMarkerSlot {
+    fn default() -> Self {
+        let slot = Self(Arc::default());
+        // On Apple systems the first lock of a mutex allocates. In `mark` that would end a crash
+        // that holds the heap's lock before its handler is done.
+        slot.set(None);
+        slot
+    }
+}
 
 impl CrashMarkerSlot {
     /// Writes the armed marker without blocking or allocating. Returns `false` when no marker
@@ -225,7 +244,7 @@ impl HostSession {
         let generation = pinned.unwrap_or_else(|| store.open_generation(launch.active))?;
         let marker = CrashMarkerSlot::default();
         if let Some(id) = launch.boot_id {
-            marker.set(Some(store.crash_marker(id)?));
+            marker.set(crash_marker(&store, id)?);
         }
         Ok(Self {
             store,
@@ -348,7 +367,7 @@ impl HostSession {
     pub fn mark_first_pixel(&mut self, now_ms: u64) -> Result<()> {
         if let Some(id) = self.launch.boot_id {
             self.store.mark_first_pixel(id, now_ms)?;
-            self.marker.set(Some(self.store.crash_marker(id)?));
+            self.marker.set(crash_marker(&self.store, id)?);
         }
         self.first_pixel_ms = Some(now_ms);
         Ok(())
@@ -426,7 +445,7 @@ impl HostSession {
         self.generation = None;
         self.generation = Some(self.store.open_generation(active)?);
         if let Some(id) = self.launch.boot_id {
-            self.marker.set(Some(self.store.crash_marker(id)?));
+            self.marker.set(crash_marker(&self.store, id)?);
         }
         Ok(active)
     }
@@ -453,7 +472,7 @@ impl HostSession {
         match self.store.resume(&suspended, self.schema_version) {
             Ok(generation) => {
                 let marker = match self.launch.boot_id {
-                    Some(id) if !self.healthy => match self.store.open_crash_marker_if_open(id) {
+                    Some(id) if !self.healthy => match crash_marker(&self.store, id) {
                         Ok(marker) => marker,
                         Err(err) => {
                             // Restore suspended state if arming the marker fails before committing.

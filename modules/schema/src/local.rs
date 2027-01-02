@@ -505,7 +505,7 @@ fn illustration(schema: &ModuleSchema, op: &OperationDecl) -> bool {
 /// Public compiler declaration. Provider source is compiled separately by its target.
 pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
     let (mut unit, _) = Workspace::read(app, package_id)?;
-    install::restrict_declaration(&mut unit.schema);
+    install::restrict_declaration(app, &mut unit.schema);
     // The plan holds a digest of this text. A new Swift file for macOS must not change the
     // plan of a running iPhone app.
     for slice in &mut unit.schema.slices {

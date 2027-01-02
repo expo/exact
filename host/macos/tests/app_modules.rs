@@ -133,7 +133,11 @@ fn seeded_launch_requires_declared_local_sources_and_preserves_order() {
     let app = dir.path();
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let check = |names: &str| {
-        fs::write(app.join("app.json"), format!(r#"{{"launch":{names}}}"#)).unwrap();
+        fs::write(
+            app.join("app.json"),
+            format!(r#"{{"app":{{"id":"org.example.notes","name":"Notes"}},"launch":{names}}}"#),
+        )
+        .unwrap();
         admit_plan(&plan, app, false)
     };
     for names in [
@@ -175,7 +179,7 @@ fn seeded_launch_requires_declared_local_sources_and_preserves_order() {
     };
     let active = links();
     assert!(active.find("TiMerLaunch.self").unwrap() < active.find("Cache2Launch.self").unwrap());
-    let split = r#"{"launch":["cache2"],"host":{"macos":{"launch":["ti-mer"]}}}"#;
+    let split = r#"{"app":{"id":"org.example.notes","name":"Notes"},"launch":["cache2"],"host":{"macos":{"launch":["ti-mer"]}}}"#;
     fs::write(app.join("app.json"), split).unwrap();
     admit_plan(&plan, app, false).unwrap();
     let own = links();

@@ -233,7 +233,8 @@ pub(crate) struct SourceCalls {
 impl Session {
     /// Take what other windows did before accepting any worker reply.
     pub fn owner_wake(&mut self, now_ms: u64) -> bool {
-        self.wake_window(now_ms) || self.dispatch_sources(now_ms)
+        let drain = self.wake_window(now_ms);
+        self.dispatch_sources(now_ms) || drain
     }
 
     pub(crate) fn dispatch_sources(&mut self, now_ms: u64) -> bool {
