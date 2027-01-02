@@ -167,18 +167,20 @@ pub(crate) fn runtime(
     let hears = plan.facts.route_options.restored.is_some() && plan.route_guards.is_empty();
     let script = select_template(&script, "hears", restored > 0 && hears);
     let fences = crate::web_persist::fences(plan);
-    let script = select_template(&script, "guarded", fences && !plan.route_guards.is_empty());
+    let script = select_template(
+        &script,
+        "ending",
+        crate::resource::sources::fences_sends(plan),
+    );
     let script = select_template(&script, "fences", fences);
-    // The turn that takes another tab's values can wait for a view.
-    let late = census.split_regions;
-    let script = select_template(&script, "late", late && windows < rows.len());
+    let views = census.data_regions && !plan.route_guards.is_empty();
+    let script = select_template(&script, "views", views);
     let script = select_template(&script, "window", windows > 0);
     // A `reset` gives a restored state its declared value again.
     let initial = windows < rows.len() || restored > 0;
     let script = select_template(&script, "initial", initial);
     let script = select_template(&script, "settings", plain < rows.len());
-    let shares = (fences || late) && windows < rows.len();
-    let script = select_template(&script, "shares", shares);
+    let script = select_template(&script, "shares", fences);
     let script = select_template(&script, "origin", windows < rows.len());
     // It holds the others, so it comes last.
     let script = select_template(&script, "forgets", forgets);

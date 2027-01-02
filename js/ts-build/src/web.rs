@@ -89,8 +89,8 @@ pub enum Factory {
     Page,
     /// One instance per login.
     Login,
-    /// The instance that `dataActor` keeps, and others. The page gives the first one the host of
-    /// `exact-actor.mjs`, whose names `WebSocket` and `setTimeout` replace the browser's.
+    /// The instance that `dataActor` keeps, and others. The page gives the first one a host
+    /// that checks calls to `WebSocket`, `setTimeout` and `fetch` against the client's lifetime.
     Client,
 }
 

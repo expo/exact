@@ -410,6 +410,7 @@ pub(super) fn page_request_template(
     }
     if writes && sources::fences_sends(plan) {
         let choices = [
+            ("saves", crate::web_persist::fences(plan)),
             ("refresh", !plan.mutation_refreshes.is_empty()),
             ("kept", !plan.kept_mutations.is_empty()),
             ("shares", crate::commands::sends_share(plan)),
