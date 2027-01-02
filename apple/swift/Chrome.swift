@@ -16,6 +16,7 @@ let barMenuTap: UInt32 = 1 << 30
   _: some UIView, _: Snapshot, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>
 ) {}
 
+@MainActor @inline(__always) private func fitBarPriorities(_: some UINavigationBar) {}
 @MainActor func projectedOverflow(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
 @MainActor func projectedTitleCommands(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
 @MainActor private func installTitleCommands(
@@ -783,6 +784,7 @@ extension SessionView {
     guard let controller else { return }
     if applyChromeBarItems(controller, routeNode: route, chrome: chrome(route), in: s) {
       notifyNavigationObservers(controller, itemsOnly: true)
+      if let nav = controller.navigationController { fitBarPriorities(nav.navigationBar) }
     }
   }
   private func barImage(_ symbol: String, _ id: UInt32, _ scene: Snapshot) -> UIImage? {
@@ -1051,6 +1053,7 @@ extension SessionView {
       reveal = navigation[entry.outlet] === nav && nav.isNavigationBarHidden && row?.bar != 2
     }
     nav.pushViewController(destination, animated: true)
+    fitBarPriorities(nav.navigationBar)
     // A late reveal draws the incoming title over the departing page's own header.
     if reveal { nav.setNavigationBarHidden(false, animated: true) }
   }
@@ -1207,6 +1210,7 @@ extension SessionView {
       applyChromeBarItems(c, routeNode: entry.node, chrome: r, in: s)
       notifyNavigationObservers(c)
     }
+    fitBarPriorities(nav.navigationBar)
     if pending { return }
     if !hidden { setBarHidden(nav, false) }
     if layout { nav.view.layoutIfNeeded() }

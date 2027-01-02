@@ -61,7 +61,101 @@ final class BarEditor: UITextField {
 }
 
 extension ChromeBarItemsMain {
+  static func checkPriorityFit() {
+    let controller = UIViewController()
+    let nav = UINavigationController(rootViewController: controller)
+    let item = controller.navigationItem
+    let segments = UISegmentedControl(items: ["Documents", "Favorites"])
+    item.titleView = segments
+    var presses = 0
+    let share = UIBarButtonItem(
+      image: UIImage(systemName: "square.and.arrow.up"),
+      primaryAction: UIAction(title: "Share") { _ in presses += 1 })
+    share.title = "Share"
+    let more = UIBarButtonItem(
+      image: UIImage(systemName: "ellipsis"),
+      menu: UIMenu(children: [UIAction(title: "Open") { _ in }]))
+    applyBarPriority(share, 1 << 21)
+    applyBarPriority(more, 2 << 21)
+    item.rightBarButtonItems = [more, share]
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 500))
+    window.rootViewController = nav
+    window.isHidden = false
+    defer { window.isHidden = true }
+    func resize(_ width: CGFloat) {
+      window.frame = CGRect(x: 0, y: 0, width: width, height: 500)
+      window.layoutIfNeeded()
+      nav.view.layoutIfNeeded()
+      nav.navigationBar.layoutIfNeeded()
+    }
+    resize(640)
+    if #available(iOS 27, *) {
+      check(share.visibilityPriority == .low && more.visibilityPriority == .high, "native priority")
+      return
+    }
+    fitBarPriorities(nav.navigationBar)
+    for direction: UISemanticContentAttribute in [.forceLeftToRight, .forceRightToLeft] {
+      nav.navigationBar.semanticContentAttribute = direction
+      resize(320)
+      check(share.isHidden && !more.isHidden, "low priority crowded the segments")
+      let action = more.menu?.children.last as? UIAction
+      check(action?.title == "Share", "missing Share in More")
+      action?.performWithSender(nil, target: nil)
+      resize(640)
+      check(!share.isHidden && item.rightBarButtonItems == [more, share], "lost button order")
+      check(more.menu?.children.map(\.title) == ["Open"], "duplicate Share")
+    }
+    check(presses == 2, "overflow missed a press")
+    // A split can narrow the usable area without changing the bar's bounds.
+    nav.additionalSafeAreaInsets.left = 320
+    resize(640)
+    check(share.isHidden, "split margin crowded the segments")
+    nav.additionalSafeAreaInsets.left = 0
+    resize(640)
+    check(!share.isHidden, "split margin kept Share in More")
+    let standard = UIBarButtonItem(
+      image: UIImage(systemName: "star"), primaryAction: UIAction { _ in })
+    applyBarPriority(standard, 0)
+    item.rightBarButtonItems = [more, share, standard]
+    fitBarPriorities(nav.navigationBar)
+    resize(450)
+    check(share.isHidden && !standard.isHidden, "low priority outlasted standard")
+    resize(320)
+    check(share.isHidden && standard.isHidden && !more.isHidden, "standard outlasted high")
+    item.rightBarButtonItems = [more, share]
+    item.titleView = nil
+    item.title = "A"
+    resize(360)
+    fitBarPriorities(nav.navigationBar)
+    check(!share.isHidden, "short title hid Share")
+    if #available(iOS 17, *) {
+      item.title = "Documents"
+      fitBarPriorities(nav.navigationBar)
+      check(!share.isHidden, "regular text crowded Share")
+      nav.navigationBar.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+      resize(360)
+      check(share.isHidden, "larger text crowded the title")
+      nav.navigationBar.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+      resize(360)
+      check(!share.isHidden, "smaller text failed to restore Share")
+    }
+    share.isEnabled = false
+    item.title = "Recent documents"
+    fitBarPriorities(nav.navigationBar)
+    check(
+      share.isHidden
+        && (more.menu?.children.last as? UIAction)?.attributes.contains(.disabled) == true,
+      "disabled Share lost its state")
+    let existing = UIDeferredMenuElement.uncached { $0([]) }
+    item.additionalOverflowItems = existing
+    fitBarPriorities(nav.navigationBar)
+    check(share.isHidden && item.additionalOverflowItems !== existing, "lost overflow destination")
+    resize(700)
+    check(!share.isHidden && item.additionalOverflowItems === existing, "lost existing overflow")
+  }
+
   static func checkCenter(_ session: SessionView, _ snap: Snapshot, _ bar: UINavigationItem) {
+    checkPriorityFit()
     snap.store.texts[(UInt64(SceneTable.chrome.rawValue) << 32) | 20] = "Draft"
     snap.chromeItems[22]?.flags = 1 | 3 << 23
     snap.chromeItems[23]?.flags = 3 | 3 << 23
