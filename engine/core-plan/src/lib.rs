@@ -48,9 +48,10 @@ pub use code::bubbling_keys;
 pub use code::declares_text_export;
 pub use code::{
     active_press_cue, any_word, binding_closed_values, binding_closed_values_with,
-    binding_literal_value, closed_string_words, closed_values, closed_words, display_toggles,
-    external_slot, fixed_template, has_press_action, literal_numbers, literal_values,
-    optional_displays, plain_list_border, result_has, result_literals, written_results,
+    binding_literal_value, closed_string_words, closed_values, closed_words, computes_values,
+    display_toggles, external_slot, fixed_template, has_press_action, literal_numbers,
+    literal_values, optional_displays, plain_list_border, result_has, result_literals,
+    written_results,
 };
 mod computed;
 pub mod paint;
@@ -181,6 +182,8 @@ pub const PASTES: bool = cfg!(any(
 ));
 /// Whether a fixed product can validate sheets and publish dialog rows.
 pub const DIALOG_ROWS: bool = cfg!(exact_dialog_rows);
+/// Whether a style or a property of the plan computes its value.
+pub(crate) const COMPUTED_VALUES: bool = cfg!(exact_computed_values);
 /// Whether a corner calculation can read the viewport when the scene is painted.
 pub const CORNER_MATH: bool = cfg!(exact_corner_math);
 /// Whether the host tells the hours that a person chose.

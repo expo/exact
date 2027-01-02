@@ -584,6 +584,10 @@ path = "engine/origin-state"
 owner = "engine"
 
 [[owner]]
+path = "engine/origin-cost"
+owner = "engine"
+
+[[owner]]
 path = "loop/tests/defects_census"
 owner = "loop"
 

@@ -992,3 +992,37 @@ fn plan_updates_keep_inline_layout_only_where_linked() {
         assert_eq!(links.contains("driver_inline_flex"), inline, "{display}");
     }
 }
+
+#[test]
+fn button_layout_is_linked_for_a_button_and_for_plan_updates() {
+    use exact_plan::code_links::BUTTON_BOXES;
+    for (element, boxed) in [
+        ("text \"A\"", false),
+        ("button \"A\" appearance=\"none\"", true),
+    ] {
+        let source = format!("component App:\n  view:\n    {element}\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut links = exact_core_link::emit(&plan).unwrap();
+        assert_eq!(links.contains(BUTTON_BOXES), boxed, "{element}");
+        exact_core_link::enable_plan_updates(&mut links);
+        assert_eq!(links.matches(BUTTON_BOXES).count(), 1, "{element}");
+    }
+}
+
+#[test]
+fn computed_values_are_read_for_a_computed_style_and_for_plan_updates() {
+    use exact_plan::code_links::COMPUTED_VALUES;
+    for (element, computed) in [
+        ("text name opacity=0.5", false),
+        ("text name opacity=(on ? 1 : 0)", true),
+    ] {
+        let source = format!(
+            "component App:\n  state name = \"A\"\n  state on = true\n  view:\n    {element}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut links = exact_core_link::emit(&plan).unwrap();
+        assert_eq!(links.contains(COMPUTED_VALUES), computed, "{element}");
+        exact_core_link::enable_plan_updates(&mut links);
+        assert_eq!(links.matches(COMPUTED_VALUES).count(), 1, "{element}");
+    }
+}

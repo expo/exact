@@ -442,8 +442,11 @@ pub fn resource_evaluation_order(plan: &exact_plan::Plan) -> Result<Vec<usize>, 
 
 const MAX_CHOICE_DEPTH: usize = 32;
 
+mod fixed;
+pub use fixed::computes_values;
+
 mod domain {
-    use super::{node_bindings, BindingKey, Scan};
+    use super::{fixed, node_bindings, BindingKey, Scan};
     use crate::{direct, vocab::StyleId};
     use alloc::collections::BTreeSet;
     use alloc::vec::Vec;
@@ -886,7 +889,7 @@ mod domain {
     #[inline]
     pub(crate) fn value_expr(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Code> {
         let mut expr = b.expr;
-        for _ in 0..8 {
+        for _ in 0..if crate::COMPUTED_VALUES { 8 } else { 0 } {
             let Some(derive_id) = direct(&p.code_at(expr), Opcode::LoadDerive) else {
                 break;
             };
@@ -913,6 +916,16 @@ mod domain {
         decode(code)
     }
 
+    /// Whether a choice may have the same value in each of its arms.
+    pub(super) fn one_result(b: &BindingsRow, allow_identical_arms: bool) -> bool {
+        allow_identical_arms
+            || crate::paint::rotates(b)
+            || b.is_style(StyleId::BackgroundImage)
+            || b.is_style(StyleId::PositionArea)
+            || b.is_style(StyleId::PressHaptic)
+            || b.is_style(StyleId::Filter)
+    }
+
     pub(crate) fn values<const SELECT: u32>(
         p: &Plan,
         b: &BindingsRow,
@@ -921,6 +934,9 @@ mod domain {
         strict_slots: bool,
         mut add: impl FnMut(Value) -> Option<()>,
     ) -> Option<()> {
+        if !crate::COMPUTED_VALUES {
+            return fixed::value(p, b, allow_identical_arms).and_then(add);
+        }
         let expr = value_expr(p, b)?;
         let slot = nested_slot.or_else(|| direct(&p.code_at(expr), Opcode::LoadSlot).map(SlotsId));
         let Some(slot) = slot else {
@@ -935,13 +951,7 @@ mod domain {
             let repeated_policy = b.kind == exact_plan::BindingKind::Style
                 && (b.id == StyleId::SafeArea as u16 && steps.len() > 1
                     || b.id == StyleId::Transition as u16);
-            let single = allow_identical_arms
-                || crate::paint::rotates(b)
-                || b.is_style(StyleId::BackgroundImage)
-                || b.is_style(StyleId::PositionArea)
-                || b.is_style(StyleId::PressHaptic)
-                || b.is_style(StyleId::Filter);
-            if values.len() < 2 && !single && !repeated_policy {
+            if values.len() < 2 && !one_result(b, allow_identical_arms) && !repeated_policy {
                 return None;
             }
             return values.into_iter().try_for_each(add);

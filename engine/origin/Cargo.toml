@@ -54,54 +54,6 @@ contract-types = { path = "../../contract/types" }
 contract-analyze = { path = "../../contract/analyze" }
 contract-lower = { path = "../../contract/lower" }
 
-[[example]]
-name = "notebook-origin-host"
-path = "tests/fixtures/notebook_origin_host.rs"
-
-[[example]]
-name = "notebook-projected-host"
-path = "tests/fixtures/notebook_projected_host.rs"
-
-[[example]]
-name = "notebook-origin-styled-host"
-path = "tests/fixtures/notebook_origin_styled_host.rs"
-
-[[example]]
-name = "notebook-origin-styled-seed"
-path = "tests/fixtures/notebook_origin_styled_seed.rs"
-
-[[example]]
-name = "notebook-memory-styled-host"
-path = "tests/fixtures/notebook_memory_styled_host.rs"
-
-[[example]]
-name = "notebook-origin-session"
-path = "tests/fixtures/notebook_origin_session.rs"
-
-[[example]]
-name = "notebook-origin-session-seed"
-path = "tests/fixtures/notebook_origin_session_seed.rs"
-
-[[example]]
-name = "hello-session-host"
-path = "tests/fixtures/hello_session_host.rs"
-
-[[example]]
-name = "hello-session-reply-seed"
-path = "tests/fixtures/hello_session_reply_seed.rs"
-
-[[example]]
-name = "flat-served-host"
-path = "tests/fixtures/flat_served_host.rs"
-
-[[example]]
-name = "mapped-served-host"
-path = "tests/fixtures/mapped_served_host.rs"
-
-[[example]]
-name = "paged-served-host"
-path = "tests/fixtures/paged_served_host.rs"
-
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_event_streams)', 'cfg(exact_range_frames)', 'cfg(exact_no_system_spacing)', 'cfg(exact_wall_clock)', 'cfg(exact_page)', 'cfg(exact_account_display)', 'cfg(exact_frame_counts)', 'cfg(exact_app_calls)', 'cfg(exact_core_product)', 'cfg(exact_localized)', 'cfg(exact_canvas_draw)', 'cfg(exact_canvas_images)', 'cfg(exact_native)'] }
 

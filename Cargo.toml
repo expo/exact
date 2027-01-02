@@ -88,6 +88,7 @@ members = [
     "engine/core-regions",
     "engine/core-route",
     "engine/core-cost",
+    "engine/origin-cost",
     "engine/api/images",
     "engine/carrier",
     "engine/js-carrier",

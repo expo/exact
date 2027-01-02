@@ -33,6 +33,7 @@ exact_core_plan::Links {
         Err("unlinked Contract body; regenerate the evaluator links".into())
     } },
     opcodes: |_| true,
+// computed values
     product: Some(&exact_core_plan::Product { flex: false, grid: false, buttons: false, bound_edges: &[] }),
     clipboard: None,
     property_mask: 0,

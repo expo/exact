@@ -31,7 +31,8 @@ pub fn configure_button_content(style: &mut BoxStyle) -> Result<(), &'static str
 /// block-level one that neither floats nor is positioned. Every other container shrinks an
 /// automatic width itself, or stretches a button as it does any box.
 pub(crate) fn button_fits(style: &BoxStyle) -> bool {
-    style.leaf_sizing == LeafSizing::Button
+    BUTTON_BOXES
+        && style.leaf_sizing == LeafSizing::Button
         && matches!(
             style.display,
             Display::Block | Display::Flex | Display::Grid
@@ -44,7 +45,7 @@ pub(crate) fn button_fits(style: &BoxStyle) -> bool {
 /// Gives a button on a line that has no line itself the end of its content box as its baseline.
 /// Its other containers align it as any box without a line.
 pub(crate) fn add_baseline(style: &BoxStyle, button: &Fragment, lines: &mut Baselines) {
-    if style.leaf_sizing == LeafSizing::Button && *lines == Baselines::default() {
+    if BUTTON_BOXES && style.leaf_sizing == LeafSizing::Button && *lines == Baselines::default() {
         lines.last = Some(button.size.height - button.padding.bottom - button.border.bottom);
     }
 }
