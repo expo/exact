@@ -73,13 +73,13 @@ fn write_changed(path: &std::path::Path, bytes: &[u8]) {
 
 /// The switches that an app's build takes from its plan. The build scripts read the rest
 /// from the links.
-fn plan_cfgs(plan: &exact_plan::Plan) -> String {
+fn plan_cfgs(plan: &exact_plan::Plan) -> Vec<&'static str> {
     let selected = [
         (true, "exact_core_product"),
         (!plan.has_timer_delays(), "exact_literal_timers"),
         (
             !exact_core_plan::needs_system_spacing(plan),
-            "exact_no_system_spacing",
+            NO_SYSTEM_SPACING,
         ),
         (
             !exact_core_plan::lists::windows_sections(plan),
@@ -87,38 +87,133 @@ fn plan_cfgs(plan: &exact_plan::Plan) -> String {
         ),
     ];
     let flags = selected.iter().filter(|(on, _)| *on);
-    let flags: Vec<_> = flags.map(|(_, name)| format!("--cfg={name}")).collect();
-    flags.join("\x1f")
+    flags.map(|(_, name)| *name).collect()
+}
+
+const NO_SYSTEM_SPACING: &str = "exact_no_system_spacing";
+
+/// The folder of a set of switches, beside that of every other set.
+fn switch_folder(cfgs: &[&str]) -> String {
+    match cfgs {
+        [] => "no_switch".into(),
+        _ => cfgs.join("+"),
+    }
+}
+
+#[test]
+fn no_set_of_switches_builds_in_the_folder_that_holds_the_others() {
+    for cfgs in [&[][..], &[NO_SYSTEM_SPACING]] {
+        let folder = PathBuf::from(switch_folder(cfgs));
+        assert_eq!(folder.components().count(), 1, "{cfgs:?}");
+    }
+}
+
+/// A build with these switches in a target directory that only this set of switches uses.
+/// Another set in the same directory would build every crate again.
+fn cargo_with(cfgs: &[&str], package: &str) -> Command {
+    let flags: Vec<_> = cfgs.iter().map(|name| format!("--cfg={name}")).collect();
+    let mut cargo = Command::new(env!("CARGO"));
+    cargo
+        .env_remove("EXACT_CORE_LINKS")
+        .env_remove("EXACT_ORIGIN_CODE")
+        .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
+        .args(["rustc", "-p", package, "--target-dir"])
+        .arg(link_directory().join("target").join(switch_folder(cfgs)));
+    cargo
 }
 
 /// Build an example as an app's build does: the plan's links select the code of every crate
 /// (`EXACT_CORE_LINKS`). `exact-core-cost` compiles neither the compiler nor the link
 /// generator, which need every table.
+///
+/// The first request for a plan builds every example of that plan. A seed requested after
+/// another plan's product would build the crates that read the links again.
 fn selected_product(example: &str, links: &std::path::Path, plan: &[u8]) -> Arc<Map> {
-    let key = (example.to_owned(), plan.to_vec());
-    if let Some(map) = MAPS.lock().unwrap().get(&key) {
-        return map.clone();
+    let built = |name: &str| {
+        let key = (name.to_owned(), plan.to_vec());
+        MAPS.lock().unwrap().get(&key).cloned()
+    };
+    if let Some(map) = built(example) {
+        return map;
     }
-    let flags = plan_cfgs(&exact_plan::Plan::decode(plan).unwrap());
-    let mut cargo = Command::new(env!("CARGO"));
-    cargo
-        .env("EXACT_CORE_LINKS", links)
-        .env("CARGO_ENCODED_RUSTFLAGS", flags)
-        .env_remove("EXACT_ORIGIN_CODE")
-        .arg("rustc")
-        .args(["-p", "exact-core-cost", "--features", "link-map"])
-        .arg("--target-dir")
-        .arg(link_directory().join("target"));
-    let map = Arc::new(measured(cargo, &format!("cost_{example}"), plan).0);
-    MAPS.lock().unwrap().insert(key, map.clone());
-    map
+    let cfgs = plan_cfgs(&exact_plan::Plan::decode(plan).unwrap());
+    for name in of_one_plan(example) {
+        let mut cargo = cargo_with(&cfgs, "exact-core-cost");
+        cargo
+            .env("EXACT_CORE_LINKS", links)
+            .args(["--features", "link-map"]);
+        let map = measured(cargo, &format!("cost_{name}"), plan).0;
+        MAPS.lock()
+            .unwrap()
+            .insert((name, plan.to_vec()), Arc::new(map));
+    }
+    built(example).unwrap()
 }
 
-/// Measure an example of another package, built with the switches of this test.
-pub(super) fn measured_product_in(package: &str, example: &str, plan: &[u8]) -> (Map, u64) {
-    let mut cargo = Command::new(env!("CARGO"));
-    cargo.args(["rustc", "-p", package]);
-    measured(cargo, example, plan)
+/// The example, and the product and seeds that are built for the same plan.
+fn of_one_plan(example: &str) -> Vec<String> {
+    let directory = match example.trim_start_matches("seed_").starts_with("adapter_") {
+        true => "engine/core-products/examples",
+        false => "engine/core-link/examples",
+    };
+    let files = std::fs::read_dir(workspace().join(directory)).unwrap();
+    let names = files.filter_map(|file| file.unwrap().file_name().into_string().ok());
+    let names = names.filter_map(|file| file.strip_suffix(".rs").map(str::to_owned));
+    with_plan_of(example, &names.collect::<Vec<_>>())
+}
+
+/// The names that share the example's plan. A product has a plan of its own, and a seed has
+/// that of the product it is named after: `seed_state_clips` changes `product_state`, and
+/// `seed_adapter_hello_data` changes `adapter_hello`.
+fn with_plan_of(example: &str, names: &[String]) -> Vec<String> {
+    let product_of = |name: &str| {
+        let Some(seed) = name.strip_prefix("seed_") else {
+            return name.to_owned();
+        };
+        let changed = names.iter().filter(|product| {
+            let rest = seed.strip_prefix(product.trim_start_matches("product_"));
+            rest.is_some_and(|rest| rest.starts_with('_'))
+        });
+        let changed = changed.max_by_key(|product| product.len());
+        changed
+            .unwrap_or_else(|| panic!("{name} changes no product"))
+            .clone()
+    };
+    let product = product_of(example);
+    let same = names.iter().filter(|name| product_of(name) == product);
+    let mut same: Vec<_> = same.cloned().collect();
+    same.sort();
+    same
+}
+
+#[test]
+fn the_examples_of_a_plan_are_built_together() {
+    let style = ["product_style", "seed_style_session"];
+    assert_eq!(of_one_plan("product_style"), style);
+    assert_eq!(of_one_plan("seed_style_session"), style);
+    assert_eq!(of_one_plan("adapter_list"), ["adapter_list"]);
+    assert!(of_one_plan("seed_adapter_hello_data").contains(&"adapter_hello".into()));
+    // Two plans whose names begin with the same word.
+    let names = [
+        "adapter_block",
+        "adapter_block_option",
+        "seed_adapter_block_option_list",
+    ];
+    let names = names.map(str::to_owned);
+    assert_eq!(with_plan_of("adapter_block", &names), names[..1]);
+    assert_eq!(with_plan_of("adapter_block_option", &names), names[1..]);
+}
+
+/// Build a host as an app's build makes the session archive of a collection, which reads
+/// its plan when it starts: the plan selects the archive's readers (`EXACT_ORIGIN_CODE`) and
+/// switches. `exact-origin-cost` compiles no compiler.
+pub(super) fn archive_host(example: &str, plan: &exact_plan::Plan, envelope: &[u8]) -> (Map, u64) {
+    let fixed = !exact_core_plan::needs_system_spacing(plan);
+    let cfgs = [NO_SYSTEM_SPACING];
+    let mut cargo = cargo_with(&cfgs[..usize::from(fixed)], "exact-origin-cost");
+    let code = exact_core_link::archive_code(plan);
+    cargo.env("EXACT_ORIGIN_CODE", code.to_string());
+    measured(cargo, example, envelope)
 }
 
 /// The directory of the maps, in the target directory of this test.
