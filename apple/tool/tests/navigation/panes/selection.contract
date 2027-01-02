@@ -10,29 +10,46 @@ component App:
   view:
     main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
       outlet
+      column id="help" popover="auto" width="14rem" height=100:
+        button "Close help" popovertarget="help" popovertargetaction="hide"
 
 component Library:
+  state count = 0
+  action add:
+    count = count + 1
   action compose:
     nav = push(nav, "/compose")
   view:
     column navigationScroll="decks" height="100%":
-      list id="decks" listStyle="sidebar" flex=1 min-height=0:
+      list id="decks" testId="list" listStyle="sidebar" -exact-scroll-content-inset="42px 0px 24px" flex=1 min-height=0:
         section:
           header:
             text "Decks"
           link "Birds" id="deck-birds" href="/deck/birds"
           link "Trees" id="deck-trees" href="/deck/trees"
         section:
+          link "Usage Stats" id="stats" href=path("compose")
           button "New Deck" press=compose
+          button "Help" popovertarget="help"
+          button "Share" commandfor="share" command="show-modal"
+          button `Add ${count}` press=add
+        section:
+          for i in range(50) key=i:
+            link `Collection ${i}` href=path("deck", `${i}`)
+      dialog id="share" role="alertdialog" aria-label="Share":
+        button "Mail" press=add commandfor="share" command="close"
 
 component NoDeck:
   view:
     text "Choose a deck"
 
 component Deck(name: string):
+  action jump:
+    nav = replace(nav, "/deck/trees")
   view:
-    column:
+    column navigationSource="stats":
       text name
+      button "Select Trees" press=jump
       link "Cards" href=path("cards", name, q="owl")
 
 component Cards(name: string, q: string):

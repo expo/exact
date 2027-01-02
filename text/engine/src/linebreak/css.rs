@@ -290,6 +290,38 @@ async fn restore_breaks(
                 }
             }
         }
+        // The paragraph's last spaces are removed, and a place before them ends it too.
+        if both && b.kind == BreakKind::End && both_sides.is_none() {
+            let mut word = at;
+            while word > 0
+                && visible.cells[word - 1].ch() == ' '
+                && crate::whitespace::collapses(styles[visible.style(word - 1)].white_space)
+            {
+                charge!(work);
+                word -= 1;
+            }
+            if 0 < word && word < at {
+                let byte = original[word - 1] + visible.cells[word - 1].ch().len_utf8();
+                let config = CssLineBreakConfig::at(visible, word - 1, styles);
+                let place = flow
+                    .cells
+                    .get(flow.index(byte))
+                    .is_some_and(|c| c.is_place());
+                // `line-break: anywhere` already breaks before the spaces.
+                let earlier = restored.breaks.last().is_some_and(|last| last.byte >= byte);
+                if place
+                    && !earlier
+                    && !visible.cells[word - 1].is_forced_break()
+                    && wraps(config.white_space)
+                {
+                    both_sides = Some(CssBreak {
+                        byte,
+                        kind: BreakKind::Soft,
+                        ..b
+                    });
+                }
+            }
+        }
         // A closing edge can split a group between two emergency breaks.
         let inner = before_last.filter(|split| split.byte < b.byte);
         for mut next in [both_sides, inner, Some(b)].into_iter().flatten() {
@@ -497,7 +529,7 @@ async fn breaks_in_flow(
             WhiteSpace::BreakSpaces
                 if previous.is_atomic() && place.is_none() && wraps(left.white_space) =>
             {
-                return Some(BreakKind::Soft)
+                return Some(BreakKind::Soft);
             }
             WhiteSpace::BreakSpaces if !prior_space => {
                 return right.emergency().then_some(BreakKind::Emergency);

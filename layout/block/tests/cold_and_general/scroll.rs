@@ -255,3 +255,24 @@ fn a_grid_without_room_for_scrollbars_scrolls_as_a_hidden_one() {
         }
     }
 }
+
+/// The limits of this grid are smaller than its scrollbars, and its padding holds a percentage of a
+/// width that is known late. Chromium and Firefox give it different sizes.
+#[test]
+fn a_grid_smaller_than_its_scrollbars_has_no_negative_height() {
+    let mut grid = style(Display::Grid);
+    grid.overflow = [Overflow::Scroll; 2];
+    (grid.scrollbar_gutter.right, grid.scrollbar_gutter.bottom) = (units(12), units(12));
+    grid.max_size = [px(6.); 2];
+    grid.padding[1] = calculations(&mut CalcTable::default())[0];
+    grid.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    let around = node(
+        style(Display::Grid),
+        vec![node(grid, vec![text(style(Display::Block))])],
+    );
+    let page = node(style(Display::Flex), vec![around]);
+    for layout in LAYOUTS {
+        let boxes = boxes(&layout(&page));
+        assert!(boxes.iter().all(|b| b[2] >= 0. && b[3] >= 0.), "{boxes:?}");
+    }
+}

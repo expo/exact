@@ -88,8 +88,10 @@ mod kept_pictures;
 mod keyframes;
 mod known_values;
 pub(crate) mod leaf_updates;
+mod leave;
 mod leaving;
 mod list_maximum;
+mod live_page;
 mod live_reads;
 mod live_replies;
 pub(crate) mod lowering;
@@ -706,6 +708,12 @@ fn prepare_inner(
             });
         }
     }
+    // A check publishes no plan, so it needs the bytes only for the digest.
+    let encoded_plan = if census.check_only {
+        Vec::new()
+    } else {
+        encoded_plan
+    };
     finish_edit(
         comparing,
         "plan admission and input digest",
@@ -810,8 +818,9 @@ fn prepare_inner(
             Default::default(),
         )
     };
+    let mut variants = head::Variants::default();
     if let Some(table) = route_table.as_mut().filter(|_| routed) {
-        head::populate_cold_urls(&plan, manifest, &mut routes, &shells, table)
+        head::populate_cold_urls(&plan, manifest, &mut routes, &shells, table, &mut variants)
             .map_err(|(code, why, fix)| refusal(code, why, fix))?;
     }
     if let Some(snapshot) = &snapshot {
@@ -985,7 +994,11 @@ fn prepare_inner(
         census.inspector = options.development.then(mutation::Inspector::unread);
         census.activation_cache = cache.then(activation_cache::SharedActivationCache::for_check);
     }
+    if !standalone || snapshot.is_some() || map.language_documents() || census.uniform.is_some() {
+        variants = Default::default();
+    }
     let shared = route_documents::Shared {
+        variants: &variants,
         options,
         map,
         app,
@@ -1374,21 +1387,10 @@ fn prepare_inner(
         })
         .transpose()?;
     let head_policies = if head_policy && !census.edit_only && !uses_sdui {
-        let docs = document_files
-            .iter()
-            .filter(|file| {
-                !needs_reader_policy
-                    && !census
-                        .regions
-                        .as_ref()
-                        .is_some_and(|r| r["policies"].get(*file).is_some())
-            })
-            .cloned()
-            .chain(
-                (!document_files.contains("404.html") && files.contains_key("404.html"))
-                    .then(|| "404.html".into()),
-            )
-            .collect::<Vec<_>>();
+        let regions = census.regions.as_ref().map(|regions| &regions["policies"]);
+        let own =
+            |file: &str| needs_reader_policy || regions.is_some_and(|r| r.get(file).is_some());
+        let docs = chunk_api::without_policy(&document_files, &files, own);
         // The host recognizes head directives by head_policies or web_previews.
         if docs.is_empty() && deployment.is_some() {
             None

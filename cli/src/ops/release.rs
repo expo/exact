@@ -4,6 +4,8 @@
 use exact_android_tool::windows_host as android;
 #[cfg(any(unix, test))]
 mod build_log;
+#[cfg(unix)]
+pub(super) mod channel;
 mod expressions;
 mod installed;
 mod mac_push;
@@ -725,6 +727,9 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
     let request = input.as_ref();
     if let Err(reason) = sign::check_inputs(request) {
         return usage(reason);
+    }
+    if let Some(refusal) = super::check::refused_jobs(request, false) {
+        return refusal;
     }
     let host_str = request.host.unwrap_or("web");
     if request.flag("request-server") {

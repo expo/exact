@@ -1,4 +1,6 @@
-pub use crate::build::sharing::{share_files_required, share_html_required};
+pub use crate::build::sharing::{
+    share_files_required, share_html_required, share_preview_required,
+};
 use crate::Result;
 pub use exact_apple_stamp::classify::uses_any_prop as native_property;
 use exact_apple_stamp::classify::{self, container_nodes, has_heading};

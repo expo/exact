@@ -22,8 +22,8 @@ nothing.
 | `openURL` | Yes | Yes | Standalone only | Yes | [Not with every window](../docs/site/pages/platforms/linux.md#show-a-page-in-an-iframe) | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | Yes |
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
-| `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with an account collection | [Not with every window](#copy-text) | Yes |
-| [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with an account collection | No | No |
+| `copyText` | Yes | Not with a local `collection`, a canvas drawer or `worlds` | Yes | Not with an account collection | [Not with every window](#copy-text) | Yes |
+| [`copyImage`](#copy-a-picture) | No | Not with a `collection`, a canvas drawer or `worlds` | No | Not with an account collection | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -96,9 +96,11 @@ refuses a field it does not provide.
 [`exactPage()`](#page-fields) has limits in some native apps. An iOS app with a
 [collection](../docs/site/pages/data.md#check-which-hosts-run-it) that works
 without sign-in can read only `platform`. `exact check linux` refuses
-`exactPage()` in an app with a collection, an account, `@exact/notifications`,
-`host.linux.drawing`, live activities, signed updates, server regions or a
-game.
+`exactPage()` in an app with a collection, an account, `host.linux.drawing`,
+live activities, server regions or a game. It also refuses `exactPage()` in an
+app with signed updates unless the app uses `nextLaunch` mode and either has
+[`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux) or calls
+[compiled app code](../docs/site/pages/compiled-app-code.md).
 
 For browser behavior, see [Read the browser clock and color
 scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
@@ -710,8 +712,14 @@ component App:
 In this example both elements must be on screen. On iOS and macOS, a column can be the
 picture or the preview even without a background. The report includes its
 12 points of transparent padding. The Share button sits outside the report,
-so it stays out of the picture. The web, Android and Windows refuse `preview=` in
-a call that can run there.
+so it stays out of the picture. The web ignores `preview=` and still refuses pictures
+in `files=`. Android and Windows refuse `preview=` in a call that can run there.
+
+On iOS, macOS and Android the title suggests a filename for each captured PNG,
+including a template on iOS and macOS. For example, the report above goes to the receiver as `Weekly report.png`
+if it accepts the suggestion. Exact removes path separators and unsafe characters,
+limits the name to fit a filename and numbers additional pictures from 2.
+On iOS and macOS the preview keeps the original title even when you omit `preview=`.
 
 In a standalone iOS or macOS app without a collection, either ID can name a
 [`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-a-file-or-a-picture-of-an-element)
@@ -812,7 +820,7 @@ refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
 On iOS, macOS, Windows and the web, declare `mutation outcome as shape string` and
-write `send outcome = share(url=link)` in the action. Leave out `preview=`.
+write `send outcome = share(url=link)` in the action. You can include `preview=` on iOS, macOS and the web.
 On iOS and macOS the activity or service reports `"completed"` or
 `"cancelled"`. [Windows](../docs/site/pages/platforms/windows.md#share-text-a-link-or-a-file)
 also gives `"handoff"` when the chosen app does not say how it ended. On the [web](../web/DATA.md#read-how-a-share-ended) the
@@ -930,17 +938,26 @@ You can also import `writeText` or `writeHtml` from the
 send `writeHtml` to a string mutation and check `failed` on that mutation.
 Clipboard reads are unavailable on account pages.
 
-iOS refuses `copyText` with
-`worlds` or a `canvas` drawer, and macOS refuses it with an
-account collection. On Linux, an app that uses `copyText` can have
-plain views, text fields, HTTP requests, context menus, a status item,
-`local/*` modules, [live Rust queries](https://exact.expo.dev/docs/learn/rust-data),
-reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
-`collection`. With `app.ts` it can have no HTTP
-requests or remote images. It can also have a `collection`, but then no HTTP
-requests of its own, remote images or `local/*` modules. `exact check linux`
-refuses `copyText` beside motion, live activities, signed updates and games,
-and `exactPage()` and `openWindow` in an app with a `collection`.
+iOS refuses `copyText` with a local `collection`, `worlds` or a `canvas`
+drawer, and macOS refuses it with an account collection.
+
+On Linux, an app that uses `copyText` can have plain views, text fields, HTTP
+requests, context menus, a status item, `local/*` modules,
+[live Rust queries](https://exact.expo.dev/docs/learn/rust-data), reminders and
+`app.ts`. With Rust queries it can have no reminders, `app.ts` or `collection`.
+
+On Linux, an app that uses `copyText` with reminders, `app.ts` or a
+`collection` can show no remote images. It can send HTTP requests declared in
+Contract only if it has a collection that
+[belongs to an account](../docs/site/pages/sign-in.md#requests-of-a-linux-app-with-sign-in).
+Without an account, its `app.ts` can send requests of its own if the app uses
+[`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux). With a
+`collection` it can have no `local/*` modules.
+
+`exact check linux` refuses `copyText` beside live activities, signed updates
+and games. Beside `copyText`, it refuses `exactPage()` in an app with a
+`collection`, and `openWindow` if that collection belongs to an account or if
+a route has a [`when` guard](../docs/site/pages/sign-in.md#show-screens-only-to-signed-in-people).
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
@@ -970,8 +987,8 @@ To copy an image file on any of the six hosts, use
 On iOS and macOS, `copyImage("#chart")` copies the same picture as
 `share(files=["#chart"])` without opening the share sheet. Add
 `"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
-On macOS, use a local collection or omit collections. On iOS, omit
-collections, `worlds` and `canvas` drawers.
+On macOS, omit account collections. On iOS, omit collections, `worlds` and
+`canvas` drawers.
 
 ```contract
 component App:

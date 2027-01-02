@@ -5,8 +5,9 @@ use super::*;
 /// The function that knows the block's rows.
 const BLOCK: &[&str] = &["exact_core_plan", "code", "guard_call"];
 
-/// The engine's Hello has no guard and holds no byte of the block. The style product with
-/// the block selected, whose plan has no guard that calls, is refused by the block's name.
+/// The engine's Hello has no guard and holds no byte of the block. The carried product with
+/// the block selected, whose plan computes a value but has no guard that calls, is refused by
+/// the block's name.
 #[test]
 #[ignore = "links release products and reads their maps"]
 fn the_guards_block_is_held_only_where_it_is_selected() {
@@ -37,13 +38,17 @@ fn the_guards_block_is_held_only_where_it_is_selected() {
             );
         }
     }
-    let style = PRODUCTS.iter().find(|p| p.name == "style").unwrap();
-    let seeded = product("seed_style_guards", &plan(style.contract).encode());
+    // A button is laid out as HTML's only where the plan has one with a box.
+    let button = &["exact_layout_block", "button"];
+    assert_eq!(guarded.family(button), 0, "panel has no button");
+    assert_ne!(list.family(button), 0, "list lacks its button's layout");
+    let carried = PRODUCTS.iter().find(|p| p.name == "carried").unwrap();
+    let seeded = product("seed_carried_guards", &plan(carried.contract).encode());
     println!(
-        "seeded style: {} B of the guards block",
+        "seeded carried: {} B of the guards block",
         seeded.family(BLOCK)
     );
-    let refused = refusals("style", &seeded);
-    let held = "style holds exact_core_plan::code::guard_call ";
+    let refused = refusals("carried", &seeded);
+    let held = "carried holds exact_core_plan::code::guard_call ";
     assert!(refused.iter().any(|r| r.starts_with(held)), "{refused:#?}");
 }
