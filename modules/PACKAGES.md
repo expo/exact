@@ -166,7 +166,7 @@ Check each package's entry for browser requirements.
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
-| [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
+| [`@exact/translation`](#exacttranslation) | Show the system translation panel or translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, sets of names such as
@@ -247,9 +247,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
-| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng`, `writeText` and `writeUrl` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage`, `writePng`, `writeText` and `writeUrl` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng`, `writeText` and `writeUrl` |
 | Linux | `scheduleLocal`, `cancelLocal`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Windows | `scheduleLocal` and `cancelLocal` |
 
@@ -257,12 +257,17 @@ An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
 `getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
-`app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
-Android, macOS, Linux and Windows, call `writeText` in Contract. On Linux and
-Windows, set the number on the icon in Contract. On iOS and macOS, start an audio recording
-there. Ask for permission to notify in Contract too: `scheduleLocal` with
-`requestPermission: true` needs a press. `tapUrl`, `at`, `daily`, `actions`,
-`sensitive`, `expiresIn` and `localOnly` are Contract options.
+`app.ts` reports `contract-module-kind`. Views also stay in Contract. On Linux and
+Windows, call `writeText` in Contract because the host handles plain text
+as a foreground command. Set the number on the icon in Contract on those
+hosts too. On iOS and macOS, start an audio recording from a Contract action.
+Ask for permission to notify from a press.
+
+`app.ts` and [compiled code](../docs/site/pages/rust.md) take the same
+package options. Pass `tapUrl`, `actions` and either `at` or `daily` to
+[`scheduleLocal`](#exactnotifications). For clipboard writes, choose
+[`sensitive`, `expiresIn` and `localOnly`](#exactclipboard) according to
+the protections the host can provide.
 
 If a platform refuses one of a package's operations in `app.ts`, import the
 others by name. `exact check` refuses `const m = media` after
@@ -1554,7 +1559,8 @@ background when the picture finishes loading or the clipboard has changed.
 On Android, it fails if the app is in the background when the picture
 finishes loading. On Linux, it fails if the app's window is not active.
 
-A Windows Rust module can copy a capture from memory. List `local/snip`
+For shared Rust operations use a [compiled provider](AUTHORING.md#write-a-provider-in-rust).
+The Windows adapter also has a helper to copy a capture from memory. List `local/snip`
 under `packages` and `clipboard.write` under `grants` in `app.json`.
 In `modules/snip/module.contract`, ask for the grant.
 
@@ -1707,16 +1713,15 @@ window.
 
 #### Keep a copy short or private
 
-On Windows, call `writeText` and `writeHtml` without options. The compiler
-refuses `sensitive`, `localOnly` and `expiresIn`. Only copy content that may
-stay in clipboard history.
+A sensitive mark advises the system to conceal a copy. On the web, Linux
+and Windows, a host without that mark still copies. Use `expiresIn` or
+`localOnly=true` only where the system can honor it. An unsupported
+request fails before writing to the clipboard.
 
-On the other hosts, `writeText` and `writeHtml` take three options.
-
-| Option | iOS | macOS | Android | Linux and the web |
+| Option | iOS | macOS | Android | Linux, Windows and the web |
 |---|---|---|---|---|
 | `expiresIn: number?` | The system removes the copy after this many milliseconds | Refused | Refused | Refused |
-| `localOnly: boolean?` | The copy stays off the person's other devices | The same | No effect | No effect |
+| `localOnly: boolean?` | The copy stays off the person's other devices | The same | Local by default | Refused |
 | `sensitive: boolean?` | The copy stays on this device | Marks the copy as concealed for clipboard managers | The system hides the content in its preview | No effect |
 
 `exact check` refuses an option where the table says so. Use
@@ -3646,7 +3651,7 @@ what Windows needs and what a click does after the app ends.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (not on the web), `actions: ReminderAction[]` (iOS, macOS, Linux and Windows), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (not on the web), `actions: ReminderAction[]` (iOS, macOS, Linux, Windows and Android from app code), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android, Linux and Windows) | none | `notifications.deliver` |
 | `notificationStatus` | none | `NotificationStatus` | `notifications.deliver` |
 | `requestNotificationPermission` | none | `NotificationStatus` | `notifications.deliver` |
@@ -4049,7 +4054,13 @@ a built Windows app, a reply can open the app after it ends. Use
 field, write `placeholder=none` and `textInputButtonTitle=none`. A submit
 title needs a field and cannot be blank. Omit `at`, `daily` and `tapUrl` when adding buttons.
 `actions=none`, `actions=[]` and `actions=some([])` leave the reminder without buttons.
-Android and the web do not accept local reminder buttons.
+
+In `app.ts` and compiled code on iOS and Android, a scheduled reminder
+can have both a destination and buttons. Bind `notificationclick` on the
+root component to receive the action ID. The [Rust example](packages/notifications/tests/compiled/app.rs)
+sets a daily reminder. Android buttons open the activity with an immutable
+intent, so open a page to collect text. The web provider cannot receive
+button responses or guarantee an alarm after the page closes.
 
 A button on Linux has no text field, so `exact check` refuses a
 `placeholder` there. Open a page with a field from the button instead.
@@ -5384,13 +5395,23 @@ with Apple in this session and `"not-found"` for an unknown user.
 
 ### `@exact/translation`
 
-Translate a sentence inline on iOS 26 and macOS 26 or later. Use a
-standalone app without collections. On iOS, leave out Canvas drawers in
-`data/` too. Add `"packages": ["@exact/translation"]` in `app.json`.
+Use a standalone app without collections. On iOS, leave out Canvas drawers
+and worlds too. Add `"packages": ["@exact/translation"]` in `app.json`.
+
+For the system panel alone, set `host.ios.minimumOS` to `"17.4"` or later
+or `host.macos.minimumOS` to `"14.4"` or later. Import `presentTranslation`
+and declare `mutation shown as shape bool`. From a press, call
+`send shown = presentTranslation(text=sentence, element="original")` beside
+`text sentence id="original"`. Omit `element` to use the presenting view.
+The call returns true on dismissal or false if the named element is missing
+or out of sight. A second presentation in the same window gets `busy`.
+
+The three offline operations need iOS 26 or macOS 26 or later.
 Pass both languages as BCP 47 tags.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
+| `presentTranslation` | `text: string`, optional `element: string` | `bool` | none |
 | `translationStatus` | `source: string`, `target: string` | `string` | none |
 | `prepareTranslation` | `source: string`, `target: string` | `string` | none |
 | `translate` | `source: string`, `target: string`, `text: string`, `id: string` | `TranslatedText` | none |

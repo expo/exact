@@ -797,8 +797,6 @@ pub struct AppleProvider {
     pub picked_files: bool,
     pub directory: PathBuf,
     pub sources: Vec<PathBuf>,
-    /// What a provider written in Rust builds from. It has no Swift sources.
-    pub library: BTreeSet<PathBuf>,
     pub implementations: BTreeMap<String, String>,
 }
 
@@ -842,7 +840,7 @@ pub fn apple_provider(
 ) -> Result<AppleProvider, AppleAccessError> {
     let mut recording = matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == media::PACKAGE_ID;
-    let (schema, folder, mut sources) = if recording {
+    let (schema, folder, sources) = if recording {
         let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let playback = schema.slice(media::PLAYBACK).is_some();
@@ -984,13 +982,22 @@ pub fn apple_provider(
     } else if matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == translation::PACKAGE_ID
     {
-        let schema = linked_slice(
+        let mut schema = linked_slice(
             plan,
             id,
             translation::schema(),
             translation::CALLS,
             include_bytes!("../../../registry/declarations/translation.json"),
         )?;
+        if translation::panel_only(&schema) {
+            for support in &mut schema.providers[0].targets {
+                support.min_os = match support.target {
+                    Target::Ios => Some("17.4".into()),
+                    Target::Macos => Some("14.4".into()),
+                    _ => None,
+                };
+            }
+        }
         let folder = root.join("modules/packages/translation");
         let sources = schema
             .slices
@@ -1018,7 +1025,7 @@ pub fn apple_provider(
             include_bytes!("../../../registry/declarations/notifications.json"),
         )?;
         let folder = root.join("modules/packages/notifications/swift");
-        let actions = reminds_with(plan, REMINDER_ACTIONS);
+        let actions = reminder_may_use(plan, REMINDER_ACTIONS);
         if !actions {
             omit_reminder_actions(&mut schema);
         }
@@ -1029,7 +1036,11 @@ pub fn apple_provider(
             vec![folder.join("PushOnly.swift")]
         };
         if actions {
-            sources.push(folder.join("NotificationActions.swift"));
+            sources.push(folder.join(if notification_clicks(plan) {
+                "NotificationActions.swift"
+            } else {
+                "RefuseActions.swift"
+            }));
         }
         if hears_reminders(plan).is_some() {
             sources.push(folder.join("ReminderShows.swift"));
@@ -1136,7 +1147,14 @@ pub fn apple_provider(
         .iter()
         .flat_map(|s| s.grants.iter().cloned())
         .collect();
-    if target == Target::Macos {
+    let panel = translation::panel_only(&schema);
+    if target == Target::Macos || (target == Target::Ios && panel) {
+        let host = target.as_str();
+        let (platform, default) = if target == Target::Macos {
+            ("macOS", "14.0")
+        } else {
+            ("iOS", "17.0")
+        };
         let version = |s: &str| {
             let mut parts = s.split('.').map(|n| n.parse::<u32>().unwrap_or_default());
             [(); 3].map(|_| parts.next().unwrap_or_default())
@@ -1147,9 +1165,10 @@ pub fn apple_provider(
             }
             if let Some(required) = &support.min_os {
                 let manifest = release::read_manifest(app)?;
-                if let Some(os) = manifest["host"]["macos"]["minimumOS"].as_str() {
+                let minimum = manifest["host"][host]["minimumOS"].as_str();
+                if let Some(os) = minimum.or(panel.then_some(default)) {
                     if version(os) < version(required) {
-                        return Err(format!("{} requires macOS {required} or later. Raise host.macos.minimumOS from {os} to {required} or remove the import.", schema.package_id).into());
+                        return Err(format!("{} requires {platform} {required} or later. Raise host.{host}.minimumOS from {os} to {required} or remove the import.", schema.package_id).into());
                     }
                 }
             }
@@ -1207,11 +1226,6 @@ pub fn apple_provider(
             );
         }
     }
-    let mut library = BTreeSet::new();
-    if rust::selected(&schema, target) {
-        library = rust::inputs(&folder)?;
-        sources.clear();
-    }
     let picked_files = matches!(
         schema.package_id.as_str(),
         photos::PACKAGE_ID | vision::PACKAGE_ID
@@ -1226,6 +1240,5 @@ pub fn apple_provider(
         picked_files,
         directory: folder.join(target.as_str()),
         sources,
-        library,
     })
 }

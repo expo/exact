@@ -151,7 +151,7 @@ pub(crate) fn prepare_for(
     census.development = options.development;
     let mut local = None;
     let mut local_map = None;
-    let mut original = None;
+    let mut original = census.omitted.take();
     let mut kept = 0;
     let (source, installed, layout_warnings) = if let Some((source, installed)) = checked {
         (source, installed, Vec::new())
@@ -196,7 +196,11 @@ pub(crate) fn prepare_for(
     let full = original.as_deref().or_else(|| source.1.unpruned());
     let large = !census.unpublished && census.large_plan(full.unwrap_or(source).0.nodes.len());
     #[cfg(test)]
-    let record = |step| census.publication_work.preparation.borrow_mut().push(step);
+    let record = |step| {
+        let work = &census.publication_work;
+        let held = work.omitted.strong_count() > 0;
+        work.preparation.borrow_mut().push((step, held));
+    };
     let release = || {
         if large {
             exact_op::memory::release();
@@ -210,8 +214,15 @@ pub(crate) fn prepare_for(
         let outer_fit = census.embed.is_some();
         let jobs = census.jobs.clone();
         let assets = census.asset_cache.clone();
+        // Each pass resolves its own imports. The checked bundle key includes the browser
+        // condition, declarations and exports, so equal requirements need only one build.
+        let (site, bundle) = (&mut census.dev_site, &mut census.app_bundle);
         let mut check = |unpruned, findings: Option<Findings>| {
             let mut census = census::Census::default();
+            census.dev_site = site.take();
+            if census.dev_site.is_some() {
+                census.app_bundle = bundle.take();
+            }
             census.check_only = true;
             census.unpublished = true;
             census.dev_previews = true;
@@ -232,6 +243,10 @@ pub(crate) fn prepare_for(
                 None,
                 &mut lookup,
             );
+            *site = census.dev_site.take();
+            if site.is_some() {
+                *bundle = census.app_bundle.take();
+            }
             (checked.map(drop), census)
         };
         // Only slots and derives owned by an arm can move on a second check.
@@ -266,7 +281,7 @@ pub(crate) fn prepare_for(
                         ("whole", usize::from(whole)),
                     ]
                 });
-            let again = Findings::again(documents, whole, passed);
+            let again = Findings::again(jobs.progress, documents, whole, passed);
             let cleared = check(&lifted, Some(again)).0.is_ok();
             rechecking.end(|| [("cleared", usize::from(cleared))]);
             if !cleared {
@@ -310,7 +325,18 @@ pub(crate) fn prepare_for(
             admission::auth::lower(&mut plan, &manifest.json);
             let auth = contract::web_auth(&manifest.json).ok().flatten();
             let streams = map.event_streams().into_iter().flatten();
-            let streams = streams.map(|(name, _)| name.to_string()).collect();
+            let mut streams: Vec<_> = streams.map(|(name, _)| name.to_string()).collect();
+            if let Ok(compiled) = map.compiled_streams("wasm32-unknown-unknown") {
+                streams.extend(
+                    plan.resources
+                        .iter()
+                        .filter(|r| compiled.contains(plan.str(r.source)))
+                        .map(|r| plan.str(r.name).to_owned()),
+                );
+                if map.imports_module_stream() {
+                    streams.extend(compiled.into_iter().filter(|name| name.contains('/')));
+                }
+            }
             (Box::new(plan), auth, streams, map.module_aliases().to_vec())
         });
     }
@@ -330,11 +356,13 @@ fn prepare_plan(
 ) -> Result<Prepared, Vec<Diagnostic>> {
     let check_only = census.check_only;
     let progress = census.jobs.progress;
+    let omitted = census.unpublished;
     let begin = || {
         contract_syntax::progress::phase_for(progress, "web_prepare", || {
             [
                 ("nodes", source.0.nodes.len()),
                 ("check_only", usize::from(check_only)),
+                ("omitted_arms", usize::from(omitted)),
             ]
         })
     };

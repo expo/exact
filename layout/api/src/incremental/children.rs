@@ -61,6 +61,10 @@ impl<M: Marks + ?Sized> Marked<M> {
 /// chunk of the list, which may be the write that copies it, counting as five.
 const OVERLAYS: usize = 256;
 
+/// The fewest children of a box that an edit lays out from those it saved. The fast path looks at
+/// all of them again, which is cheaper for fewer.
+pub(crate) const RESUMED: usize = 5;
+
 /// How many rows a scroll container of another height keeps, at a unit for each chunk of them.
 const RESIZED_ROWS: usize = CHUNK_SIZE * 64;
 
@@ -368,7 +372,7 @@ impl crate::job::JobState {
         if obs.accepted() != Some(mark.fragment)
             || obs.run_serial != mark.serial
             || obs.held.below()
-            || replacement.is_some_and(|(live, _)| *live != mark.fragment)
+            || replacement.is_some_and(|(live, ..)| *live != mark.fragment)
             || mark.first != usize::MAX
             || !mark.overlays.is_empty()
             || tree.children(node).len() > RESIZED_ROWS
@@ -1435,14 +1439,16 @@ impl LayoutJob {
         }
     }
 
-    /// The first measured leaf adds the available block size to each ancestor's
-    /// canonical space. Recover the full offer from the nearest unchanged parent.
-    pub(crate) fn changed_leaf_membership(&mut self, mut child: NodeKey, added: bool) {
+    /// `child` became a measured leaf or is none any more, or began or ceased to follow the height
+    /// it is offered (`follows_offer`, before and now). The first leaf that does adds that height
+    /// to each ancestor's canonical space. Recover the full offer from the nearest unchanged parent.
+    pub(crate) fn changed_leaf_membership(&mut self, mut child: NodeKey, follows_offer: [bool; 2]) {
+        let [before, now] = follows_offer;
         while let Some(p) = self.tree.parent(child) {
             self.child_changed(child);
             self.touch_local_with_undo(p);
             self.state.txn.mark_dirty(p);
-            if self.tree.deps(p).available_block != u32::from(added) {
+            if before == now || self.tree.deps(p).available_block != u32::from(now) {
                 break;
             }
             child = p;

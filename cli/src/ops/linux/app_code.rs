@@ -15,7 +15,6 @@ pub(super) fn copy_libraries(
     surfaces: bool,
     app_code: bool,
 ) -> std::io::Result<()> {
-    use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
     for file in fs::read_dir(dir)? {
         let file = file?;
         let name = file.file_name();
@@ -26,7 +25,7 @@ pub(super) fn copy_libraries(
             && text.ends_with(".so")
             && text != api::app_code::FILE
             && file.file_type()?.is_file();
-        if runtime || text.starts_with(MODULE) {
+        if runtime {
             fs::copy(dir.join(&name), lib.join(&name))?;
         }
     }
@@ -50,7 +49,11 @@ pub(super) fn collection_inputs(
     let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
         .with_services(code.service_names());
     let module = if script {
-        let direct = crate::ops::stage::direct_surface(root, code.uses_direct)?;
+        let direct = crate::ops::stage::direct_surface(
+            exact_library_build::Host::Linux,
+            root,
+            code.uses_direct,
+        )?;
         Some(super::compile_script_with_direct(
             exact_js_ts_build::calls::compile_with_direct,
             map,
@@ -199,7 +202,7 @@ pub(super) fn app_code_host(
                     if app_http {
                         f.push("app-http");
                     }
-                    if provider == api::Provider::OriginScriptActor {
+                    if provider.still() == api::Provider::OriginScriptActor {
                         f.push("script-actor");
                     }
                 }
@@ -217,7 +220,8 @@ pub(super) fn app_code_host(
                     &bound.payload,
                     Some(api::Payload::Account(a)) if a.module.is_some()
                 );
-                let commands = has_script || provider == api::Provider::AccountCommands;
+                let motion = matches!(provider, api::Provider::MotionWindow(_));
+                let commands = has_script || motion || provider == api::Provider::AccountCommands;
                 let mut f = vec!["account"];
                 if commands {
                     f.push("commands");
@@ -229,7 +233,7 @@ pub(super) fn app_code_host(
                 push_window_parts(&mut f);
                 (
                     f,
-                    format!("exact_linux::desktop::account::run_app_code::<{http}>({commands})"),
+                    format!("exact_linux::desktop::account::run_app_code::<{motion}, {http}>({commands})"),
                 )
             }
             api::Provider::Queries | api::Provider::TimedQueries => {

@@ -66,24 +66,6 @@ pub(super) fn shows_content_height(node: NodeKey, ctx: &StepContext<'_>) -> bool
     rises_over_ratio(ctx.tree.style(node)) && !holds_wrapping_column(ctx.tree, ctx.arena, node)
 }
 
-/// Whether the ratio of a container with a size still open says more than the fast path reads. Not
-/// where the height of its content is asked, nor where nothing in it is in flow.
-#[cold]
-#[inline(never)]
-pub(super) fn takes_size_by_ratio(
-    node: NodeKey,
-    space: &ConstraintSpace,
-    ctx: &StepContext<'_>,
-) -> bool {
-    let mut kids = ctx
-        .tree
-        .children(node)
-        .iter()
-        .map(|&kid| ctx.tree.style(kid));
-    kids.any(|kid| kid.display != Display::None && in_flow(kid))
-        && !(space.ignore_own_size[1] && shows_content_height(node, ctx))
-}
-
 /// The ratio of an item, where its size along `a` can come from it. A leaf applies its own.
 #[cold]
 #[inline(never)]
@@ -184,6 +166,21 @@ pub(super) fn content_minimum_before(
     }
     *least = content.max(*least);
     Some(())
+}
+
+/// The automatic minimum width of an image with a flex base size: its natural width, or the one that
+/// its height gives through the ratio, at most its own width and its maximum (CSS Flexbox 1 §4.5).
+#[cold]
+#[inline(never)]
+fn image_minimum(it: &SimpleItem, basis: Option<U>, tree: &dyn LayoutTree) -> Option<U> {
+    let s = tree.style(it.node);
+    // Stretching or a percentage can give it a height, and so a width, once the row has one.
+    if !s.size[1].is_nonneg_finite_px() && (it.stretch() || !s.size[1].is_auto()) {
+        return None;
+    }
+    let src = tree.leaf_source(it.node).flatten()?;
+    let width = natural_image_width(s, src.as_ref(), basis, tree.calc_table())?;
+    Some(it.content_minimum(0, width + it.edges[0]))
 }
 
 /// The automatic minimum of an item where that is over `enough`, else a size from it to
@@ -298,9 +295,13 @@ fn flex_line(
         if !it.needs_auto_min() || factor(it.shrink) == 0. {
             continue;
         }
-        if tree.style(it.node).leaf_sizing.is_replaced()
-            || it.is_container() && height_sets_width(m, ctx, cold, it.node)
-        {
+        if tree.style(it.node).leaf_sizing.is_replaced() {
+            it.min_content_main = image_minimum(it, m.item_basis[0], tree)?;
+            it.set_needs_auto_min(false);
+            it.set_obs_content_main(true);
+            continue;
+        }
+        if it.is_container() && height_sets_width(m, ctx, cold, it.node) {
             return None;
         }
         it.tried = OptU::some(U::MAX);

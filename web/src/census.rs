@@ -56,6 +56,8 @@ impl serde::Serialize for Classes {
 
 #[derive(Default)]
 pub(crate) struct Census {
+    /// The full plan of a check whose plan omits branches. The publisher checks it first.
+    pub(crate) omitted: Option<std::sync::Arc<crate::build_prepare::Compiled>>,
     /// Settings for the optional request renderer.
     pub(crate) prepare_requests: Option<Box<crate::request::Preparation>>,
     /// Optional session-owned compiler context (for overlays & Layer 1 incremental cache, `LLP 1243.003`).
@@ -193,7 +195,10 @@ pub(crate) struct Census {
     pub local_insets: u32,
     pub(crate) sides: crate::projection::styles::Sides,
     pub(crate) unreachable_destructive: BTreeSet<exact_plan::NodesId>,
+    /// The sites with a live shadow that the document shows.
     pub mounted_shadows: BTreeSet<usize>,
+    /// What the script prints for the shadow of each site.
+    pub(crate) shadow_sides: BTreeMap<usize, crate::projection::styles::Sides>,
     pub literal_window: Option<u32>,
     pub(crate) pointer: crate::viewport_pointer::Sheet,
     pub(crate) css_sheet: crate::css_sheet::Sheet,
@@ -327,13 +332,20 @@ impl Census {
     pub(crate) fn read_settings(
         &mut self,
         manifest: &serde_json::Value,
-        plan: &Plan,
+        plan: &mut Plan,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         use crate::{diagnostic::input_error, shortcuts, web_persist};
+        self.web_auth = contract::web_auth(manifest).ok().flatten();
+        self.webpage_origin = manifest["app"]["origin"]
+            .as_str()
+            .or_else(|| manifest["app"]["webpageOrigin"].as_str())
+            .map(str::to_owned);
         self.mounted_refs = manifest["web_mounted_references"] == true;
+        plan.facts.mounted_refs = self.mounted_refs;
         self.settings = web_persist::Settings::read(manifest, plan, &self.restored).map_err(
             input_error("Declare root persisted states in web_settings.slots in app.json"),
         )?;
+        plan.facts.window_slots = web_persist::window_slots(plan, self);
         self.tooltips = contract::TooltipSettings::from_manifest(manifest)
             .map_err(input_error("Check the web_tooltips settings in app.json"))?;
         self.shortcuts = shortcuts::read(manifest, plan).map_err(input_error(
@@ -434,13 +446,12 @@ impl Census {
     /// [`Self::worker`] for a part of the view of this page.
     pub(crate) fn view_worker(&self) -> impl Fn() -> Self + Send + Sync + '_ {
         let worker = self.worker();
-        let (mounted_shadows, inline_ground) = (&self.mounted_shadows, self.inline_ground);
+        let inline_ground = self.inline_ground;
         let unreachable_destructive = &self.unreachable_destructive;
         let (view_outlet, route_targets) = (&self.view_outlet, &self.route_targets);
         move || Self {
             view_outlet: view_outlet.clone(),
             route_targets: route_targets.clone(),
-            mounted_shadows: mounted_shadows.clone(),
             unreachable_destructive: unreachable_destructive.clone(),
             inline_ground,
             ..worker()

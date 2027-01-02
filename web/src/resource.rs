@@ -150,15 +150,17 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
         || sources::failures(plan).message
-        || plan
-            .resources
-            .iter()
-            .any(|r| sources::graphql(plan).any(|name| name == plan.str(r.source)))
+        || {
+            let posts: std::collections::BTreeSet<_> = sources::graphql(plan).collect();
+            (plan.resources.iter()).any(|r| posts.contains(plan.str(r.source)))
+        }
         || plan
             .slots
             .iter()
             .enumerate()
-            .any(|(id, s)| s.owner.is_some() && plan.delayed_slot(id))
+            .filter(|(_, slot)| slot.owner.is_some())
+            // The resource script has one variable for a slot, not one for each row.
+            .any(|(id, _)| plan.delayed_slot(id) || !crate::bindings::only_starts(plan, id as u32))
         || plan.view_handlers().any(|h| {
             use exact_plan::EventKind::{Navigate, Reachend};
             matches!(h.event, Reachend | Navigate)
@@ -390,7 +392,9 @@ impl<'a> NodeContext<'a> {
         let demand = &ink_reach[id];
         let has_color = mode::style(plan, &node, StyleId::TextColor)
             .is_some_and(|b| crate::projection::nodes::keep_style(tag, b.id, b.written));
-        let implied = demand.reads && !has_color;
+        // The page's sheet colors a header action that has no color of its own.
+        let reads = demand.reads && (has_color || !props::bar_action(plan, id));
+        let implied = reads && !has_color;
         let inherits = crate::projection::nodes::inherits_ink(plan, id, &node, tag);
         let fallback = if pressable || inherits {
             "unset"
@@ -401,13 +405,13 @@ impl<'a> NodeContext<'a> {
         if pressable {
             attrs.push("type:\"button\"".into());
             let reset = props::pressable_reset(plan, id);
-            base.push_str(if implied {
+            base.push_str(if implied && !reset.is_empty() {
                 reset.strip_suffix("color:inherit;").unwrap()
             } else {
                 &reset
             });
         }
-        if demand.pin {
+        if reads && demand.pin {
             attrs.push(format!("'data-exact-ink':{}", quote(fallback)));
             base.push_str(&mode::boundary_ink(plan, &tuples, ink, fallback, census));
         } else if implied {
@@ -441,6 +445,14 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if tag == "dialog"
+            && crate::projection::styles::alert_inherits_scheme(plan, node_site) == Some(true)
+        {
+            attrs.push("'data-exact-inherit':''".into());
+        }
+        if tag == "button" && crate::press_keys::alert_default(plan, node_site) {
+            attrs.push("'data-exact-default':''".into());
+        }
         if plan.marked_scroller(node_site) {
             attrs.push("'data-exact-scroll':''".into());
         }
@@ -763,6 +775,9 @@ impl<'a> NodeContext<'a> {
         let control = crate::control::row_kind(plan, id, &node);
         if crate::control::readonly(plan, id, &node) {
             attrs.push("readonly:''".into());
+        }
+        if props::switches(plan, id) {
+            attrs.push("switch:''".into());
         }
         let crate::bindings::styles::Parts {
             static_css: styles,
@@ -1091,8 +1106,8 @@ impl<'a> NodeContext<'a> {
                         children
                     };
                     // The port can read state that none of its rows read. A supplied loop
-                    // already keeps its rows at the call.
-                    let own_rows = window.is_some_and(|w| w.measured)
+                    // already keeps its rows at the call. A role that changes needs a new array.
+                    let own_rows = window.is_some_and(|w| w.measured && !w.project_sections)
                         && plan.slots_at(Some(node_id), node.arm).next().is_none()
                         && crate::plan::bindings(plan, &node)
                             .any(|b| active::depends(plan, b.expr));

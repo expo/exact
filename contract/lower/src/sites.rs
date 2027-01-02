@@ -395,6 +395,8 @@ pub struct Sites {
     pub scroll_clip_margin: Option<Span>,
     /// First `-exact-max-zoom`, for host admission.
     pub max_zoom: Option<Span>,
+    /// First request to save or restore a scroll zoom, for host admission.
+    pub zoom_state: Option<Span>,
     /// First `placeholder` or `fadeDuration` of an `image`, for host admission.
     pub image_fade: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
@@ -946,12 +948,29 @@ pub(crate) fn node_site(
 
 /// The style rows of `bindings`, each with its origin.
 pub(crate) fn style_rows(bindings: &[BindingsRow], origins: &[Origin]) -> Vec<(StyleId, Origin)> {
-    bindings
+    let mut rows: Vec<_> = bindings
         .iter()
         .zip(origins)
         .filter(|(b, _)| b.kind == BindingKind::Style)
         .filter_map(|(b, o)| StyleId::from_bit(b.id as u32).map(|row| (row, o.clone())))
-        .collect()
+        .collect();
+    // The map keeps a list for every element.
+    rows.shrink_to_fit();
+    rows
+}
+
+#[test]
+fn style_rows_keep_no_spare_room() {
+    let mut plan = exact_plan::builder::PlanBuilder::new(1, 0);
+    let expr = plan.constant(&exact_plan::Value::Number(8.));
+    let row = BindingsRow {
+        kind: BindingKind::Style,
+        id: StyleId::Opacity as _,
+        written: true,
+        expr,
+    };
+    let rows = style_rows(&[row], &[Origin::Tag]);
+    assert_eq!((rows.len(), rows.capacity()), (1, 1));
 }
 
 #[cfg(test)]

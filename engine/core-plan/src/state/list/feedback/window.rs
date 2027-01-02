@@ -194,6 +194,56 @@ impl List {
         window(shifted(compact))
     }
 
+    /// A row that was never measured counts as high as the estimate. Where the mounted rows are
+    /// higher, a scroll would make more rows than fit, measure them and drop them again. So its
+    /// first pass counts such a row as high as the mounted ones are on average, and the next pass
+    /// takes what is still missing.
+    pub(in crate::state::list) fn fit_window(
+        &self,
+        index: &SizeIndex,
+        window: &mut Window,
+        height: f64,
+    ) {
+        let Range { start, end } = window.overscan;
+        // Rows lower than their estimate pull the end up. If too few are measured to see the
+        // higher ones too, the offset is clamped and the page jumps.
+        if end == self.len() {
+            return;
+        }
+        let rows = self.contiguous_rows();
+        let Some((first, last)) = rows.filter(|&(first, last)| first < end && start <= last) else {
+            return;
+        };
+        let size = |rows: Range<usize>| {
+            index.prefix(rows.end).unwrap() - index.prefix(rows.start).unwrap()
+        };
+        let mean = size(first..last + 1) / (last + 1 - first) as f64;
+        let known = |row| index.range_measured(row..row + 1) || index.stale_height(row).is_some();
+        // The row past which nothing is missing. Without an unknown row before it, no pass follows.
+        let past = |rows: &mut dyn Iterator<Item = usize>, mut missing: f64| {
+            let mut guessed = false;
+            for row in rows {
+                if missing <= 0. {
+                    return guessed.then_some(row);
+                }
+                let known = known(row);
+                missing -= if known { size(row..row + 1) } else { mean };
+                guessed |= !known;
+            }
+            None
+        };
+        let lead = self.lead_mult.map(|lead| lead * height);
+        let above = size(0..first) - self.offset + lead[0];
+        let below = self.offset + height + lead[1] - size(0..last + 1);
+        let kept = past(&mut (start..first).rev(), above).map_or(start, |row| row + 1)
+            ..past(&mut (last + 1..end), below).unwrap_or(end);
+        for run in &mut window.segments {
+            *run = run.start.max(kept.start)..run.end.min(kept.end);
+        }
+        window.segments.retain(|run| !run.is_empty());
+        window.overscan = kept;
+    }
+
     fn trim_window(mut wider: Window, mut skip: usize, mut take: usize) -> Window {
         wider.segments.retain_mut(|r| {
             let cut = skip.min(r.len());

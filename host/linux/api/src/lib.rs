@@ -58,6 +58,9 @@ mod world;
 pub use world::{provided, Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
+use exact_core_plan::native_tables::{
+    is_popover_hide_action, is_popover_show_action, is_popover_toggle_action,
+};
 use exact_core_plan::AdmissionSite;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
@@ -396,7 +399,9 @@ fn describe_build(
     {
         app.images.cache = PictureCache::read(&json["host"]["linux"])?;
     }
-    let saves = app.provider(plan).submits() || plan.root_settings_required();
+    let saves = app.provider(plan).submits()
+        || plan.root_settings_required()
+        || plan.has_restoration_state();
     if declared.is_none() && (saves || frames::keeps(plan)) {
         return Err("set app.id in app.json so that what this Linux app saves is its own".into());
     }
@@ -615,7 +620,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "wall-clock")]
-            _ if presenter == Provider::TimedCommands => {}
+            _ if presenter.still() == Provider::TimedCommands => {}
             #[cfg(feature = "query-clock")]
             _ if presenter == Provider::QueryCommands => {}
             #[cfg(feature = "script")]
@@ -707,7 +712,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         transfers::validate(p, presenter.query_drops(app))?;
     }
     frames::check_moves(p)?;
-    if !p.modules.is_empty() && !linked {
+    if !linked
+        && (!p.modules.is_empty()
+            || p.views
+                .iter()
+                .any(|v| p.str(v.package).starts_with("local/")))
+    {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
     }
     if !p.tools.is_empty()
@@ -762,6 +772,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             prop_value(id)
                 .and_then(|b| exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str))
                 .map(|id| p.str(exact_plan::StrId(id)))
+        };
+        let target_action = |is: fn(&str) -> bool| {
+            let action = prop_value(PropId::Popovertargetaction);
+            let action = action.and_then(|b| exact_core_plan::literal_value(p, &b));
+            action.is_some_and(|v| v.as_str().is_some_and(is))
         };
         let hint = presenter != Provider::Regions
             && matches!(kind, NodeType::View | NodeType::Text)
@@ -841,10 +856,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         || prop_value(PropId::Command).is_some()))
                 || (action
                     && (!target
-                        || !literal(PropId::Popovertargetaction, "hide")
+                        || !target_action(is_popover_hide_action)
                             && !(cfg!(feature = "popover-commands")
-                                && (literal(PropId::Popovertargetaction, "show")
-                                    || literal(PropId::Popovertargetaction, "toggle")))))
+                                && (target_action(is_popover_show_action)
+                                    || target_action(is_popover_toggle_action)))))
                 || (popup && (!target || !literal(PropId::AccessibilityHasPopup, "menu")))
             {
                 return Err(panels::REPAIR.into());
@@ -874,7 +889,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             match PropId::from_wire(prop.id) {
                 Some(PropId::TabIndex) => {
                     let presses = button
-                        || kind == NodeType::View && exact_core_plan::has_press_action(p, &n);
+                        || matches!(kind, NodeType::View | NodeType::Text)
+                            && exact_core_plan::has_press_action(p, &n);
                     if !(presses && refusal::button_stop(p, &prop))
                         && (kind != NodeType::View
                             || literal(PropId::SemanticTag, "dialog")
@@ -882,7 +898,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                             || exact_core_plan::binding_literal_value(p, &prop)
                                 != Some(exact_plan::Value::Number(0.)))
                     {
-                        return Err("On Linux, put literal `tabindex=0` on an ordinary view, `0` or `-1` on a button or a view with `press`, or remove `tabindex`.".into());
+                        return Err("On Linux, put literal `tabindex=0` on an ordinary view, `0` or `-1` on a button, a link, or a view or a text with `press`, or remove `tabindex`.".into());
                     }
                     checked_bindings.insert(id.0);
                 }
