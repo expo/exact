@@ -347,3 +347,46 @@ fn image_diagnostics_name_the_script_or_font_type() {
         );
     }
 }
+
+#[test]
+fn repeated_documents_share_only_immutable_development_files() {
+    use std::fs;
+    let source = r#"routes nav:
+  home "/" render=build
+  other "/de/other" render=build
+component App:
+  view:
+    main:
+      head title=(top(nav).name == "other" ? "Shared" : "Shared")
+      text "Page"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    let mut session = crate::DevSession::default();
+    let first = request.out.clone();
+    let home = "index.html";
+    let other = "de/other/index.html";
+    let built = session.build_observed(&request).0;
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let original = fs::read(first.join(home)).unwrap();
+    assert_eq!(fs::read(first.join(other)).unwrap(), original);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if fs::hard_link(first.join(home), first.with_extension("probe")).is_ok() {
+            let inode = |file| fs::metadata(first.join(file)).unwrap().ino();
+            assert_eq!(inode(home), inode(other));
+        }
+    }
+    let changed = source.replacen("\"Shared\"", "\"Revised\"", 1);
+    fs::write(request.app.join("app.contract"), changed).unwrap();
+    request.out.set_file_name("next");
+    let built = session.build_observed(&request).0;
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    for file in [home, other] {
+        assert_eq!(fs::read(first.join(file)).unwrap(), original);
+    }
+    for (file, title) in [(home, "Shared"), (other, "Revised")] {
+        let page = fs::read_to_string(request.out.join(file)).unwrap();
+        assert!(page.contains(&format!("<title>{title}</title>")));
+    }
+}

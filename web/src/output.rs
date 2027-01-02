@@ -1,6 +1,6 @@
 use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{invalid, refusal, IO};
-use crate::output_measure::{brotli_bytes, measure_brotli_parallel, CheckJobs, Measure};
+use crate::output_measure::{brotli_bytes, measure_brotli_parallel, Measure};
 use crate::plan::Plan;
 use crate::projection::{escape, Page};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -472,8 +472,15 @@ pub(crate) fn publish_with_measure(
     files: BTreeMap<String, Vec<u8>>,
     measure: Measure,
 ) -> Result<Outcome, Box<Diagnostic>> {
-    let (assets, jobs) = (&mut Default::default(), &Default::default());
-    publish_recorded(out, files, None, assets, measure, jobs, None)
+    publish_recorded(
+        out,
+        files,
+        None,
+        &mut Default::default(),
+        measure,
+        &Default::default(),
+        None,
+    )
 }
 
 /// The name a case-insensitive filesystem that ignores canonical Unicode equivalence
@@ -667,7 +674,7 @@ pub(crate) fn publish_recorded(
     receipt: Option<crate::build_record::Receipt>,
     assets: &mut crate::assets::Cache,
     measure: Measure,
-    jobs: &CheckJobs,
+    census: &crate::census::Census,
     server: Option<Box<crate::request::Archive>>,
 ) -> Result<Outcome, Box<Diagnostic>> {
     let mut assets: BTreeMap<_, _> = assets
@@ -737,7 +744,7 @@ pub(crate) fn publish_recorded(
     }
     let (compressed, compression_bytes) = match measure {
         Measure::ExactBrotli => {
-            measure_brotli_parallel(distinct_blobs.into_iter().collect(), jobs)?
+            measure_brotli_parallel(distinct_blobs.into_iter().collect(), &census.jobs)?
         }
         Measure::RawOnly => (BTreeMap::new(), 0),
     };
@@ -745,6 +752,7 @@ pub(crate) fn publish_recorded(
     let _ = compression_bytes;
     let mut artifacts = Vec::new();
     let mut measured = Vec::new();
+    let mut pages = BTreeMap::new();
     for name in &names {
         let path = stage.path().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).map_err(io_error(
@@ -765,12 +773,25 @@ pub(crate) fn publish_recorded(
                 .remove(name.as_str())
                 .expect("precomputed revision for in-memory file");
             let brotli = (measure == Measure::ExactBrotli).then(|| compressed[&revision]);
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .and_then(|mut file| file.write_all(bytes))
-                .map_err(write_refusal)?;
+            // A watched generation is immutable. A link stays inside its fresh stage,
+            // so a later save can replace any one URL without writing through a sibling.
+            let linked = if census.dev_site.is_some() && name.ends_with(".html") && asset.is_none()
+            {
+                let first = pages.entry(revision.clone()).or_insert(name);
+                *first != name
+                    && files[*first] == *bytes
+                    && std::fs::hard_link(stage.path().join(*first), &path).is_ok()
+            } else {
+                false
+            };
+            if !linked {
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                    .and_then(|mut file| file.write_all(bytes))
+                    .map_err(write_refusal)?;
+            }
             (bytes.len() as u64, brotli, revision)
         } else {
             let asset = asset
