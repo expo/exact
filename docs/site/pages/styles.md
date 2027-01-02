@@ -243,6 +243,8 @@ text "Label" class=(size == "sm" ? Small : size == "md" ? Medium : none)
 
 A choice can have up to 16 arms, including repeated names and `none`. The compiler checks every style name, even when a literal prop determines the choice at build time. If a style sets a prop such as `buttonStyle`, set it in every possible style or on the element itself.
 
+A style can also read a field of a record that a function builds from state, as in `background-color=look.paper`. On the web, every outcome of the function must give that field a literal value.
+
 Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android, macOS and Linux accept both forms. On the web, run `exact check web` to see which rows can change with state.
 
 ### Set the height of a line
