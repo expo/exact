@@ -13,6 +13,11 @@ import UIKit
   let defaults = UserDefaults.standard
   defaults.removeObject(forKey: "decline")
   if history {
+    // A process started by simctl spawn can use a cache outside the app container.
+    let cache = try! FileManager.default.url(
+      for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    let saved = Data(base64Encoded: CommandLine.arguments[2])!
+    try! saved.write(to: cache.appendingPathComponent("exact-kept.bin"))
     defaults.set(0, forKey: "starts")
     let support = try! FileManager.default.url(
       for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -65,7 +70,7 @@ import UIKit
             return view.subviews.flatMap(labels)
           }
           let rows = labels(root.view).sorted()
-          if rows != ["answer", "decline", "incoming", "incoming"] {
+          if rows != ["Saved", "answer", "decline", "incoming", "incoming"] {
             try? await Task.sleep(for: .milliseconds(50))
             continue
           }

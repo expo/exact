@@ -377,6 +377,17 @@ impl Presentation {
         self.run_engine()
     }
 
+    #[cfg(any(exact_canvas_images, all(test, feature = "windows")))]
+    fn image_sizes(&mut self, sizes: &[exact_image_api::ImageSize]) -> bool {
+        let accepted = self.verdict(
+            "report natural image sizes against an open origin session",
+            |engine| engine.image_sizes(sizes),
+            &[Verdict::Accepted, Verdict::Idle, Verdict::Dropped],
+        );
+        self.prune();
+        accepted
+    }
+
     fn prune(&mut self) {
         let engine = &mut self.started.engine.0;
         #[cfg(all(feature = "app-modules", exact_host_appkit))]
@@ -882,11 +893,7 @@ entry!(exact_origin_view_image_sizes(
     let Some(decoded) = s.remember(result) else {
         return false;
     };
-    s.verdict(
-        "report natural image sizes against an open origin session",
-        |engine| engine.image_sizes(&decoded),
-        &[Verdict::Accepted, Verdict::Idle, Verdict::Dropped],
-    )
+    s.image_sizes(&decoded)
 });
 
 /// # Safety

@@ -297,9 +297,9 @@ impl Collecting {
     }
 
     /// Report host-decoded natural image sizes to the inner engine (`exact_origin_view_image_sizes`).
-    #[cfg(exact_canvas_images)]
+    #[cfg(any(not(exact_core_product), exact_canvas_images))]
     pub fn image_sizes(&mut self, sizes: &[exact_image_api::ImageSize]) -> Verdict {
-        let verdict = self.engine.image_sizes(sizes);
+        let verdict = self.kept_turn(|engine| engine.image_sizes(sizes));
         if verdict == Verdict::Accepted {
             let _ = self.run();
         }

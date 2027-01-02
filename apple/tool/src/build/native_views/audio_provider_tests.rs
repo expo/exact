@@ -572,7 +572,7 @@ fn run_incoming(name: &str, entry: &std::path::Path) -> crate::Result<()> {
     )?;
     let server = std::net::TcpListener::bind("127.0.0.1:0")?;
     server.set_nonblocking(true)?;
-    let mut device = crate::simulator::Simulator::fresh_named("f3-calls-with-account-collection")?;
+    let mut device = crate::simulator::Simulator::fresh_named("f3-ios-collection-http-pictures")?;
     let mut child = None;
     let result = (|| -> crate::Result<()> {
         device.install(&product)?;
@@ -593,18 +593,26 @@ fn run_incoming(name: &str, entry: &std::path::Path) -> crate::Result<()> {
             let executable =
                 std::path::Path::new(bundle.trim()).join(product.executable.file_name().unwrap());
             let home = device.documents(&product)?;
+            use base64::Engine;
+            let plan =
+                &exact_plan::Plan::decode(&fs::read(product.bundle.join("hello.plan"))?).unwrap();
+            let i = plan.resources.iter().position(|r| r.keep).unwrap();
+            let key = exact_core_plan::kept::request_key(plan, i, &[]).unwrap();
+            let mut answers = exact_core_plan::kept::KeptImage::default();
+            assert!(answers.record(plan, i, key, exact_plan::Value::str("Saved")));
+            let saved = base64::engine::general_purpose::STANDARD.encode(answers.encode());
             child = Some(
                 crate::tool_command("xcrun")
                     .args(["simctl", "spawn", &device.id])
                     .arg(executable)
-                    .args(["--call-history", &port])
+                    .args(["--call-history", &saved, &port])
                     .env("SIMCTL_CHILD_HOME", home.parent().unwrap())
                     .spawn()?,
             );
         } else {
             device.start(&product, &[&port])?;
         }
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(if child.is_some() { 120 } else { 20 });
         for (kind, suffix, scenes) in [
             ("incoming", 29, 0),
             ("answer", 29, 0),

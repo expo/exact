@@ -1235,6 +1235,7 @@ component App:
     send bought = buy()
   view:
     column:
+      image "https://shop.example/cover" testId="cover"
       button "Buy" press=buy testId="buy"
       list virtualized=true height=200 estimated-item-height=48:
         for note in notes:
@@ -1242,7 +1243,9 @@ component App:
             text note.title
 "#,
     );
-    for entry in ["restart", "post", "http", "window", "shown", "pump"] {
+    for entry in [
+        "restart", "post", "http", "window", "shown", "pump", "image",
+    ] {
         let (raw, dir, wakes) = mounted_with_wakes(&app);
         let view = unsafe { &mut *raw.cast::<Presentation>() };
         view.started
@@ -1266,9 +1269,19 @@ component App:
             wait();
             view.pump();
         }
-        let button = unsafe {
-            let revision = Box::from_raw(exact_origin_view_take(raw).cast::<Revision>());
-            target(raw, &revision, "buy")
+        let revision = unsafe { Box::from_raw(exact_origin_view_take(raw).cast::<Revision>()) };
+        let button = unsafe { target(raw, &revision, "buy") };
+        let mut size = {
+            let cover = unsafe { target(raw, &revision, "cover") };
+            exact_image_api::ImageSize {
+                session: revision.header.session,
+                revision: cover.revision,
+                node: cover.node,
+                generation: cover.generation,
+                width: 40.,
+                height: 20.,
+                source: "https://shop.example/cover".into(),
+            }
         };
         let view = unsafe { &mut *raw.cast::<Presentation>() };
         assert!(view.post_input(button, Event::Press { node: button.node }));
@@ -1351,6 +1364,10 @@ component App:
                 "http" => {
                     view.call(|engine| Ok(engine.take_work())).unwrap();
                 }
+                "image" => {
+                    size.width += 1.;
+                    assert!(view.image_sizes(std::slice::from_ref(&size)));
+                }
                 "window" => unsafe {
                     windows::exact_origin_view_take_window_intent(
                         raw,
@@ -1382,10 +1399,10 @@ component App:
             let view = unsafe { &mut *raw.cast::<Presentation>() };
             let engine = &mut view.started.engine.0;
             if engine.slot("reason") == Some(&Value::str("error")) {
-                if entry == "window" {
-                    assert_eq!(engine.turns(0).len(), 1, "keep only the last turn");
-                }
                 assert_eq!(engine.unsaved(), 1, "{entry} lost the refusal");
+                if matches!(entry, "window" | "image") {
+                    assert_eq!(engine.turns(0).len(), 1, "{entry} keeps only the last turn");
+                }
                 assert!(
                     engine.take_collection_work().is_empty(),
                     "{entry} left the edit unposted"

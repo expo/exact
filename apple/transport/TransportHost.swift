@@ -160,10 +160,20 @@ func installAppTransport(_ screen: ScreenController, _ view: SessionView) {
 func openAppSession(
   _ view: SessionView, _ session: UnsafeMutableRawPointer, _ location: String, launching: Bool
 ) -> Bool {
-  if launching, let owner = view.transport, owner.persistKept,
-    !openedWithoutWindow(view),
-    let kept = TransportOwner.readKeptData()
-  {
+  let restore = launching && view.transport?.persistKept == true && !openedWithoutWindow(view)
+  return openSession(view, session, location, restore: restore)
+}
+
+func openWindowless(_ view: SessionView, _ raw: UnsafeMutableRawPointer) -> Bool {
+  openSession(view, raw, "/", restore: true)
+}
+
+private func openSession(
+  _ view: SessionView, _ session: UnsafeMutableRawPointer, _ location: String, restore: Bool
+) -> Bool {
+  if restore, let kept = TransportOwner.readKeptData() {
+    let owner = view.transport ?? TransportOwner()
+    if view.transport == nil { owner.carrier.attach(session: session, changed: {}) }
     let opened = owner.carrier.openKept(location: location, kept: kept)
     // A collection stages the saved answers and opens on its own clock.
     if !stagesKeptAnswers(view) { return opened }
@@ -175,15 +185,6 @@ func openAppSession(
 }
 @inline(__always) private func stagesKeptAnswers<T>(_: T) -> Bool { false }
 @inline(__always) private func openedWithoutWindow<T>(_: T) -> Bool { false }
-
-func openWindowless(_ view: SessionView, _ raw: UnsafeMutableRawPointer) -> Bool {
-  guard let kept = TransportOwner.readKeptData() else {
-    return openAppSession(view, raw, "/", launching: false)
-  }
-  let owner = TransportOwner()
-  owner.carrier.attach(session: raw, changed: {})
-  return owner.carrier.openKept(location: "/", kept: kept)
-}
 
 func pumpAppTransport(_ view: SessionView) {
   #if LAUNCH_OBSERVATION
