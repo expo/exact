@@ -149,11 +149,11 @@ pub(super) fn build(
     let actor_native = actor
         && matches!(options.target, Some("android" | "ios" | "linux" | "macos"))
         && options.map.is_none();
-    let stateless_native = matches!(
+    let native = matches!(
         options.target,
         Some("ios" | "android" | "macos" | "linux" | "windows")
-    ) && options.map.is_none()
-        && !actor;
+    );
+    let stateless_native = native && options.map.is_none() && !actor;
     // These builds have a secret store, so the bytecode keeps the `secret.keep` lines that the
     // account door and the request headers leave free.
     let keeps = match options.target {
@@ -189,7 +189,7 @@ pub(super) fn build(
     let direct = direct_hex.is_some();
     let mut request = json!({
         "stateless_native": stateless_native,
-        "system_locale": matches!(options.target, Some("ios" | "macos" | "android" | "windows")).then_some(true),
+        "system_locale": native.then_some(true),
         "actor": actor,
         "actor_native": actor_native,
         // Only Android links the module calls of an actor apart from those of other sources.

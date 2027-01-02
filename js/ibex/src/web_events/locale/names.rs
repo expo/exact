@@ -161,13 +161,7 @@ fn construct(vm: &mut Vm, args: &[Value], op: u16) -> Result<Value, Value> {
         return Err(vm.make_type_error("Intl.DisplayNames requires new"));
     }
     let options = vm.push_root(args.get(1).copied().unwrap_or(Value::UNDEFINED));
-    let input = args.first().copied().unwrap_or(Value::UNDEFINED);
-    #[cfg(any(windows, all(test, target_os = "macos", system_locale)))]
-    let input = {
-        let root = vm.push_root(input);
-        require_icu(vm, icu::load)?;
-        vm.root_at(root)
-    };
+    let input = checked_input(vm, args)?;
     let tags = locales(vm, input)?;
     let opts = vm.root_at(options);
     if opts.is_null() || op == NEW && !opts.is_object() {

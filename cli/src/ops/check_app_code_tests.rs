@@ -1208,39 +1208,6 @@ fn ios_checks_an_app_c_whose_answers_never_change() {
     assert_eq!(out.result["ok"], true, "{:?}", out.findings);
 }
 
-#[test]
-fn locale_follows_the_target_even_when_the_development_cache_is_warm() {
-    if exact_js_ts_build::Tools::resolve().is_err() {
-        return;
-    }
-    let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.contract"),
-        "component App:\n  resource title = region() as shape string\n  view:\n    text title\n",
-    )
-    .unwrap();
-    std::fs::write(
-        app.path().join("app.ts"),
-        "export function region() { const l = new Intl.Locale('ja').maximize(); return new Intl.DisplayNames(['en'], {type:'region'}).of(l.region!) ?? '' }",
-    )
-    .unwrap();
-    let check = |host: &str| crate::run(&["check".into(), host.into()], app.path());
-    for host in ["ios", "android", "windows"] {
-        let result = check(host);
-        assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
-    }
-    let refused = check("linux");
-    assert_ne!(refused.exit_code, 0);
-    assert!(
-        refused
-            .findings
-            .iter()
-            .any(|f| f.message.contains("Intl.Locale")),
-        "{:?}",
-        refused.findings
-    );
-}
-
 /// `app.ts` is no help for a source that `app.rs` only has to export.
 #[cfg(target_os = "macos")]
 #[test]

@@ -702,7 +702,8 @@ pub(super) fn compile_script_with_direct(
     let mut declarations = contract::typescript_exporting(plan, None, native)?;
     map.declare_stream_reads(plan, &mut declarations, false);
     let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned())
-        .with_omitted_exports(map.omitted_exports());
+        .with_omitted_exports(map.omitted_exports())
+        .with_system_locale();
     compile(
         map.compiled_app_root(),
         &declarations,

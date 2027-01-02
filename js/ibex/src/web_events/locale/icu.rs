@@ -63,6 +63,50 @@ mod loader {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod loader {
+    use super::*;
+    use std::sync::LazyLock;
+
+    // Like a linked dependency, this image stays resident. Only the library
+    // handle and ABI suffix are shared. Locale choices belong to each realm.
+    static IMAGE: LazyLock<Option<(usize, String)>> = LazyLock::new(|| {
+        // Runtime packages usually omit the unversioned linker symlink.
+        for major in (60..=99).rev() {
+            let name = CString::new(format!("libicuuc.so.{major}")).unwrap();
+            let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+            if handle.is_null() {
+                continue;
+            }
+            // ICU can also be built with symbol renaming disabled.
+            for suffix in [format!("_{major}"), String::new()] {
+                if !lookup(handle, c"uloc_toLanguageTag", &suffix).is_null() {
+                    return Some((handle as usize, suffix));
+                }
+            }
+            unsafe { libc::dlclose(handle) };
+        }
+        None
+    });
+
+    fn lookup(handle: *mut c_void, name: &CStr, suffix: &str) -> *mut c_void {
+        let name = CString::new(format!("{}{suffix}", name.to_str().unwrap())).unwrap();
+        unsafe { libc::dlsym(handle, name.as_ptr()) }
+    }
+
+    pub fn load() -> bool {
+        IMAGE.is_some()
+    }
+
+    pub fn symbol(name: &CStr) -> *mut c_void {
+        IMAGE
+            .as_ref()
+            .map_or(std::ptr::null_mut(), |(handle, suffix)| {
+                lookup(*handle as *mut c_void, name, suffix)
+            })
+    }
+}
+
 pub(super) use loader::load;
 
 // The system ICU on macOS exports the same ABI for the binding tests.
@@ -261,7 +305,6 @@ pub(super) fn display(
 #[cfg(all(test, system_locale, system_display_names))]
 #[test]
 fn locale_icu_distinguishes_missing_codes_width_and_dialect() {
-    #[cfg(windows)]
     assert!(load());
     assert_eq!(language("en-GB", super::MAX).as_deref(), Some("en-Latn-GB"));
     assert_eq!(language("zh-Hant-TW", super::MIN).as_deref(), Some("zh-TW"));

@@ -14,7 +14,8 @@ fn main() {
     if os != "android" {
         println!("cargo:rustc-cfg=exact_script_streams");
     }
-    if !matches!(os.as_str(), "ios" | "macos" | "android" | "windows") {
+    let apple = matches!(os.as_str(), "ios" | "macos");
+    if !apple && !matches!(os.as_str(), "android" | "windows" | "linux") {
         return;
     }
     let mut sources = vec!["Language.swift"];
@@ -26,7 +27,7 @@ fn main() {
         println!("cargo:rustc-cfg=system_display_names");
         sources.push("DisplayNames.swift");
     }
-    if matches!(os.as_str(), "android" | "windows") || sources.len() == 1 {
+    if !apple || sources.len() == 1 {
         return;
     }
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {

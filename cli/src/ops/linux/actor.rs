@@ -71,7 +71,8 @@ pub(super) fn compile(
     let declarations = map
         .publication_declarations_excluding(plan, true, false, native)?
         .ok_or("missing TypeScript declarations for app.ts")?;
-    let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+    let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned())
+        .with_system_locale();
     let bytes = calls::compile_app_with_direct(
         map.compiled_app_root(),
         &declarations.text,

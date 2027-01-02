@@ -4,10 +4,11 @@ use super::*;
 
 #[cfg(any(
     windows,
+    target_os = "linux",
     all(test, target_os = "macos", system_locale, system_display_names)
 ))]
 mod icu;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use icu as system;
 #[cfg(system_display_names)]
 mod names;
@@ -279,10 +280,26 @@ fn publish(vm: &mut Vm, target: HeapPtr32, name: &str) -> Result<(), VmError> {
     put_own_prop_unchecked(scope.vm(), target, atom, ctor).map_err(|_| VmError::OutOfMemory)
 }
 
+fn checked_input(_vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
+    let input = args.first().copied().unwrap_or(Value::UNDEFINED);
+    #[cfg(any(
+        windows,
+        target_os = "linux",
+        all(test, target_os = "macos", system_locale, system_display_names)
+    ))]
+    let input = {
+        let root = _vm.push_root(input);
+        require_icu(_vm, icu::load)?;
+        _vm.root_at(root)
+    };
+    Ok(input)
+}
+
 // A realm shares the first load result across both constructors. Array.prototype
 // keeps this private slot alive through collection and template resets.
 #[cfg(any(
     windows,
+    target_os = "linux",
     all(test, target_os = "macos", system_locale, system_display_names)
 ))]
 fn require_icu(vm: &mut Vm, load: impl FnOnce() -> bool) -> Result<(), Value> {
@@ -298,7 +315,12 @@ fn require_icu(vm: &mut Vm, load: impl FnOnce() -> bool) -> Result<(), Value> {
     if loaded {
         Ok(())
     } else {
-        Err(vm.make_type_error("Intl.Locale and Intl.DisplayNames require system ICU (Windows 10 version 1903 or later)"))
+        let remedy = if cfg!(target_os = "linux") {
+            "Install system ICU (libicuuc.so.60 through .99) to use Intl.Locale and Intl.DisplayNames"
+        } else {
+            "Intl.Locale and Intl.DisplayNames require system ICU (Windows 10 version 1903 or later)"
+        };
+        Err(vm.make_type_error(remedy))
     }
 }
 
@@ -315,13 +337,7 @@ fn dispatch(vm: &mut Vm, this: Value, args: &[Value], op: u16) -> Result<Value, 
                 "Intl.Locale options are unsupported. Specify the subtags in the language tag.",
             ));
         }
-        let arg = args.first().copied().unwrap_or(Value::UNDEFINED);
-        #[cfg(any(windows, all(test, target_os = "macos", system_display_names)))]
-        let arg = {
-            let root = vm.push_root(arg);
-            require_icu(vm, icu::load)?;
-            vm.root_at(root)
-        };
+        let arg = checked_input(vm, args)?;
         if !arg.is_string() && !arg.is_object() {
             return Err(vm.make_type_error("Expected a language tag"));
         }
@@ -385,13 +401,17 @@ fn locale_install_survives_collection_at_every_allocation() {
     let atom = vm.roots.atoms.intern("region");
     let region = get_prop_result(&mut vm, exports, atom, None).unwrap();
     assert_eq!(vm.format_value(region), "Japan");
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     require_icu(&mut vm, || panic!("reloaded ICU")).unwrap();
 }
 
-#[cfg(all(system_locale, system_display_names, any(windows, target_os = "macos")))]
+#[cfg(all(
+    system_locale,
+    system_display_names,
+    any(windows, target_os = "linux", target_os = "macos")
+))]
 #[test]
-fn locale_missing_windows_icu_throws_at_first_use() {
+fn locale_missing_system_icu_throws_at_first_use() {
     let opts = ibex_compile::CompileOptions {
         return_module_namespace: true,
         ..Default::default()
@@ -419,7 +439,12 @@ fn locale_missing_windows_icu_throws_at_first_use() {
         let value = get_prop_result(&mut vm, exports, atom, None).unwrap();
         let text = vm.format_value(value);
         assert!(
-            text.starts_with("TypeError ") && text.contains("Windows 10 version 1903"),
+            text.starts_with("TypeError ")
+                && text.contains(if cfg!(target_os = "linux") {
+                    "libicuuc"
+                } else {
+                    "Windows 10 version 1903"
+                }),
             "{name}: {text}"
         );
     }

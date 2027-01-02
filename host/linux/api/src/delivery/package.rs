@@ -138,7 +138,7 @@ pub fn decode(bytes: &[u8], provider: Provider, domain: &str) -> Result<(App, Pl
 pub fn protocol() -> String {
     let profiles = [Provider::Plain, Provider::Facts, Provider::Live].map(Provider::protocol);
     format!(
-        "linux-x86_64/updates-v1/{}",
+        "linux-x86_64/updates-v2/{}",
         encode_hex(Sha256::digest(profiles.join("\n")).into())
     )
 }

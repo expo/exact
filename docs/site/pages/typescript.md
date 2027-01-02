@@ -1688,7 +1688,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 | Feature | Web | ibex (native hosts and `exact test`) |
 | --- | --- | --- |
 | Strings, arrays, `RegExp`, `TextEncoder` | Yes | Yes |
-| `Intl` | Yes | Only [`Intl.Locale` and `Intl.DisplayNames`](swift.md#localize-a-language-picker), on iOS, macOS, Android and Windows, and in `exact test` on a Mac or a Windows computer |
+| `Intl` | Yes | Only [`Intl.Locale` and `Intl.DisplayNames`](swift.md#localize-a-language-picker), on iOS, macOS, Android, Linux and Windows, and in `exact test` on macOS, Linux or Windows |
 | `Date.now()`, `new Date()` | With the `clock` grant | With the `clock` grant |
 | `Date.parse()`, `Date.UTC()` | Yes | Yes |
 | `crypto.randomUUID()` | With `crypto.random`, on a page from HTTPS or `localhost` | With `crypto.random` |

@@ -1006,7 +1006,7 @@ fn the_realms_have_the_expected_normalize() {
         assert_eq!(call("check").unwrap(), Value::str(&expected));
     });
     if std::env::var_os("EXACT_EXPECTED_NORMALIZE").is_some() {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         locale::check_fixed_product(expected == "function");
         // Both fixed products use raw bytecode.
         assert!(matches!(

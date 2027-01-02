@@ -414,7 +414,7 @@ pub fn run_installed() -> Result<(), String> {
             #[cfg(feature = "signed-live")]
             println!("{}", entry::linked(package::protocol(), None));
             #[cfg(not(feature = "signed-live"))]
-            println!("{}", entry::linked("linux-x86_64/updates-v1".into(), None));
+            println!("{}", entry::linked("linux-x86_64/updates-v2".into(), None));
             return Ok(());
         }
         [arg] if arg == "--verify" => true,

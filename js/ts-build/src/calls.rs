@@ -148,7 +148,7 @@ pub fn compile_hostless_with_direct(
     direct: Option<&direct::DirectSurface>,
 ) -> Result<Vec<u8>, String> {
     let publication = publication(sources, actor)?;
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     let env = &env.clone().with_system_locale();
     app_bytecode_with_env(
         dir,

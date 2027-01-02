@@ -564,7 +564,7 @@ impl MotionWindow {
             #[cfg(all(feature = "account", feature = "script"))]
             Self::AccountScript => (
                 Provider::AccountScript,
-                "account-script-motion-v1",
+                "account-script-motion-v2",
                 "exact-linux-account-script-motion",
             ),
             Self::Local => (
@@ -585,13 +585,13 @@ impl MotionWindow {
             #[cfg(feature = "script")]
             Self::Script => (
                 Provider::Script,
-                "script-motion-v4",
+                "script-motion-v5",
                 "exact-linux-script-motion",
             ),
             #[cfg(feature = "script")]
             Self::ScriptHttp => (
                 Provider::ScriptHttp,
-                "script-http-motion-v1",
+                "script-http-motion-v2",
                 "exact-linux-script-http-motion",
             ),
             #[cfg(feature = "documents")]
@@ -646,13 +646,13 @@ impl DataWindow {
             #[cfg(feature = "script")]
             Self::Script => (
                 MotionWindow::Script,
-                "script-transfer-v2",
+                "script-transfer-v3",
                 "exact-linux-script-transfer",
             ),
             #[cfg(feature = "script")]
             Self::ScriptHttp => (
                 MotionWindow::ScriptHttp,
-                "script-http-transfer-v2",
+                "script-http-transfer-v3",
                 "exact-linux-script-http-transfer",
             ),
         }
@@ -937,7 +937,7 @@ impl Provider {
     pub fn protocol(self) -> String {
         let flavor = match self {
             #[cfg(feature = "providers")]
-            Self::Providers => "rust-module-v4",
+            Self::Providers => "rust-module-v5",
             #[cfg(feature = "activities")]
             Self::Activities => "local-activities-v1",
             #[cfg(feature = "activity-queries")]
@@ -962,34 +962,34 @@ impl Provider {
             Self::World(world) => &world.protocol(),
             Self::Origin => "origin-v2",
             #[cfg(feature = "script")]
-            Self::OriginScript => "origin-script-v3",
+            Self::OriginScript => "origin-script-v4",
             #[cfg(feature = "script")]
-            Self::OriginScriptHttp => "origin-script-http-v1",
+            Self::OriginScriptHttp => "origin-script-http-v2",
             Self::OriginCommands => "origin-commands-v8",
             #[cfg(feature = "account")]
             Self::Account => "account-v4",
             #[cfg(all(feature = "account", feature = "script"))]
-            Self::AccountScript => "account-script-v5",
+            Self::AccountScript => "account-script-v6",
             #[cfg(feature = "account")]
             Self::AccountCommands => "account-commands-v10",
             #[cfg(feature = "script")]
-            Self::Script => "script-v7",
+            Self::Script => "script-v8",
             #[cfg(feature = "script")]
-            Self::ScriptHttp => "script-http-v1",
+            Self::ScriptHttp => "script-http-v2",
             #[cfg(feature = "data-actor")]
-            Self::ScriptActor => "script-actor-v1",
+            Self::ScriptActor => "script-actor-v2",
             #[cfg(feature = "data-actor")]
-            Self::OriginScriptActor => "origin-script-actor-v1",
+            Self::OriginScriptActor => "origin-script-actor-v2",
             #[cfg(feature = "app-code")]
             Self::AppCode => "app-code-v1",
             #[cfg(feature = "app-code")]
             Self::AppCodeHttp => "app-code-http-v1",
             #[cfg(all(feature = "script", feature = "app-code"))]
-            Self::ScriptAppCode => "script-app-code-v1",
+            Self::ScriptAppCode => "script-app-code-v2",
             #[cfg(all(feature = "script", feature = "app-code"))]
-            Self::ScriptAppCodeHttp => "script-app-code-http-v1",
+            Self::ScriptAppCodeHttp => "script-app-code-http-v2",
             #[cfg(feature = "documents")]
-            Self::Documents => "documents-v5",
+            Self::Documents => "documents-v6",
             Self::Motion => "motion-v3",
             Self::MotionWindow(window) => window.identity().1,
             Self::Transfer => "transfer-v6",

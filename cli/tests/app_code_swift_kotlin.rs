@@ -328,10 +328,21 @@ fn swift_guide_examples_compile_and_pass_hostless() {
         live_dir.path(),
     );
     assert_all_tests_passed(&live_env, "swift.md LiveFeed streams+refresh (hostless)");
+}
 
+#[test]
+fn language_picker_checks_each_native_target_and_switches_languages() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let doc = fs::read_to_string(repo_root().join("docs/site/pages/swift.md")).unwrap();
     let picker = extract_section_files(&doc, "## Localize a language picker");
     let dir = tempfile::tempdir().unwrap();
     write_files(dir.path(), &picker, &["app.json", "app.contract", "app.ts"]);
+    for host in ["ios", "android", "windows", "linux"] {
+        let env = exact(&["check", host], dir.path());
+        assert_eq!(env.exit_code, 0, "{host}: {:?}", env.findings);
+    }
     fs::write(
         dir.path().join("app.test.contract"),
         r#"test "Language picker":

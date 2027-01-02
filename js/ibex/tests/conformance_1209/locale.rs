@@ -167,7 +167,7 @@ fn locale_and_postcard_formatters_share_intl() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn check_fixed_product(linked: bool) {
     let names = std::env::var("EXACT_EXPECTED_NAMES").unwrap() == "yes";
     assert_eq!(

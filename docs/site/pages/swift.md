@@ -686,9 +686,9 @@ A `Rows<T>` parameter passed to a direct function (and any `RowRef` read from it
 
 ## Localize a language picker
 
-A language picker can use the device's locale data directly from bundled `app.ts` on iOS, macOS, Android and Windows. It needs no `app.swift` or bundled list of names. On the web the browser supplies the same calls.
+A language picker can use the device's locale data directly from bundled `app.ts` on iOS, macOS, Android, Linux and Windows. It needs no `app.swift` or bundled list of names. On the web the browser supplies the same calls.
 
-Windows loads [system ICU](https://learn.microsoft.com/windows/win32/intl/international-components-for-unicode--icu-) on first use. On Windows versions before Windows 10 version 1903, the first call throws `TypeError` if `icu.dll` is missing. On Linux, `exact check` refuses both constructors. The Linux package requires no ICU installation, and distributions can ship only versioned library and symbol names.
+Windows loads [system ICU](https://learn.microsoft.com/windows/win32/intl/international-components-for-unicode--icu-) on first use. On Windows versions before Windows 10 version 1903, the first call throws `TypeError` if `icu.dll` is missing. On Linux, install the ICU runtime (`libicuuc.so.60` through `.99`) for apps that use these constructors. The first call throws `TypeError` if the library is missing.
 
 Use `maximize()` to fill in likely subtags. For example, `ja` expands to `ja-Jpan-JP`, `zh-Hant` gets the region `TW`, and `en-GB` keeps its explicit region. Use `minimize()` to remove likely subtags. The native `Intl.Locale` constructor takes a tag or another locale. An invalid tag throws `RangeError`. Pass the region in the tag because a second argument other than `undefined` throws `TypeError`.
 
