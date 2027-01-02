@@ -1382,20 +1382,18 @@ fn padded_swipe_keeps_the_leading_symbol_rules() {
     use exact_core_plan::{native_tables::literal_string, BindingKey};
     use exact_kernel_style::StyleId;
 
-    for flag in ["", "disabled=true", "destructive=true", "match", "choice"] {
-        let (attrs, icon) = if flag == "match" {
-            (
-                "",
-                "match icon:\n  some(i):\n    image \"symbol:star\"\n  none:",
-            )
-        } else if flag == "choice" {
-            (
-                "",
-                r#"image (icon == none ? "symbol:star" : "symbol:star-fill")"#,
-            )
-        } else {
-            (flag, "image \"symbol:star\"")
-        };
+    let star = r#"image "symbol:star""#;
+    let choice = r#"image (icon == none ? "symbol:star" : "symbol:star-fill")"#;
+    let matched = "match icon:\n  some(i):\n    image \"symbol:star\"\n  none:";
+    for (outer, inner, icon) in [
+        ("", "", star),
+        ("", "disabled=true", star),
+        ("", "destructive=true", star),
+        ("destructive=true", "disabled=true", star),
+        ("disabled=true", "destructive=true", star),
+        ("", "", matched),
+        ("", "", choice),
+    ] {
         let source = format!(
             r#"component App:
   state icon: number? = some(1)
@@ -1404,12 +1402,12 @@ fn padded_swipe_keeps_the_leading_symbol_rules() {
   view:
     list listStyle="inset-grouped":
       section:
-        link href="/first" {attrs}:
+        link href="/first" {outer} {inner}:
           {}
           text "Plain"
           image "symbol:forward-chevron"
-        scroll padding-left=8 swipeContent="item" swipeLeading=SwipeActions(ids=["pin"]):
-          link id="item" href="/first" {attrs}:
+        scroll padding-left=8 {outer} swipeContent="item" swipeLeading=SwipeActions(ids=["pin"]):
+          link id="item" href="/first" {inner}:
             {}
             text "First"
             image "symbol:forward-chevron"
@@ -1437,8 +1435,8 @@ fn padded_swipe_keeps_the_leading_symbol_rules() {
                 })
                 .collect();
             assert_eq!(icons.len(), 2);
-            assert_eq!(icons[0].iter().all(Option::is_some), flag != "match");
-            assert_eq!(icons[0], icons[1], "{target} {flag}");
+            assert_eq!(icons[0].iter().all(Option::is_some), icon != matched);
+            assert_eq!(icons[0], icons[1], "{target} {outer} {inner} {icon}");
         }
     }
 }

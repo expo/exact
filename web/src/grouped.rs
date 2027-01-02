@@ -631,7 +631,8 @@ fn length_metric(name: &str) -> String {
     }
 }
 
-// The swipe owns the separator. Only its named content owns the row's symbols and link.
+// A swipe's named content can be a row link. Its symbols are styled by
+// lowering and need no markers for the scroll's separator.
 fn row_content(plan: &Plan, site: usize, node: &NodesRow) -> bool {
     if marked(plan, node) {
         return true;
@@ -648,7 +649,7 @@ fn symbol(plan: &Plan, site: usize, source: &str) -> Option<(NodesId, &'static s
     let row = plan.node(NodesId(site as u32));
     let name = source.strip_prefix("symbol:")?.trim_start_matches("sf/");
     let owner = crate::mode::parent(plan, &row)?;
-    if !row_content(plan, owner.0 as usize, &plan.node(owner)) {
+    if !marked(plan, &plan.node(owner)) {
         return None;
     }
     if matches!(
@@ -682,7 +683,7 @@ fn leading_rows(plan: &Plan) -> BTreeSet<NodesId> {
         .filter_map(|(site, _)| {
             let source = props::literal(plan, site, PropId::ImageSource)?;
             let (owner, kind) = symbol(plan, site, &source)?;
-            (kind == "lead" && marked(plan, &plan.node(owner))).then_some(owner)
+            (kind == "lead").then_some(owner)
         })
         .collect()
 }

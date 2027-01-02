@@ -90,7 +90,7 @@ pub(super) fn swipe_symbols(node: &mut Node, named: &dyn Fn(&[Attr]) -> bool, at
     } = node
     {
         if named(attrs) {
-            let tint = |plain| (at.tint)(super::row_tint(attrs, plain, *span));
+            let tint = |plain| super::row_tint(&[at.row_attrs, attrs], plain, *span);
             let last = children
                 .iter()
                 .filter(|n| !hidden(n))

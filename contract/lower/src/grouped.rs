@@ -836,16 +836,20 @@ pub(crate) fn summary(attrs: &mut Vec<Attr>, drawn: bool, host: Option<&str>, sp
     gap
 }
 
-fn row_tint(attrs: &[Attr], plain: Expr, span: Span) -> Expr {
-    // A disabled row uses the tertiary label for its symbols too.
-    let ink = flagged(
-        attrs,
-        "destructive",
-        mv("destructive-color", span),
-        plain,
-        span,
-    );
-    by_flag(attrs, "disabled", TERTIARY, ink, span)
+fn row_tint(layers: &[&[Attr]], plain: Expr, span: Span) -> Expr {
+    // Disabled on either the swipe or its content wins over destructive on either.
+    let ink = layers.iter().fold(plain, |ink, attrs| {
+        flagged(
+            attrs,
+            "destructive",
+            mv("destructive-color", span),
+            ink,
+            span,
+        )
+    });
+    layers.iter().fold(ink, |ink, attrs| {
+        by_flag(attrs, "disabled", TERTIARY, ink, span)
+    })
 }
 
 fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
@@ -883,7 +887,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
             [context, native_row(span, margins_said(attrs))].concat(),
         );
     }
-    let tint = |plain| row_tint(attrs, plain, span);
+    let tint = |plain| row_tint(&[attrs], plain, span);
     let label = || Expr::Str(LABEL.into(), span);
     // @ref LLP 1116.019 D6 — a `button` row that is an action cell (a title, a symbol before
     // it at most, nothing at its trailing edge) is in the platform's action ink: the tint in
