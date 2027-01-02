@@ -151,11 +151,16 @@ pub(crate) fn parameter_uses(store: &Component) -> Vec<(String, crate::Span)> {
     };
     let one = instance(store, "@", &store.props.iter().map(marked).collect());
     let read = exprs(&one).into_iter().flat_map(Expr::walk);
-    read.filter_map(|e| match e {
+    let read = read.filter_map(|e| match e {
         Expr::Ident(name, span) => Some((name.strip_prefix(MARK)?.to_owned(), *span)),
         _ => None,
-    })
-    .collect()
+    });
+    // `refreshes` is the one place that takes a parameter outside an expression. In a mutation of
+    // a store inside this one, the name there is a parameter of that store.
+    let own = store.mutations.iter().filter(|m| !m.name.contains('.'));
+    let refreshed = own.flat_map(|m| &m.refreshes);
+    let refreshed = refreshed.filter(|(name, _)| store.props.iter().any(|p| p.name == *name));
+    read.chain(refreshed.cloned()).collect()
 }
 
 /// A `match` on a resource or mutation of an injected store names the request that its owner

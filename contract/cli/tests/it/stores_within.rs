@@ -20,7 +20,55 @@ fn same(store: &str, by_hand: &str, named: &[(&str, &str)]) {
 }
 
 fn refused(source: &str) -> contract::CompileError {
-    contract::compile(source).map_or_else(|e| e, |_| panic!("accepted:\n{source}"))
+    let error = contract::compile(source).map_or_else(|e| e, |_| panic!("accepted:\n{source}"));
+    assert_store_line(&[("app.contract", source)], &error);
+    error
+}
+
+/// The top-level declaration that `line` of `text` is in, by its kind and its name.
+fn declaration(text: &str, line: usize) -> Option<(&str, &str)> {
+    let above: Vec<&str> = text.lines().take(line).collect();
+    let head = above
+        .iter()
+        .rev()
+        .find(|l| l.starts_with(char::is_alphabetic))?;
+    let (kind, rest) = head.split_once(' ')?;
+    Some((kind, rest.split([':', '(']).next()?))
+}
+
+/// The `store` lines of the components that own `store`, also through other stores.
+fn store_lines(files: &[(&str, &str)], store: &str) -> Vec<String> {
+    let lines = files.iter().flat_map(|(_, text)| {
+        (text.lines().enumerate()).filter_map(move |(at, line)| {
+            let (alias, of) = line.strip_prefix("  store ")?.split_once(" = ")?;
+            (of.split('(').next()? == store).then_some((alias, declaration(text, at + 1)?))
+        })
+    });
+    let found = lines.flat_map(|(alias, (kind, owner))| match kind {
+        "store" => store_lines(files, owner),
+        _ => vec![format!("`store {alias} = {store}(…)`")],
+    });
+    found.collect()
+}
+
+/// An error that stands in a store which a component owns names the component's `store` line.
+/// The parser has no such line yet, and its errors are about the declaration alone.
+pub(crate) fn assert_store_line(files: &[(&str, &str)], error: &contract::CompileError) {
+    if error.pass == "syntax" {
+        return;
+    }
+    let of = error.file.as_ref().and_then(|f| f.file_name()?.to_str());
+    let file = files.iter().find(|(name, _)| Some(*name) == of);
+    let (_, text) = file.unwrap_or(&files[0]);
+    let Some(("store", store)) = declaration(text, error.span.line as usize) else {
+        return;
+    };
+    let lines = store_lines(files, store);
+    if lines.is_empty() {
+        return;
+    }
+    let said = error.to_string();
+    assert!(lines.iter().any(|line| said.contains(line)), "{said}");
 }
 
 const SOURCES: &str = "source load(n: number) -> string:\n  url \"https://a.example/{n}\"\nsource save(n: number) -> string:\n  method \"POST\"\n  url \"https://a.example/{n}\"\n\n";
@@ -647,5 +695,86 @@ fn the_owner_of_a_refused_member_is_found_after_unexpanded_calls() {
         assert_eq!(error.id, "syntax-child-request-state", "{error}");
         let line = "`desk.order` comes from the line `store desk = Desk(…)` in `Row`.";
         assert!(error.message.contains(line), "{labels}: {error}");
+    }
+}
+
+/// Each pass hands out its errors in a store with the line that puts the store into the app, also
+/// those of the root, of a store inside another and of a store in a file of its own.
+#[test]
+fn an_error_in_a_store_names_the_line_that_owns_it() {
+    let send =
+        "  mutation sent as shape string then again\n  action again:\n    send sent = save(1)\n";
+    for (members, id) in [
+        ("  state n = missing\n", "type-unknown-name"),
+        ("  action go:\n    nope()\n", "type-unknown-command"),
+        ("  state n = 0\n  action go:\n    n = \"a\"\n", "type-assign"),
+        ("  action go:\n    n = 1\n", "type-assign-not-state"),
+        ("  derive n = 1\n  action go:\n    refresh n\n", "type-refresh-not-resource"),
+        ("  mutation sent as shape string refreshes n\n", "type-refreshes-not-resource"),
+        ("  state n = 0\n  action go:\n    n = 1\n  task t when n:\n    after(1, go)\n", "type-task-gate"),
+        ("  state n = 0\n  action go:\n    n = 1\n  task t when visitVisible():\n    after(1, go)\n", "type-visit-visible"),
+        ("  state n = 0\n  task t mount:\n    every(5, go)\n", "analyze-unknown-action"),
+        ("  state n = 0\n  action go(to: number):\n    n = to\n  task t mount:\n    every(5, go)\n", "analyze-handler-arity"),
+        (send, "analyze-then-self-send"),
+        ("  state n = 0\n  action go:\n    n = 1\n  task t mount:\n    every(0, go)\n", "lower-timer-interval"),
+        ("  state n = 0\n  action go:\n    n = 1\n  task t mount:\n    every(5, go, wait=nope)\n", "lower-timer-wait"),
+        ("  state n = 0\n  action go:\n    n = 1\n  task t mount:\n    change(go)\n", "lower-change-task"),
+    ] {
+        let store = format!("store Desk:\n{members}");
+        let outer = format!("{store}\nstore Outer:\n  store inner = Desk()\n");
+        for (stores, line) in [(&store, "store desk = Desk"), (&outer, "store desk = Outer")] {
+            let error = refused(&format!("{SOURCES}component App:\n  {line}()\n  view:\n    text \"x\"\n\n{stores}"));
+            assert_eq!(error.id, id, "{error}");
+            let note = format!("`{line}(…)` puts this store into `App`");
+            let related: Vec<_> = error.related.iter().map(|r| &*r.note).collect();
+            assert_eq!(related, [note], "{error}");
+        }
+    }
+}
+
+/// A target refuses a member before the checks of the language, and a store has its own file.
+#[test]
+fn a_target_names_the_line_that_owns_a_refused_member() {
+    let app = "use Desk from \"./desk.contract\"\n\ncomponent App:\n  store desk = Desk()\n  view:\n    text desk.draft\n";
+    let desk = "store Desk:\n  state draft = \"\" restore\n";
+    let files = [("app.contract", app), ("desk.contract", desk)];
+    let root = Folder::app(&files);
+    let built = contract::CompileSession::new().compile_path_ported_for_target(&root, "tvos");
+    let error = built
+        .err()
+        .expect("tvOS has no windows to restore")
+        .remove(0);
+    assert_eq!(error.id, "lower-window-restore");
+    assert_store_line(&files, &error);
+    let related = &error.related[0];
+    assert_eq!(related.span.line, 4);
+    assert!(related.file.as_ref().unwrap().ends_with("app.contract"));
+}
+
+/// The state of a store can start from a request above its owner. The error is at the use of the
+/// owner, so its message has the line.
+#[test]
+fn a_state_that_starts_from_a_request_names_the_store_line() {
+    let error = refused(&format!("{SOURCES}component App:\n  view:\n    Panel()\n\ncomponent Panel:\n  resource rows = load(1) as shape string else empty()\n  view:\n    Child(start=rows.length)\n\ncomponent Child(start: number):\n  store desk = Desk(start)\n  view:\n    text `${{desk.n}}`\n\nstore Desk(start: number):\n  state n = start\n"));
+    assert_eq!(error.id, "type-state-reads-request");
+    let line = ". `desk.n` comes from the line `store desk = Desk(…)`";
+    assert!(error.message.contains(line), "{error}");
+}
+
+/// A schedule that no owner can make right is refused in a store that nobody owns.
+#[test]
+fn the_schedules_of_a_store_without_an_owner_are_checked() {
+    for (task, id) in [
+        ("mount:\n    change(tick)", "lower-change-task"),
+        ("mount:\n    every(0, tick)", "lower-timer-interval"),
+        ("mount:\n    after(1.5, tick)", "lower-timer-interval"),
+    ] {
+        let store = |task: &str| {
+            format!("component App:\n  view:\n    text \"x\"\n\nstore Desk:\n  state n = 0\n  action tick:\n    n = n + 1\n  task beat {task}\n")
+        };
+        let error = refused(&store(task));
+        assert_eq!((&*error.id, error.related.len()), (id, 0), "{error}");
+        contract::compile(&store("key=n:\n    change(tick)")).unwrap();
+        contract::compile(&store("mount:\n    every(frame, tick)")).unwrap();
     }
 }

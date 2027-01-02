@@ -2,6 +2,7 @@
 //! make the same plan, or the same diagnostic at the matching line (LLP 1035.005.004 D2).
 
 use crate::folder::Folder;
+use crate::stores_within::assert_store_line;
 use std::path::Path;
 
 /// A kind of member. In each text `§draft` is `desk.draft` with a store and `draft` by hand, and
@@ -735,6 +736,7 @@ fn outcome(files: &[(&'static str, String)], used: Use) -> Result<String, String
             .replace("order:pending", "waits")
     };
     let refused = |e: &contract::CompileError| {
+        assert_store_line(&texts, e);
         let of = e.file.as_ref().and_then(|f| f.file_name()?.to_str());
         let (_, text) = files
             .iter()

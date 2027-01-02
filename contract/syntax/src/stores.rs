@@ -290,9 +290,19 @@ impl File {
         self.with_lines(c, &members, message)
     }
 
-    /// `message` with the lines of `c` that put `members` into it.
-    fn with_lines(&self, c: &Component, members: &[&str], mut message: String) -> String {
-        let mut lines: Vec<String> = Vec::new();
+    /// `message` about `member` of `component`, with the `store` line that put it there.
+    pub fn with_line(&self, component: &str, member: &str, message: String) -> String {
+        let c = self.components.iter().find(|c| c.name == component);
+        let line = c.and_then(|c| self.lines(c, &[member_shown(member)]).pop());
+        match line {
+            Some(line) => format!("{message}. {line}"),
+            None => message,
+        }
+    }
+
+    /// The lines of `c` that put `members` into it.
+    fn lines(&self, c: &Component, members: &[&str]) -> Vec<String> {
+        let mut lines = Vec::new();
         for member in members {
             let used = (c.stores.written()).find(|used| member_of(member, &used.alias).is_some());
             if let Some(used) = used {
@@ -302,6 +312,12 @@ impl File {
                 ));
             }
         }
+        lines
+    }
+
+    /// `message` with the lines of `c` that put `members` into it.
+    fn with_lines(&self, c: &Component, members: &[&str], mut message: String) -> String {
+        let lines = self.lines(c, members);
         if lines.is_empty() {
             return message;
         }

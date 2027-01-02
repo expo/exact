@@ -1,6 +1,7 @@
 //! A store's members are the ones its owner would declare by hand (LLP 1035.005.004).
 
 use crate::folder::Folder;
+use crate::stores_within::assert_store_line;
 
 const DATA: &str = r#"
 type Order = { id: string, title: string }
@@ -257,7 +258,9 @@ fn refused(cases: &[Refusal]) {
     contract::compile(SMALL).unwrap();
     for (old, new, id, says) in cases {
         assert!(SMALL.contains(old), "{old}");
-        let error = contract::compile(&SMALL.replacen(old, new, 1)).unwrap_err();
+        let source = SMALL.replacen(old, new, 1);
+        let error = contract::compile(&source).unwrap_err();
+        assert_store_line(&[("app.contract", &source)], &error);
         assert_eq!(error.id, *id, "{new}: {}", error.message);
         assert!(error.message.contains(says), "{new}: {}", error.message);
     }
@@ -1137,6 +1140,7 @@ fn a_store_asks_if_its_visit_is_on_screen() {
 fn refusals(files: &[(&str, &str)]) -> Vec<(String, String)> {
     let errors = contract::compile_path_all(&Folder::app(files), false);
     let errors = errors.err().unwrap_or_default();
+    errors.iter().for_each(|e| assert_store_line(files, e));
     errors.into_iter().map(|e| (e.id, e.message)).collect()
 }
 
