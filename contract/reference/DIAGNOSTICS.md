@@ -10390,10 +10390,11 @@ component App:
             button "Delete" commandfor="confirm" command="show-modal"
           dialog id="confirm" aria-label="Delete draft?":
             button "Cancel" commandfor="confirm" command="close"
+          text "Footer"
 ```
 
 ```text
-8:11 warning [lower-toolbar-order] iOS leaves these actions inline because the bottom toolbar must be the last child of the route. Move the `dialog` above this row.
+8:11 warning [lower-toolbar-order] iOS leaves these actions inline. Move the bottom toolbar below the other page content. Dialogs and popovers can go on either side.
 ```
 
 ### `lower-transform-drag-handlers`

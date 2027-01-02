@@ -158,7 +158,13 @@ impl RouteTree<'_> {
         page: u32,
         mut search: bool,
     ) {
-        let Some(&bar) = self.rows.children(page).last() else {
+        let Some(&bar) = self
+            .rows
+            .children(page)
+            .iter()
+            .rev()
+            .find(|&&id| self.nav.nodes[&id].facts & (fact::LAYER | fact::METADATA) == 0)
+        else {
             return;
         };
         let row = &self.nav.nodes[&bar];

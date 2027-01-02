@@ -336,6 +336,28 @@ impl Lowerer<'_> {
         // @ref LLP 1084 D7 — the platform's separator under a grouped row; a
         // native button row is the platform's control, under none.
         let separated = separated.filter(|_| !native_button);
+        if self.cx.shortcut_platform == Some("macos") {
+            if tag == "row"
+                && button_spinner::toolbar(n, "bottom")
+                && menu_rows::literal(attrs, "role") == Some("toolbar")
+            {
+                sheet.extend(grouped::bottom_toolbar(*span));
+            } else if native_button
+                && self.bottom_toolbar_parent
+                && !expanded
+                    .iter()
+                    .flatten()
+                    .chain(attrs)
+                    .any(|a| a.name == "buttonStyle")
+            {
+                sheet.push(Attr {
+                    name: "buttonStyle".into(),
+                    value: Expr::Str("borderless".into(), *span),
+                    span: *span,
+                    written: IMPLIED,
+                });
+            }
+        }
         let sheet_len = sheet.len();
         let class_len = expanded.as_ref().map_or(0, Vec::len) + sheet_len;
         match &mut expanded {

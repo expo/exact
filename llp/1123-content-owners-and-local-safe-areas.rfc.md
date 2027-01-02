@@ -393,9 +393,15 @@ On iOS a final direct row with `role="toolbar"` and literal
 `toolbarPlacement="bottom"` supplies the page’s toolbar items, even with
 `navigationBar="none"`. On a keyed screen or one shown by an `outlet`,
 the iOS check warns at the row when another direct element always follows
-it. A `let` or `with style` adds no box. Even a closed dialog counts as a
-child, so put dialogs above the toolbar. A row with `display="none"` or
+it in the page flow. Skip dialogs, popovers and document metadata on
+either side of the row. A `let` or `with style` adds no box. A row with `display="none"` or
 `appearance="none"` needs no warning.
+
+On macOS and the web the row stays in the layout. Give it the free space
+above it, a top separator and borderless actions. The Mac compiler puts
+these defaults before classes and local styles. The browser uses the
+host layer and keeps the row visible at the bottom while scrolling.
+Only a page with a bottom toolbar needs these defaults.
 
 A measurement box with `visibility="hidden"` contributes no item.
 A plain empty view between or beside actions denotes flexible space. Use

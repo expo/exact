@@ -171,10 +171,14 @@ pub(crate) fn page_toolbars(plan: &Plan) -> bool {
                     let page = plan.node(id);
                     !super::has_prop(plan, &page, PropId::NavigationKey)
                         || super::has_prop(plan, &page, PropId::NavigationBack)
-                        || plan
-                            .nodes
-                            .iter()
-                            .any(|other| other.parent == Some(id) && other.order > node.order)
+                        || plan.nodes.iter().any(|other| {
+                            other.parent == Some(id)
+                                && other.order > node.order
+                                && !super::has_prop(plan, &other, PropId::Popover)
+                                && crate::admit::last_prop(plan, &other, PropId::SemanticTag)
+                                    .and_then(|b| super::literal_string(plan, b.expr))
+                                    != Some("dialog")
+                        })
                 })
                 || super::node_styles(plan, &node).any(|b| {
                     b.is_style(StyleId::Appearance) && super::may_return_word(plan, &b, "none")

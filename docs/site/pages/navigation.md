@@ -407,7 +407,9 @@ On iOS 26 and later, an iPhone shows search as a field or a button to fit the wi
 
 To keep Search as a magnifying glass even when a field would fit, add `searchBarPlacement="button"` to the search input in the iOS entry. On iOS 26 and later, tapping the button opens the field. Rotating the phone keeps the search open. Cancel brings back the button, Filter and Add. Earlier versions use automatic placement. Omit the attribute on macOS, where the bottom row stays in the page and the window toolbar manages its own search field.
 
-The row must be the last child of the route's outer element, and the screen needs a navigation bar. Use one search field for each screen, here or in the `header`. The web, macOS and Android draw the row where you wrote it. Linux and Windows refuse `toolbarPlacement`.
+On iOS and iPadOS, put the row after the screen’s other content, directly inside the route’s outer element. A `dialog` or a box with `popover` can come before or after the row. Search needs a navigation bar. Use one search field for each screen, here or in the `header`.
+
+On macOS and the web, the row sits at the bottom of a column with a top separator and borderless buttons. Give the list above it `flex=1` so the list scrolls and the actions stay in reach. Set padding, spacing or borders on the row to override the defaults. Android draws the row where you wrote it. Linux and Windows refuse `toolbarPlacement`.
 
 ### Put controls beside the search field
 

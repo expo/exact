@@ -1336,3 +1336,54 @@ fn glass_panel_follows_the_window_corners() {
         );
     }
 }
+
+#[test]
+#[ignore = "checks bottom action buttons in an AppKit window"]
+fn bottom_actions_on_appkit() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state on = false
+  action save:
+    on = !on
+  view:
+    column width=400 height=300:
+      text "Editor"
+      row role="toolbar" toolbarPlacement="bottom" aria-label="Actions" testId="bar":
+        button "Save" press=save testId="save"
+        view flex=1
+        button "Delete" destructive=true testId="delete" press=save
+        button "Done" buttonStyle="filled" press=save testId="done"
+"#,
+    )
+    .unwrap();
+    let exercise = r#"
+extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let host = sessionView else { fatalError("no window") }
+    func view(_ name: String) -> NSView {
+      let id = host.testIds.first(where: { $0.value == name })!.key
+      return host.views[id]!
+    }
+    func face(_ name: String) -> MacButtonFace {
+      view(name).subviews.compactMap { $0 as? MacButtonFace }.first!
+    }
+    let bar = view("bar")
+    let bounds = bar.convert(bar.bounds, to: host)
+    precondition(abs(bounds.maxY - 300) < 1 && bounds.height >= 44)
+    precondition(!face("save").cell.isBordered)
+    precondition(!face("delete").cell.isBordered)
+    precondition(face("done").cell.isBordered)
+  }
+}
+"#;
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-bottom-actions"),
+        "BottomActions",
+        exercise,
+        false,
+    );
+}

@@ -627,6 +627,7 @@ fn a_header_can_require_the_navigation_bar() {
 }
 
 const TOOLS: &str = "          row role=\"toolbar\" toolbarPlacement=\"bottom\" aria-label=\"Actions\"\n            button \"Delete\" press=go\n";
+const FOOTER: &str = "          text \"Footer\"\n";
 const DIALOG: &str =
     "          dialog aria-label=\"Delete draft?\"\n            text \"Confirm\"\n";
 
@@ -646,35 +647,67 @@ fn toolbar_warnings(source: &str, host: &str) -> Vec<contract::CompileError> {
 }
 
 #[test]
-fn a_bottom_toolbar_needs_to_end_the_route() {
+fn a_bottom_toolbar_ends_the_route_except_for_overlays() {
     let page = route("  h1 \"Edit\"");
-    let footer = "          text \"Footer\"\n";
-    let unkeyed = page.replace("navigationKey=`${top(nav).id}`", "navigationBack=\"back\"");
-    let source = format!("{unkeyed}{TOOLS}{DIALOG}");
-    let warnings = toolbar_warnings(&source, "ios");
-    assert_eq!(warnings.len(), 1);
-    assert_eq!(contract::warning_rank(&warnings[0]), 0);
-    assert_eq!(warnings[0].span.line, page.lines().count() as u32 + 1);
-    assert!(warnings[0].message.contains("Move the `dialog` above"));
-    for host in ["android", "macos", "web"] {
-        assert!(toolbar_warnings(&source, host).is_empty(), "{host}");
-    }
-    for tail in [footer.to_owned(), format!("{DIALOG}{footer}")] {
-        let warnings = toolbar_warnings(&format!("{page}{TOOLS}{tail}"), "ios");
+    let popover = "          column popover=\"auto\" id=\"info\"\n";
+    for tail in [FOOTER.to_owned(), format!("{DIALOG}{FOOTER}{popover}")] {
+        let source = format!("{page}{TOOLS}{tail}");
+        let warnings = toolbar_warnings(&source, "ios");
         assert_eq!(warnings.len(), 1);
-        assert!(!warnings[0].message.contains("dialog"));
+        assert_eq!(contract::warning_rank(&warnings[0]), 0);
+        assert_eq!(warnings[0].span.line, page.lines().count() as u32 + 1);
+        for host in ["android", "macos", "web"] {
+            assert!(toolbar_warnings(&source, host).is_empty(), "{host}");
+        }
     }
-    assert!(toolbar_warnings(&format!("{page}{DIALOG}{TOOLS}"), "ios").is_empty());
-    let choice = format!("          if n > 0\n  {footer}");
-    assert!(toolbar_warnings(&format!("{page}{TOOLS}{choice}"), "ios").is_empty());
-    for (tail, remedy) in [
-        (DIALOG, "Move the dialogs above"),
-        (&choice, "Move the `dialog` above"),
+    let axis = TOOLS.replace("press=go", r#"press=go -exact-bar-axis="automatic""#);
+    assert!(toolbar_warnings(&format!("{page}{axis}{DIALOG}{popover}"), "ios").is_empty());
+    for tail in [
+        format!("{DIALOG}{popover}"),
+        format!("          if n > 0\n  {FOOTER}"),
     ] {
-        let warnings = toolbar_warnings(&format!("{source}{tail}"), "ios");
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].message.contains(remedy), "{warnings:?}");
+        assert!(toolbar_warnings(&format!("{page}{DIALOG}{TOOLS}{tail}"), "ios").is_empty());
     }
+}
+
+#[test]
+fn mac_bottom_toolbar_defaults_yield_to_authored_styles() {
+    use exact_kernel_style::Dimension;
+    let files = crate::diagnostics::App::new();
+    let path = files.write(
+        "app.contract",
+        r#"component App:
+  view:
+    column:
+      row role="toolbar" toolbarPlacement="bottom" testId="bar" padding-left=23:
+        button "Save" testId="save"
+        button "Done" testId="done" buttonStyle="filled"
+      button "Outside" testId="outside"
+"#,
+    );
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&path, "macos").unwrap()
+    else {
+        panic!()
+    };
+    let runner = Runner::boot(
+        contract::bake(plan, NoData).unwrap(),
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let k = runner.kernel();
+    let node = |id: &str| k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
+    assert_eq!(node("bar").style.padding_right, Dimension::Points(12.));
+    assert_eq!(node("bar").style.padding_left, Dimension::Points(23.));
+    assert_eq!(
+        node("save").props.str(PropId::ButtonStyle),
+        Some("borderless")
+    );
+    assert_eq!(node("done").props.str(PropId::ButtonStyle), Some("filled"));
+    assert_eq!(node("outside").props.str(PropId::ButtonStyle), None);
 }
 
 #[test]
@@ -683,11 +716,11 @@ fn an_outlet_checks_only_the_screen_root() {
       row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
         button "Delete" press=flip
       dialog aria-label="Delete draft?":
-        text "Confirm""#;
+        text "Confirm"
+      text "Footer""#;
     let app = |view| bars(view, "header:\n      h1 title");
     let warnings = toolbar_warnings(&app(screen), "ios");
     assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].message.contains("Move the `dialog` above"));
     let nested = format!("column:\n      {}", screen.replace('\n', "\n  "));
     assert!(toolbar_warnings(&app(&nested), "ios").is_empty());
 }
@@ -696,7 +729,7 @@ fn an_outlet_checks_only_the_screen_root() {
 fn hiding_the_navigation_bar_keeps_the_bottom_toolbar() {
     let page = route("  h1 \"Edit\"").replace("inset=0", "inset=0 navigationBar=\"none\"");
     assert_eq!(
-        toolbar_warnings(&format!("{page}{TOOLS}{DIALOG}"), "ios").len(),
+        toolbar_warnings(&format!("{page}{TOOLS}{FOOTER}"), "ios").len(),
         1
     );
 }
@@ -715,6 +748,7 @@ component App:
               button "Delete" commandfor="ask" command="show-modal"
             dialog id="ask" aria-label="Delete draft?":
               button "Cancel" commandfor="ask" command="close"
+            text "Footer"
 "#;
     assert_eq!(toolbar_warnings(source, "ios").len(), 1);
 }
@@ -724,12 +758,12 @@ fn a_hidden_or_authored_toolbar_needs_no_reordering() {
     let page = route("  h1 \"Edit\"");
     let tools = TOOLS.replace("row ", "row class=Off ");
     for name in ["display", "appearance"] {
-        let source = format!("style Off\n  {name}=\"none\"\n{page}{tools}{DIALOG}");
+        let source = format!("style Off\n  {name}=\"none\"\n{page}{tools}{FOOTER}");
         assert!(toolbar_warnings(&source, "ios").is_empty(), "{name}");
     }
     let visible = tools.replace("class=Off", "class=Off display=\"flex\"");
     assert_eq!(
-        toolbar_warnings(&format!("{OFF}{page}{visible}{DIALOG}"), "ios").len(),
+        toolbar_warnings(&format!("{OFF}{page}{visible}{FOOTER}"), "ios").len(),
         1
     );
 }
@@ -745,8 +779,7 @@ fn let_and_style_blocks_keep_the_toolbar_and_dialog_as_siblings() {
         format!("{TOOLS}{styled}"),
     ] {
         let warnings = toolbar_warnings(&format!("{page}{body}"), "ios");
-        assert_eq!(warnings.len(), 1, "{body}");
-        assert!(warnings[0].message.contains("Move the `dialog` above"));
+        assert!(warnings.is_empty(), "{body}");
     }
 }
 

@@ -494,10 +494,15 @@ fn suppressed(attrs: &[Attr], styles: &[StyleDecl]) -> bool {
 }
 
 fn last(nodes: &[Node]) -> Option<&Node> {
-    match nodes.last()? {
-        Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
-            last(body)
-        }
-        node => Some(node),
-    }
+    nodes
+        .iter()
+        .rev()
+        .filter(|node| !super::metadata(node))
+        .find_map(|node| match node {
+            Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                last(body)
+            }
+            Node::Element { tag, attrs, .. } if header_bar::overlay(tag, attrs) => None,
+            node => Some(node),
+        })
 }

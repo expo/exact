@@ -677,6 +677,7 @@ component App:
             button "Delete" commandfor="confirm" command="show-modal"
           dialog id="confirm" aria-label="Delete draft?":
             button "Cancel" commandfor="confirm" command="close"
+          text "Footer"
 ---
 == lower-row-motion
 component App:

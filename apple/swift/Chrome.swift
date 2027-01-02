@@ -429,8 +429,17 @@ private final class ChromeTitle {
 @MainActor
 func bottomToolbar(_ route: UInt32, _ chrome: ExactSceneChrome?, in scene: Snapshot) -> UInt32? {
   let page = toolbarPage(scene, route, chrome?.header ?? 0)
-  guard let id = scene.children(page).last, id != chrome?.header else { return nil }
-  return (scene.row(id, .covered) as ExactSceneCovered?)?.node
+  // The engine covers the toolbar even when overlays follow it. Other covered
+  // children, such as inactive pages, have no items for this route.
+  return scene.children(page).last { id in
+    guard id != chrome?.header, (scene.row(id, .covered) as ExactSceneCovered?) != nil else {
+      return false
+    }
+    return scene.children(id).contains { child in
+      guard let item: ExactSceneChromeItem = scene.row(child, .chromeitem) else { return false }
+      return item.route == route && item.header == id
+    }
+  }
 }
 
 @MainActor

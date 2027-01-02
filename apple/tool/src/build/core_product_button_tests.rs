@@ -410,6 +410,7 @@ fn only_the_last_row_of_a_route_can_be_a_native_bottom_toolbar() {
     for (appearance, after, inline) in [
         ("", "", false),
         ("", r#"button "After" press=toggle"#, true),
+        ("", r#"column id="info" popover="auto""#, false),
         (r#"appearance="none""#, "", true),
         (r#"appearance=(on ? "none" : "auto")"#, "", true),
     ] {

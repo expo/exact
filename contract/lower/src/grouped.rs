@@ -233,6 +233,26 @@ pub(crate) fn split(attrs: &[Attr]) -> (Vec<Attr>, Option<Vec<Attr>>) {
     }
     (sheet, Some(rest))
 }
+/// AppKit draws the buttons and supplies its separator colour. Put the layout
+/// under the row's classes just as for a list section (LLP 1123).
+pub(crate) fn bottom_toolbar(span: Span) -> Vec<Attr> {
+    split(&[
+        s("align-items", "center", span),
+        s("margin-top", "auto", span),
+        n("flex-shrink", 0., span),
+        n("min-height", 44., span),
+        n("column-gap", 8., span),
+        n("padding-left", 12., span),
+        n("padding-right", 12., span),
+        n("padding-top", 6., span),
+        n("padding-bottom", 6., span),
+        n("border-top-width", 1., span),
+        s("border-top-style", "solid", span),
+        m("border-top-color", "separator", span),
+    ])
+    .0
+}
+
 fn s(name: &str, value: &str, span: Span) -> Attr {
     attr(name, Expr::Str(value.into(), span), span)
 }

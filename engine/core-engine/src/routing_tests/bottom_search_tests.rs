@@ -28,6 +28,21 @@ component App:
     for (tag, source, projected) in [
         ("one field", source.to_owned(), true),
         (
+            "dialog",
+            format!("{source}          dialog aria-label=\"Confirm\":\n            text \"Sure?\""),
+            true,
+        ),
+        (
+            "popover",
+            format!("{source}          column id=\"tip\" popover=\"auto\""),
+            true,
+        ),
+        (
+            "footer",
+            format!("{source}          text \"Footer\""),
+            false,
+        ),
+        (
             "button",
             source.replace("value=query", r#"searchBarPlacement="button" value=query"#),
             true,
