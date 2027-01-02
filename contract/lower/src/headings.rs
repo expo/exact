@@ -41,7 +41,10 @@ impl crate::Lowerer<'_> {
         bindings: &mut Vec<BindingsRow>,
     ) -> Result<(), crate::LowerError> {
         use contract_syntax::Expr;
-        if tag != "text" {
+        // `h1` to `h6` around a link are a `column`, with the tag's own span on both attributes.
+        let span = |name| attrs.iter().find(|a| a.name == name).map(|a| a.span);
+        let boxed = tag == "column" && span("role").is_some_and(|s| span("aria-level") == Some(s));
+        if tag != "text" && !boxed {
             return Ok(());
         }
         let role = attrs

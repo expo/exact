@@ -962,7 +962,7 @@ impl Parser<'_> {
                 },
             );
         }
-        let tag = super::view::heading_tag(word, span, &mut attrs)?;
+        let tag = super::view::heading_tag(word, span, &mut attrs, children)?;
         super::states::check_children(&attrs, children)?;
         self.record_extent(span);
         out.push(Node::Element {

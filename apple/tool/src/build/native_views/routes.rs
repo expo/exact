@@ -106,7 +106,8 @@ fn mapper(
     swift
 }
 
-const ENCODE: &str = r#"  let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~!*'()")
+/// Ends a Swift function that puts the percent-encoded `raw` in place of `%s` in `template`.
+pub const ENCODE: &str = r#"  let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~!*'()")
   guard let value = raw.addingPercentEncoding(withAllowedCharacters: allowed)
   else { return nil }
   return template.replacingOccurrences(of: "%s", with: value)
