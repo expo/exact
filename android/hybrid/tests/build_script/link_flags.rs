@@ -114,8 +114,13 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
     let script = super::BUILD;
     let block = &script[script.find("if [ \"$has_local_calls\" = 1 ] ||").unwrap()..];
     let block = &block[..block.find("if [ \"$profile\" = host-dev ]").unwrap()];
-    let policy = &script[script.find("[ \"$app_code_http\"").unwrap()..];
-    let policy = &policy[..policy.find("if [ \"$dev_host\"").unwrap()];
+    let policy = script
+        .split_once("rm -f \"$stage/assets/app.ibc\"\nfi\n")
+        .unwrap()
+        .1;
+    let policy = policy.split_once("if [ \"$app_vectors\"").unwrap().0;
+    let exports = script.split_once("jni_exports=").unwrap().1;
+    let exports = exports.split_once("\n# A file name").unwrap().0;
     let (clients, inputs) = include_str!("../../host-sources.sh")
         .split_once("for f in ")
         .unwrap();
@@ -126,9 +131,14 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
 rustflags= actor_modules=0 app_ibc=$has_ibc
 {policy}
 {block}
-{clients}
-[ "$has_ibex_http" = "$expected_client" ]
 echo $rustflags
+set +u
+jni_map_file=host.map
+jni_exports={exports}
+set -u
+echo "$jni_exports"
+{clients}
+echo "$has_app_http"
 host_dir=host
 for base in LibraryHttpStub.kt LibrarySocketsStub.kt; do
     f=$host_dir/$base
@@ -140,15 +150,6 @@ printf '%s\n' "$@"
     );
     for (code, http, upload, download, secrets, flags) in [
         ("ts", "0", "0", "0", "0", ""),
-        (
-            "ts actor socket rust",
-            "0",
-            "0",
-            "0",
-            "0",
-            "--cfg exact_actor_sockets --cfg exact_app_library \
-             --cfg exact_no_actor_modules --cfg exact_no_module_calls --cfg exact_local_calls",
-        ),
         (
             "ts actor socket rust compiled-ws",
             "0",
@@ -167,25 +168,41 @@ printf '%s\n' "$@"
             "--cfg exact_actor_sockets --cfg exact_no_actor_modules \
              --cfg exact_no_module_calls --cfg exact_local_calls",
         ),
-        // Only `app.ts` has `net.fetch`, so compiled code brings no client of its own.
+        ("ts rust", "0", "0", "0", "0", "--cfg exact_app_library"),
         (
-            "ts actor rust",
-            "1",
-            "0",
-            "0",
-            "0",
-            "--cfg exact_app_http --cfg exact_no_library_http --cfg exact_app_library \
-             --cfg exact_no_actor_modules \
+            "ts rust compiled-fetch", "0", "0", "0", "0",
+            "--cfg exact_library_http --cfg exact_app_library",
+        ),
+        (
+            "ts rust", "1", "0", "0", "0",
+            "--cfg exact_app_http --cfg exact_app_library --cfg exact_no_module_calls \
+             --cfg exact_local_calls",
+        ),
+        (
+            "ts rust compiled-fetch", "1", "0", "0", "0",
+            "--cfg exact_app_http --cfg exact_library_http --cfg exact_app_library \
              --cfg exact_no_module_calls --cfg exact_local_calls",
         ),
         (
-            "ts actor rust compiled-fetch",
-            "0",
-            "0",
-            "0",
-            "0",
-            "--cfg exact_app_http --cfg exact_app_library --cfg exact_no_actor_modules \
+            "ts actor socket rust", "0", "0", "0", "0",
+            "--cfg exact_actor_sockets --cfg exact_app_library --cfg exact_no_actor_modules \
              --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
+        (
+            "ts actor socket rust compiled-fetch", "0", "0", "0", "0",
+            "--cfg exact_actor_sockets --cfg exact_library_http --cfg exact_app_library \
+             --cfg exact_no_actor_modules --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
+        (
+            "ts actor socket rust", "1", "0", "0", "0",
+            "--cfg exact_actor_sockets --cfg exact_app_http --cfg exact_app_library \
+             --cfg exact_no_actor_modules --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
+        (
+            "ts actor socket rust compiled-fetch", "1", "0", "0", "0",
+            "--cfg exact_actor_sockets --cfg exact_app_http --cfg exact_library_http \
+             --cfg exact_app_library --cfg exact_no_actor_modules --cfg exact_no_module_calls \
+             --cfg exact_local_calls",
         ),
         (
             "ts actor",
@@ -219,7 +236,7 @@ printf '%s\n' "$@"
             "0",
             "0",
             "0",
-            "--cfg exact_app_http --cfg exact_app_library",
+            "--cfg exact_library_http --cfg exact_app_library",
         ),
         (
             "rust dev",
@@ -269,7 +286,8 @@ printf '%s\n' "$@"
             "0",
             "0",
             "0",
-            "--cfg exact_app_direct --cfg exact_app_code_dev --cfg exact_app_library",
+            "--cfg exact_app_download --cfg exact_app_upload --cfg exact_app_http \
+             --cfg exact_library_http --cfg exact_app_direct --cfg exact_app_code_dev --cfg exact_app_library",
         ),
         // Each service of compiled code that the app uses.
         (
@@ -288,14 +306,6 @@ printf '%s\n' "$@"
             .envs([
                 ("has_local_calls", has("calls")),
                 ("has_ibc", has("ts")),
-                (
-                    "expected_client",
-                    if flags.contains("exact_app_http") {
-                        has("ts")
-                    } else {
-                        "0"
-                    },
-                ),
                 ("has_data_actor", has("actor")),
                 ("has_actor_sockets", has("socket")),
                 ("app_code_sockets", has("compiled-ws")),
@@ -320,6 +330,14 @@ printf '%s\n' "$@"
         let selected = String::from_utf8(output.stdout).unwrap();
         let mut lines = selected.lines();
         assert_eq!(lines.next(), Some(flags), "{code}");
+        let exports = lines.next().unwrap();
+        for (client, flag) in [
+            ("AppHttpNative", "exact_app_http"),
+            ("LibraryHttpNative", "exact_library_http"),
+        ] {
+            assert_eq!(exports.contains(client), flags.contains(flag), "{code} {client}");
+        }
+        assert_eq!(lines.next(), Some(http), "{code} Kotlin client");
         let files: Vec<_> = lines.collect();
         assert_eq!(
             files.contains(&"host/appcode/LibrarySockets.kt"),

@@ -6,7 +6,7 @@ An app can keep two kinds of data on the device: a small value, such as a settin
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Saved | Saved |
 | A value of one window | `state name = value restore` | Kept for the tab | Restored with the scene in standalone apps | Kept for the window, also when Android ends the app in the background | Restored with the main window and unnamed windows in standalone apps | Restored with the windows that were open when a built app ended | Restored with the windows that were open when a built app ended |
-| Records | `collection` and `write` | Refused | Saved in standalone apps | Saved | Saved | Saved | Refused |
+| Records | `collection` and `write` | Saved in the browser | Saved in standalone apps | Saved | Saved | Saved | Refused |
 
 "Refused" means that `exact check <host>` stops at the declaration.
 
@@ -310,7 +310,7 @@ component Library:
 
 If the library uses a local [collection](#keep-records-in-a-collection), pass the row's key to `select`. The window saves the key and the sidebar flag. Read the item from the collection and allow for a row that has since been deleted.
 
-On iOS and Android the stack of screens returns with the window even without `restore`, and an ordinary `state` does not. If a screen reads which item it shows from an ordinary `state`, it returns without the item. [Keep the item in the route](contract.md#keep-the-item-in-the-route), as in `/recipes/:id`, and use `restore` for what has no place in an address.
+On iOS (except with an account collection) and Android, the stack of screens returns with the window even without `restore`, and an ordinary `state` does not. If a screen reads which item it shows from an ordinary `state`, it returns without the item. [Keep the item in the route](contract.md#keep-the-item-in-the-route), as in `/recipes/:id`, and use `restore` for what has no place in an address.
 
 - **Web.** The browser keeps the value in the tab's `sessionStorage` under `app.id`. A reload or Back from another site shows it in the first frame, and a tab that the browser reopens has it too. A new tab starts with the declared value. A tab that the person duplicates starts with a copy of the values, and the two are separate from then on. Nothing is stored until an action changes the value. A `reset` after that stores the declared value in its place.
 - **Android.** The value is saved with the activity's state. It returns when Android recreates the activity or ends the app in the background. Android recreates the activity while the app is on the screen when the display's density changes, as with the “Display size” setting, or on a foldable whose two screens differ in density. The stack of screens returns then, but an ordinary `state` starts from its declared value and a list starts at its top. The value ends when the person closes the activity. An app with [Exact's sign-in](sign-in.md#sign-in-on-android) saves it for the account that is signed in. A recreated activity starts signed out, and the value returns when the same account signs in. The sign-in of another account deletes it, and so does a `reset` before the sign-in.
@@ -334,7 +334,7 @@ On iOS and Android the stack of screens returns with the window even without `re
 
 ## Keep records in a collection
 
-A collection holds records of one type, each with a unique string key. Actions add, change and remove records with `write`, and the host keeps them in a store on the device. A collection stays on the device: Exact does not sync it with a server.
+An `origin` collection holds records of one type, each with a unique string key. Actions add, change and remove records with `write`, and the host keeps them in a store on the device. These writes stay on the device.
 
 In this reading list, type a title and select **Add book**. To rename a book, type its new title in the same field and select **Rename** on its row.
 
@@ -406,6 +406,27 @@ component Books:
 - The key field is a `string`. The other fields each hold a `string`, a `number`, a `bool` or a string enum such as `enum<"low", "high">`. A named enum with cases, an option, a list or a record field gets `type-collection-field`.
 - `order (addedAt desc)` sorts the records by one `string` or `number` field, `asc` or `desc`. Without `order`, the records are sorted by key.
 - An app declares at most one collection. A second one is refused with `type-collection-count`.
+
+In a standalone iOS or macOS app with one window, use `from` for a read-only copy of a public list. Give the app an `app.id` in `app.json`. This example expects a JSON array such as `[{"id":1,"title":"Tea"}]`. Replace the URL with your endpoint.
+
+```contract
+type Product = { id: number, title: string }
+source products() -> Product[]:
+  url "https://products.example/items"
+  timeout 1500
+collection items: Product key id from products():
+  order (id)
+component App:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for item in items:
+        row height=48:
+          text item.title
+```
+
+The app reads saved rows and asks for a fresh list each time it opens. A valid reply replaces the whole list, including when the array is empty. Here `timeout 1500` cancels the request after 1.5 seconds and the app ignores a late reply. Omit that line to use the host’s default. The saved rows stay in place if the request times out, the device is offline, the server returns HTTP 204, 205 or 206, or the reply fails validation. Use `failed(items)` to show that the refresh failed.
+
+Use one key, order by that key and return all rows in one reply with fields named as declared. Leave out sign-in, kept mutations and field mappings. On iOS and macOS, use a device-local `origin` collection if your app needs signed updates through `delivery.json`.
 
 ### Change records
 
@@ -521,19 +542,19 @@ On hosts that show the app sooner, `pending(books)` is true while the store open
   - The app can read HTTP sources, show a [picture that a source answers](contract.md#show-a-picture-that-needs-a-header) and [send an order once](orders.md). To keep such pictures between launches with `host.macos.pictureCache`, add an [account partition](sign-in.md#keep-records-per-account).
   - To open another copy of the reading list, declare `routes nav:` with an indented `library "/"` before `component Books:`. Put `link "New window" href="/" target="_blank"` in the column. An action can also call `openWindow(path("library"), reuse=false)`. Set `reuse=true` to bring forward a window already showing the library. Use unnamed windows.
   - Add a book in either window and both lists show it once the store saves it. The draft in the other window stays as you typed it. To remember a selection, mark the selected key with [`restore`](#keep-a-value-with-its-window). Closing one window leaves the others open.
-- **Linux** requires an `app.id` in `app.json`. [Sign-in and secrets](sign-in.md) covers the Linux account provider. A device-local collection can use local routes, `exactTime()` and `exactViewport()`. [Several windows](platforms/linux.md#show-a-collection-in-several-windows) can share it if no route of the app has a guard. The app can read a `resource` from `app.ts`, and a mutation in `app.ts` can [send requests](typescript.md#what-a-function-can-use). The collection cannot use HTTP sources declared in Contract or other host sources, such as `exactPage()`. It can [copy text](../../@main/modules/BUILTINS.md#copy-text).
-  - A `link` can open a local path in an app with `routes`, or an `https:` address without credentials. A `link` with a `press` handler runs the handler and does not open its `href`. An `https:` address that the app computes opens only when a `link` in the app also has it as a literal `href`.
+- **Linux** requires an `app.id` in `app.json`. [Sign-in and secrets](sign-in.md) covers the Linux account provider. A device-local collection can use local routes, `exactTime()` and `exactViewport()`. [Several windows](platforms/linux.md#show-a-collection-in-several-windows) can share it. The app can read a `resource` from `app.ts`, and a mutation in `app.ts` can [send requests](typescript.md#what-a-function-can-use). The collection cannot use HTTP sources declared in Contract or other host sources, such as `exactPage()`. It can [copy text](../../@main/modules/BUILTINS.md#copy-text).
+  - A `link`, or a `text` with an `href` outside a button or link, can open a local path in an app with `routes`, or an `https:` address without credentials. With a `press` handler, either one runs the handler and does not open its `href`. A `text` with `press` also needs a control's `role`, such as `role="link"`. An `https:` address that the app computes opens only when a `link` or a `text` in the app also has it as a literal `href`.
   - A button can open or close a `dialog` with `commandfor` and `command`. The `dialog` accepts `cancel` and `close`.
   - The app accepts `press`, `input`, `change`, `scroll`, `hover` and `contextmenu`, plus `focusin` and `focusout` on containers. Text fields accept `focus` and `blur`, and single-line fields accept `submit`. Elements accept [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](interactions.md#track-one-hold), and a file input accepts `cancel` and `error`.
   - An app that uses `@exact/notifications`, for reminders or a badge, has the [limits of Linux reminders](../../@main/modules/PACKAGES.md#exactnotifications) too.
-- **iOS** keeps an `origin` collection on the device without sign-in. Leave out `partition` and build a standalone app with `exact build ios --sdk simulator`. For an app that signs in, add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
+- **iOS** requires an `app.id` in `app.json` and keeps an `origin` collection on the device without sign-in. Leave out `partition` and build a standalone app with `exact build ios --sdk simulator`. For an app that signs in, add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
   - To open the reading list twice on iPad, declare `routes nav:` with an indented `library "/"` before `component Books:`. Put `link "New" href="/" target="_blank"` in the column. Both windows see each saved book. Keep the selected key in `state selection = "" restore` on `Books` so it returns with its window.
   - A local collection can use HTTP sources declared in Contract, [pictures from a source](contract.md#show-a-picture-that-needs-a-header) and [kept mutations](orders.md). Saving those pictures between launches with `host.ios.pictureCache` requires an account partition.
   - A local collection can use [module streams in `app.ts`](typescript.md#wait-for-a-promise) or [compiled streams](migrate.md#move-app-logic-and-data). Leave out `dataActor`. The app cannot use SVG, dialogs, alerts or `exactPage()`.
   - To edit a note, bind the field with `value` and one `input` handler that takes a string. Save with a button’s `press` handler. The local host refuses `submit`, `paste`, composition events, `InputEvent` and a field with both `input` and `change`.
   - Tap the field to focus it. The local host lacks `autofocus`, the `focus` and `blur` commands, switches and `aria-keyshortcuts`. For a toggle, use a `button` with `aria-pressed`.
   - Run `exact check ios` to find other unsupported handlers, commands and manifest settings. Examples include keyboard and hover handlers, `scrollMetrics`, `resize`, `intersect`, `truncationchange`, `copyText`, `share`, `openURL`, `showPicker`, `scrollIntoView` with `then=` and `share_target`.
-- **The web** keeps the records of a collection without a `partition` in the reader's browser. A page can use several collections. Show each in its own vertical virtualized list with a literal height, and put its loop directly in the list. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) lists the other limits and says when a browser can remove the records. The web refuses a collection with an account partition or an HTTP source.
+- **The web** keeps the records of a collection without a `partition` in the reader's browser. A page can use several collections. Show each in its own vertical virtualized list with a literal height, and put its loop directly in the list. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) lists the other limits and says when a browser can remove the records. The web refuses a collection with an account partition and one whose rows come from a source, as in `from fetchNotes()`. The app can still use HTTP sources declared in Contract beside a local collection.
 - **Android** requires an `app.id` in `app.json`. A collection can share the app with `app.ts`, installed modules and HTTP sources. Include `app.collection` alongside `app.plan` in each signed update. The records belong to the installation. Android refuses account partitions and account calls in apps with a collection. Windows in the same process [share the records](windows.md#share-state-between-windows).
 - **Windows** refuses a collection.
 

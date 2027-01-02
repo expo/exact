@@ -616,7 +616,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             _ if module_commands && app.workspace.is_none() => {}
             _ if collection && !other_commands && app.workspace.is_none() => {}
             _ if collection && opens_windows(p) && app.workspace.is_none() => {
-                presenter::opens_beside_records(app, p)?
+                presenter::opens_beside_records()?
             }
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "wall-clock")]

@@ -10,6 +10,7 @@ impl Recipe {
         let renderer = renderer.filter(|_| self.uniform);
         let flags: Vec<_> = self
             .ordinary_swift_flags()
+            .chain(swift_defines([(self.live, "LAUNCH_OBSERVATION")]))
             .chain(strings(SWIFT_OBSERVATION))
             .chain(frameworks(!self.kind.draws(), !self.uniform))
             .chain(swift_args("-framework", renderer))

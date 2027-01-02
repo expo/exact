@@ -1044,6 +1044,67 @@ fn a_selection_action_follows_the_editor_it_names() {
 }
 
 #[test]
+fn platform_accent_checks_only_the_selected_colour() {
+    let view = "component App\n  view\n    column\n      button \"Save\" buttonStyle=\"filled\"\n      link \"Read\" href=\"https://example.org\"\n";
+    let design = "  AccentColor = -exact-platform-color(ios #e8833a, macos AccentColor, web light-dark(#112233, #eeeeee), AccentColor)\n";
+    let all = app(r#""ios": {}, "macos": {}, "web": {}"#, design, view);
+    let advice = unreachable(&all);
+    assert!(
+        advice
+            .iter()
+            .any(|w| w.contains("Keep `AccentColor`") && w.contains("prominent buttons on iOS")),
+        "{advice:?}"
+    );
+    let warnings = contrast(&all);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(
+        warnings.iter().all(|w| w.contains("on iOS is 2.71:1")),
+        "{warnings:?}"
+    );
+    for target in ["macos", "web"] {
+        let warnings = contrast(&app(&format!("\"{target}\": {{}}"), design, view));
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+    assert_eq!(contrast(&app("", design, view)).len(), 2);
+    for host in ["android", "linux"] {
+        let fallback = "  AccentColor = -exact-platform-color(macos AccentColor, #e8833a)\n";
+        let found = contrast(&app(&format!("\"{host}\": {{}}"), fallback, view));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("2.71:1 under a prominent button"));
+    }
+    let pale_web = "  AccentColor = -exact-platform-color(web #e8833a, AccentColor)\n";
+    let warnings = contrast(&app(r#""ios": {}, "web": {}"#, pale_web, view));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("on the web is 2.71:1 as a link"));
+}
+
+#[test]
+fn platform_accent_builds_one_theme_for_three_hosts() {
+    let view = "component App\n  view\n    text \"Brand\" color=\"AccentColor\"\n";
+    let path = app(
+        "\"ios\": {}, \"macos\": {}, \"web\": {}",
+        "  AccentColor = -exact-platform-color(ios #e8833a, macos AccentColor, web light-dark(#112233, #eeeeee), AccentColor)\n",
+        view,
+    );
+    for (host, expected) in [
+        ("ios", Some([0xe8833aff; 2])),
+        ("macos", None),
+        ("web", Some([0x112233ff, 0xeeeeeeff])),
+    ] {
+        let built =
+            contract::compile_path_for_build(&path, Default::default(), Some(host)).unwrap();
+        let (plan, _) = built.compiled.0.unwrap();
+        assert_eq!(exact_core_link::app_accent(&plan), expected, "{host}");
+        assert_eq!(
+            plan.theme
+                .iter()
+                .any(|row| plan.str(row.role) == "AccentColor"),
+            expected.is_some()
+        );
+    }
+}
+
+#[test]
 fn shortcut_only_needs_an_ios_button_with_a_binding() {
     let source = r#"component App:
   state changed = true
@@ -1094,4 +1155,146 @@ fn shortcut_only_needs_an_ios_button_with_a_binding() {
         std::fs::write(&path, source.replace(attr, replacement)).unwrap();
         refused("ios", fix);
     }
+}
+
+#[test]
+fn list_search_stays_in_the_scroll_content() {
+    let source = r#"component App:
+  state query = ""
+  view:
+    list width="100%" height="100%" keyboardDismissMode="interactive":
+      input type="search" bind=query aria-label="Find" searchBarPlacement="list-header" height=56
+      text "First"
+"#;
+    let grouped = source
+        .replace("list width", "list listStyle=\"grouped\" width")
+        .replace("      text", "      section:\n        row:\n          text");
+    let inset = grouped.replace("grouped", "inset-grouped");
+    for example in [source, &grouped, &inset] {
+        let path = app("", "", example);
+        for host in ["ios", "macos", "web"] {
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&path, host).unwrap()
+            else {
+                unreachable!()
+            };
+            if example != source {
+                assert!(
+                    plan.strings
+                        .iter()
+                        .any(|s| s == "-exact-grouped-section-top-first"),
+                    "{host} {example}"
+                );
+            }
+        }
+    }
+    for invalid in [
+        source
+            .replace("list width", "column width")
+            .replace(" keyboardDismissMode=\"interactive\"", ""),
+        source.replace("list-header", "stacked"),
+        source.replace("type=\"search\"", "type=\"text\""),
+        source.replace("      input", "      text \"Before\"\n      input"),
+        source.replace(
+            "      input",
+            "      text \"Before\"\n      if query == \"\":\n        input",
+        ),
+    ] {
+        let path = app("", "", &invalid);
+        let errors = contract::compile_path_ported_for_target(&path, "ios")
+            .err()
+            .unwrap();
+        assert!(
+            errors[0].message.contains("searchBarPlacement"),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn platform_accent_keeps_portable_plans_independent_of_the_manifest() {
+    let path = app(
+        "\"ios\": {}",
+        "  AccentColor = -exact-platform-color(ios #e8833a, AccentColor)\n",
+        "component App\n  view\n    text \"Ink\" color=\"AccentColor\"\n",
+    );
+    let built = contract::compile_path_for_build(&path, Default::default(), None).unwrap();
+    let (plan, _) = built.compiled.0.unwrap();
+    assert_eq!(exact_core_link::app_accent(&plan), None);
+    let (_, warnings) = contract::compile_path_all_warned(&path, false);
+    assert!(
+        warnings.iter().any(|w| w.id == "lower-colour-one-scheme"
+            && w.message.contains("e8833a")
+            && !w.message.contains("some app modes")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn platform_accent_checks_system_references_on_fixed_targets_too() {
+    let design = "  AccentColor = -exact-platform-color(ios #e8833a, web light-dark(#112233, #eeeeee), AccentColor)";
+    for (suffix, expected) in [
+        ("  scheme=fixed", Some("forma-scheme-fixed")),
+        ("  pair=missing", Some("forma-pair")),
+        ("  pair=Canvas", None),
+        (
+            "\n  brand.soft = color-mix(in srgb, AccentColor 20%, white)",
+            Some("forma-residual"),
+        ),
+        (
+            "\n  ink = #112233  pair=AccentColor\nexports\n  AccentColor",
+            None,
+        ),
+    ] {
+        let path = app(
+            "\"ios\": {}, \"macos\": {}, \"web\": {}",
+            &format!("{design}{suffix}\n"),
+            "component App\n  view\n    text \"Ink\" color=\"AccentColor\"\n",
+        );
+        for host in [None, Some("ios"), Some("macos"), Some("web")] {
+            let built = contract::compile_path_for_build(&path, Default::default(), host).unwrap();
+            let error = built.compiled.0.err();
+            assert_eq!(
+                error
+                    .as_ref()
+                    .and_then(|errors| errors.first())
+                    .map(|e| e.id.as_str()),
+                expected,
+                "{host:?} {suffix} {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn platform_accent_in_a_style_must_fold_with_the_system_role() {
+    let path = app(
+        r#""ios": {}, "macos": {}"#,
+        "  AccentColor = -exact-platform-color(ios #e8833a, macos AccentColor, AccentColor)\n  brand.bg = #ffffff\n",
+        "component App\n  view\n    text \"Ink\" background-color=\"color-mix(in srgb, AccentColor 20%, brand.bg)\"\n",
+    );
+    for host in [None, Some("macos"), Some("ios")] {
+        let built = contract::compile_path_for_build(&path, Default::default(), host).unwrap();
+        let errors = built.compiled.0.err().unwrap_or_default();
+        assert!(
+            errors.iter().any(|e| e.id == "forma-residual"),
+            "{host:?} {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn platform_accent_warns_for_custom_schemes_across_targets() {
+    let path = app(
+        r#""ios": {}, "macos": {}, "web": {}"#,
+        "  AccentColor = -exact-platform-color(ios #e8833a, macos AccentColor, web light-dark(#112233, #eeeeee), AccentColor)\n",
+        "component App\n  view\n    text \"Ink\" color=\"AccentColor\"\n",
+    );
+    let (_, warnings) = contract::compile_path_all_warned(&path, false);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.id == "lower-colour-one-scheme" && w.message.contains("e8833a")),
+        "{warnings:?}"
+    );
 }

@@ -134,6 +134,7 @@ pub(crate) fn opener(entries: ClockEntries) -> &'static str {
 }
 
 mod origin;
+pub use origin::{check_served, COLLECTION_ID};
 pub(crate) use origin::{OriginArchive, OriginCollection};
 
 fn border_width(b: &exact_plan::BindingsRow) -> bool {
@@ -692,7 +693,7 @@ pub use fields::{
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, inline_cancel, number_field, secure_field_text, suggestions,
+    field_refuses, inline_cancel, list_search, number_field, secure_field_text, suggestions,
     unsupported_keyboard_contexts, DatePickers,
 };
 

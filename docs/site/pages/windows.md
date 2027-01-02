@@ -96,7 +96,7 @@ component Note(id: string):
 
 Control and the middle button open a window only in an app that opens windows itself, with `openWindow` or with one of these links. In any other app, Control changes nothing and the middle button does nothing. A link with `press` runs its action also while Control is held. A middle click opens its page and does not run the action.
 
-`window="auto"` follows the [route's line](#which-window-comes-forward). Both hosts refuse a `target` other than `_blank`, and `window` on a link to another site. Linux refuses links that open another window in an app with [an account or a collection with a route guard](#share-state-between-windows).
+`window="auto"` follows the [route's line](#which-window-comes-forward). Both hosts refuse a `target` other than `_blank`, and `window` on a link to another site.
 
 [Recipe: a second window](../../@main/contract/reference/docs/recipes/second-window.md) builds a compose window with `target`, and shows which state its two windows share.
 
@@ -126,7 +126,7 @@ On Linux and Windows, if the window that should come back is already closing, th
 | Windows | Opens a window | Closes the window |
 
 - On iOS, a link goes to the root's `navigate` action first, so `window="new"` opens in place. Call `openWindow` from a button to get a second scene.
-- On an iPad and on macOS, the windows of an app with an account collection [share its rows and its sign-in](#share-an-account-between-windows).
+- On an iPad, macOS and Linux, the windows of an app with an account collection [share its rows and its sign-in](#share-an-account-between-windows).
 - `close()` closes the window whose action calls it, also from a dialog or a modal page, and in the action that takes an answer. On macOS, a document with unsaved edits stays open while a dialog covers it. `close(id)` closes a dialog and leaves the window open.
 - On an iPad and on Android, the app's only window stays open. On macOS, Linux and Windows, the app ends with its last window. On Windows, each window opens where the person last left one in its place, and **Exit** on the app's icon closes them all. On Linux, `exact check` refuses `close()` in a game and in an app with live activities.
 - On macOS, `keepRunning` or a status item keeps the app running, and `close()` then hides its first window as `hideWindow()` does.
@@ -206,11 +206,12 @@ Call `send request = requestScene(url=path("card"))` with `mutation request as s
 
 Each window has its own `nav`, state and tasks. The host and the kind of [collection](data.md#read-records) determine which windows share records.
 
-- **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings. It also refuses a [collection declared with `from`](contract.md#collections). Read the source with a `resource` to list its rows, or use `origin:` to [keep records on the Mac](data.md#keep-records-in-a-collection).
-- **Mac or iPad, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
+- **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings.
+- **Mac or iPad, public list.** A [collection declared with `from`](data.md#declare-a-collection) runs in one window.
+- **Mac, iPad or Linux, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
 - **iOS, local collection.** On iPad, scenes share a local `origin` collection. Each scene keeps its own [`restore` values](data.md#keep-a-value-with-its-window). If the app uses `callEvents`, the collection requires one window. On a device with only one scene, the route opens in place.
 - **Android.** Activities in the same process share a local `origin` collection. Each window sees its own pending edits. The other windows see them as the store saves them, in the same order.
-- **Linux.** The windows [share a local collection](platforms/linux.md#show-a-collection-in-several-windows). An app with an account, or with a collection and a route guard, has one window, and `exact check linux` refuses both `openWindow` and links that open another window in it. Windows also [share the app's reminders](platforms/linux.md#show-reminders-from-several-windows).
+- **Linux.** The windows [share a local collection](platforms/linux.md#show-a-collection-in-several-windows), also in an app with a route guard. Windows also [share the app's reminders](platforms/linux.md#show-reminders-from-several-windows).
 
 [Check which hosts run it](data.md#check-which-hosts-run-it) lists the other limits of a collection and the hosts that refuse one.
 
@@ -285,21 +286,69 @@ component App:
       button "New window" press=another
 ```
 
-Add the grant `clipboard.write` to `app.json`. On Linux, `exact check` refuses `openWindow` in an app with an account, or with a collection and a route guard.
+Add the grant `clipboard.write` to `app.json`.
 
 ### Share an account between windows
 
-The windows of a Mac or iPad app with an [account collection](sign-in.md#keep-records-per-account) share one sign-in and the account's records. A record that one window saves appears in the others.
+The windows of a Mac, iPad or Linux app with an [account collection](sign-in.md#keep-records-per-account) share one sign-in and the account's records. A record that one window saves appears in the others.
+
+To try it on Linux, install [the presenters for an account with several windows](platforms/linux.md#show-an-account-in-several-windows). Copy `apps/notes/release`, replace its `app.contract` with this, and set `auth` in `app.json` to your provider:
+
+```text
+routes nav:
+  notes "/"
+type Note = { id: string, title: string }
+type Account = { state: string, subject: string, error: string }
+type Outcome = { ok: bool, code: string, message: string, retryable: bool }
+collection notes: Note key id origin:
+  order (id)
+  partition account keep-sealed
+component Notes:
+  state draft = ""
+  resource account = exactAccount() as shape Account
+  mutation entering as shape Outcome
+  mutation leaving as shape Outcome
+  action edit(value: string):
+    draft = value
+  action add:
+    write notes.add(Note(title=draft))
+    draft = ""
+  action signIn:
+    send entering = exactSignIn()
+  action signOut:
+    send leaving = exactSignOut()
+  action another:
+    openWindow(path("notes"), reuse=false)
+  view:
+    column gap=8:
+      button "New window" press=another
+      if account.state == "signed-in":
+        text account.subject
+        input value=draft input=edit aria-label="Title"
+        button "Add" press=add
+        button "Sign out" press=signOut
+        list virtualized=true height=300 estimated-item-height=32:
+          for note in notes:
+            row height=32:
+              text note.title
+      else:
+        button "Sign in" press=signIn
+```
+
+Press New window and sign in in either window. Both show the account and its notes. Sign out in the other one, and both are empty.
 
 In a macOS or iOS app with `dataActor`, each window keeps its own TypeScript module state. To [follow a chat reply](typescript.md#read-a-reply-as-it-arrives), put the `answer(question)` resource on the conversation page. Two windows can ask different questions at once. Closing one stops just its reply.
 
 - Two windows can show the same record. Change it with [`set`](data.md#change-records), which changes only the fields that you name. `put` replaces the whole record, so it can undo what another window saved.
 - When a person signs out in one window, every window drops the account's records and returns to `/`. The same happens when another account signs in, or when the server ends the login. Text that a window has not saved is lost, and so is a write that has not finished.
 - Text that a person is dragging to another app at that moment stays with the drag.
-- A root `persist` setting that one window changes reaches the others, which keep their place and their unsaved text. While an account is signed in, the setting [is saved for that account](data.md#save-a-small-value), so it returns after a relaunch and when that account signs in again. While nobody is signed in, it starts from its declared value at each launch and each sign-out.
-- When its last window closes, the app waits for its writes to finish, for up to three seconds.
-- On an iPad, `openWindow(location, reuse=true)` brings back the window that shows that location.
+- A [route guard](sign-in.md#show-screens-only-to-signed-in-people) decides in each window for itself.
+- Closing the window that signed in leaves the others signed in. A window that opens while a sign-out runs starts signed out.
+- A root `persist` setting that one window changes reaches the others, which keep their place and their unsaved text. On Linux, the setting starts from its declared value at each launch. On the other hosts, while an account is signed in, the setting [is saved for that account](data.md#save-a-small-value), so it returns after a relaunch and when that account signs in again. While nobody is signed in, it starts from its declared value at each launch and each sign-out.
+- When its last window closes, the app waits for its writes to finish, for up to three seconds. On Linux it waits for up to ten seconds, and for a request that writes until its timeout.
+- On an iPad and on Linux, `openWindow(location, reuse=true)` brings back the window that shows that location. On Linux, the one window of a [`window=single`](#which-window-comes-forward) route goes to the page that `openWindow` names.
 - On an iPad, a window that iPadOS closed in the background or restores after a restart opens at `/`. With [`restore` state](data.md#keep-a-value-with-its-window), it returns to its screen and restored values if the same account is still signed in.
+- On Linux, the windows that were open when a built app ended return in the same way, and so does the one that the person closed last. A sign-out in one window ends what every window would return with.
 - On macOS, use `openWindow(path("note", id), reuse=false)` in a button action or an internal link such as `link href="/notes/42" target="_blank"` with text inside it. Give every link a fixed internal path and `target="_blank"`, and leave off `press`. The Mac checker refuses `close()` in an account app and `exactPage().name` in one that opens windows.
 
 ### Let one window do the shared work

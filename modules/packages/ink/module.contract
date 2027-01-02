@@ -1,0 +1,17 @@
+type InkPoint = { x: number, y: number }
+type InkStroke = { points: InkPoint[], color: string, width: number, tool: InkTool }
+type InkDrawing = { strokes: InkStroke[], count: int }
+
+module:
+  view ink-canvas:
+    prop strokes: InkStroke[]
+    prop inkColor: string?
+    prop inkWidth: number?
+    prop tool: InkTool?
+    prop drawingPolicy: InkPolicy?
+    prop undoVersion: int?
+    prop clearVersion: int?
+    prop recolorVersion: int?
+    event strokeBegan(count: int)
+    event strokeEnded(drawing: InkDrawing)
+    event edited(drawing: InkDrawing)
