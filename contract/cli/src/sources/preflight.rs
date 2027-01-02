@@ -88,6 +88,7 @@ fn finish_admission(mut loader: Loader<'_, '_>, path: &Path, refused: &mut Refus
         } else {
             Ok(())
         },
+        None,
     );
     loader.observe_paths();
     let later = std::mem::take(&mut loader.refused);
@@ -442,7 +443,7 @@ impl Loader<'_, '_> {
                                 .unwrap_or_default();
                             loader.sources.manifest = Some(manifest.clone());
                             let path = loader.root_given.clone();
-                            let loaded = loader.finish(&path, Ok(()));
+                            let loaded = loader.finish(&path, Ok(()), None);
                             let refused = std::mem::take(&mut loader.refused);
                             Some(Box::new(
                                 refused.join(loaded).map(|file| (file, loader.sources)),
@@ -748,7 +749,8 @@ impl Loader<'_, '_> {
             judged,
         );
         let mut leaves_out_slots = false;
-        let run = selected.map(|mut selected| {
+        #[cfg_attr(not(feature = "ts-imports"), allow(unused_mut))]
+        let mut run = selected.map(|mut selected| {
             self.exchange(&mut selected);
             let (run, placed) = self.calls(
                 &mut imports,
@@ -779,6 +781,10 @@ impl Loader<'_, '_> {
         let refused = refused.into_iter().next();
         self.edge_errors
             .extend(refused.map(|refused| refused.error));
+        #[cfg(feature = "ts-imports")]
+        if target == Some("web") && !scripts.is_empty() {
+            self.select_page_script(&scripts, &compiled, &manifest.json, &mut written, &mut run);
+        }
         self.keep_going = false;
         let sources = &self.sources;
         for error in &mut self.edge_errors {
