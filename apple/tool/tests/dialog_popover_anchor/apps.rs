@@ -439,7 +439,7 @@ final class Observe: XCTestCase {{
         app.buttons["Open sheet"].tap()
         let closeSheet = app.buttons["Close sheet"]
         XCTAssertTrue(closeSheet.waitForExistence(timeout: 5))
-        XCTAssertLessThan(closeSheet.frame.midY, window.height / 3)
+        XCTAssertGreaterThan(closeSheet.frame.midY, window.height * 2 / 3)
         closeSheet.tap()
         XCTAssertTrue(closeSheet.waitForNonExistence(timeout: 5))
         app.buttons["Open note"].tap()
