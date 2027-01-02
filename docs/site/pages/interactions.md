@@ -1540,9 +1540,11 @@ component App:
 
 On iOS and macOS, put the bar and the list in the same relative column. The list fills the column, so rows can scroll behind the bar. On the bar, `-exact-scroll-content-inset="bottom #books 8px"` reserves the bar’s height for the list with `id="books"` and its vertical scroll indicator. The last row gets another 8 points of space. Omit `8px` for no extra gap.
 
+Add a second length for the vertical indicator. With a 40-point bar, `-exact-scroll-content-inset="bottom #books 8px 4px"` reserves 48 points for the content and 44 for the indicator. Use `bottom #books 20px 20px` for equal gaps or `bottom #books 0 20px` for the indicator alone. Both lengths must be nonnegative.
+
 If a bar stays mounted as the pane changes, use the same condition for the list’s `id=(compact ? "books" : "detail-books")` and the bar’s `-exact-scroll-content-inset=(compact ? "bottom #books 8px" : "bottom #detail-books 8px")`. Write a whole declaration for each choice. The previous list loses the bar’s inset as the new list gains it.
 
-When two visits of a route are on screen at once, or a view repeats, give each list its own ID with a template. With `` id=`books-${visit}` `` on the list, write `` -exact-scroll-content-inset=`bottom #books-${visit} 8px` `` on the bar. Only the ID can vary at runtime. Keep the gap fixed.
+When two visits of a route are on screen at once, or a view repeats, give each list its own ID with a template. With `` id=`books-${visit}` `` on the list, write `` -exact-scroll-content-inset=`bottom #books-${visit} 8px` `` on the bar. Only the ID can vary at runtime. Keep both gaps fixed.
 
 ```contract
 component App:
@@ -1561,7 +1563,7 @@ component App:
           text "Review your selection before checking out"
 ```
 
-Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. The target ID must be unique under the bar’s parent in the same navigation visit. You can wrap the list in a row to put an index beside it. Set `min-width=1` on the list so it has a positive width even when the index takes up most of the row. When the label wraps, the list and indicator clear the new height in the same layout. Removing the bar releases the gap too.
+Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. The target ID must be unique under the bar’s parent in the same navigation visit. You can wrap the list in a row to put an index beside it. Set `min-width=1` on the list so it has a positive width even when the index takes up most of the row. When the label wraps, the list and indicator clear the new height in the same layout. Hiding the bar, removing it or moving it fully outside the pane releases both reservations.
 
 On iOS the target can also be a native view of your own module. Give it the ID, as in `results-table id="results"`, and [hand out its scroll view](../../@main/modules/AUTHORING.md#keep-rows-above-a-bottom-bar-on-ios). On macOS, place the bar in flow below the native view.
 

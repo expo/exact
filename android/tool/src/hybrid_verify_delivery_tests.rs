@@ -130,6 +130,16 @@ fn an_apk_with_signed_updates_needs_every_part_of_them() {
         let error = built.check(true).expect_err(reason);
         assert!(error.contains(reason), "expected {reason:?}, got {error}");
     };
+    refused(
+        &|apk| {
+            apk.entries
+                .get_mut(LIB)
+                .unwrap()
+                .extend_from_slice(exact_delivery::ANDROID_PICTURES.as_bytes());
+            apk.identify();
+        },
+        "picture reader",
+    );
     for name in [BOOTSTRAP, EMBEDDED, LIB] {
         refused(&|apk| drop(apk.entries.remove(name)), name);
     }

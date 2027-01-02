@@ -950,13 +950,13 @@ pub(super) fn provider_windows<'a>(
             entry,
             dev,
             |options, images| {
-                let (answers, nav) = (answers.clone(), nav.clone());
-                let linked = connected(options).and_then(|mut calls| {
-                    let actor = answers.link(&mut calls, &plan, nav, true, images)?;
+                let calls = connected(options).and_then(|mut calls| {
+                    let answers = answers.clone();
+                    let actor = answers.link(&mut calls, &plan, nav.clone(), true, images)?;
                     Ok((calls, actor))
                 });
                 Some(Box::new(move |_, input| {
-                    let (calls, _actor) = linked?;
+                    let (calls, _actor) = calls?;
                     let calls = script::CollectionCalls::linked(calls, input);
                     #[cfg(feature = "script-actor")]
                     if let Some(actor) = _actor {
