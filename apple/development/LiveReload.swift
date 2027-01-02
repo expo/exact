@@ -256,6 +256,14 @@ final class LiveDevReloader {
     return false
   }
 
+  /// Open `revision`, or the bundled one, in place of a page that failed after it was shown.
+  func reopen(_ revision: LiveDevRevision?) {
+    active = revision
+    if let refusal = screen?.reloadLiveDevSessions() {
+      NSLog("Exact cannot open the last revision again: %@", refusal)
+    }
+  }
+
   private func pollLoop(base: URL) async {
     while !Task.isCancelled && screen != nil {
       _ = await pollOnce(base: base) { [weak self] revision in

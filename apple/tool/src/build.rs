@@ -138,6 +138,9 @@ fn build_with_products(
     }
     own.select_companions(&action, &manifest)?;
     if own.watch.is_some() {
+        if action.links_phone() {
+            return Err(actor::signs_only_the_app("a watch app"));
+        }
         watch::require_target(options.simulator)?;
     }
     let versions = manifest_id

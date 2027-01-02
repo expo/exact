@@ -107,6 +107,10 @@ pub(super) type Ready<'a> = dyn Fn(&Entitlements, Extensions) -> super::Result<(
 
 pub(super) const PHONE_LIMITS: &str = "`exact dev ios --phone` sends saves to an app with one window, without a canvas, a shader, a collection, a Rust query crate or the uniform renderer. Build this app with `exact build ios --sdk device`.";
 
+pub(super) fn signs_only_the_app(part: impl std::fmt::Display) -> Failure {
+    Failure::check(format!("`exact dev ios --phone` signs only the app, and this one embeds {part}. Remove it or sign a build with `exact build ios --sdk device`."))
+}
+
 /// Link the app of `exact dev ios --phone` that the prebuilt phone host cannot run. The product in
 /// `out` is unsigned and holds no credentials. `prepare` checks the signing inputs before the link.
 pub fn link_phone(
@@ -118,7 +122,7 @@ pub fn link_phone(
     let signer = std::cell::RefCell::new(None);
     let ready = |app: &Entitlements, extensions: Extensions| {
         if let Some(path) = extensions.keys().next() {
-            return Err(Failure::check(format!("`exact dev ios --phone` signs only the app, and this one embeds {}. Remove it or sign a build with `exact build ios --sdk device`.", path.display())));
+            return Err(signs_only_the_app(path.display()));
         }
         *signer.borrow_mut() = Some(prepare(app, extensions).map_err(signing_error)?);
         Ok(())

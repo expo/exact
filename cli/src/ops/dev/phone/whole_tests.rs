@@ -104,6 +104,51 @@ fn an_app_with_its_own_swift_view_is_linked_whole() {
 }
 
 #[cfg(target_os = "macos")]
+fn refused_launch(dir: &Path) -> String {
+    let pair = pair::Pair::bind(Ipv4Addr::LOCALHOST).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let request = request(dir, "");
+    let whole = Whole::launch(&request, SdkTarget::Device, work.path(), &pair, accepts);
+    whole.err().unwrap().to_string()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_launch_needs_an_app_id_to_sign() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| fs::write(app.path().join(file), text).unwrap();
+    write(
+        "app.contract",
+        "component App:\n  resource word = words() as shape string\n  view:\n    text word\n",
+    );
+    write("app.ts", "export const words = (): string => \"first\";\n");
+    let refusal = refused_launch(app.path());
+    assert!(refusal.contains("Set app.id"), "{refusal}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_watch_app_is_refused_before_the_link() {
+    let (app, _) = fixture();
+    let dir = app.path();
+    let watch = r#""watch":{"source":"watch.contract","component":"Wrist"},"start_url""#;
+    edit(dir, "app.json", r#""start_url""#, watch);
+    let source = "component Wrist:\n  view:\n    text \"Watch\"\n";
+    fs::write(dir.join("watch.contract"), source).unwrap();
+    let refusal = refused_launch(dir);
+    assert!(refusal.contains("embeds a watch app"), "{refusal}");
+}
+
+/// Accepts every signing input, so that the checks of the unsigned bundle run without one.
+#[cfg(target_os = "macos")]
+fn accepts() -> Command {
+    let mut command = Command::new("/usr/bin/python3");
+    let answer = "import json, sys; print(json.dumps('bundle' in json.load(sys.stdin)))";
+    command.args(["-I", "-S", "-c", answer]);
+    command
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "links an app from the checkout and needs a booted, disposable EXACT_PHONE_SIMULATOR"]
 fn a_whole_app_takes_paired_revisions_and_keeps_its_page_on_a_refusal() {
@@ -163,6 +208,23 @@ fn a_whole_app_takes_paired_revisions_and_keeps_its_page_on_a_refusal() {
     let truncated_plan = [&8u32.to_be_bytes(), &whole[4..12], &whole[4 + plan..]].concat();
     let refusal = phone.pair.connect(10).unwrap().publish(truncated_plan);
     eprintln!("refused: {}", refusal.unwrap_err());
+    // The engine loads the bytecode only after the page is open. The last page comes back.
+    let bytecode =
+        8 + plan + u32::from_be_bytes(whole[4 + plan..][..4].try_into().unwrap()) as usize;
+    let half = &whole[bytecode + 4..][..(whole.len() - bytecode - 4) / 2];
+    let length = (half.len() as u32).to_be_bytes();
+    let truncated_bytecode = [&whole[..bytecode], &length, half].concat();
+    let refusal = phone.pair.connect(10).unwrap().publish(truncated_bytecode);
+    eprintln!("refused: {}", refusal.unwrap_err());
+    let until = Instant::now() + Duration::from_secs(30);
+    while captions().len() == kept.len() || captions().last() != kept.last() {
+        assert!(Instant::now() < until, "{:?}", captions());
+        thread::sleep(Duration::from_millis(50));
+    }
+    // Two pages open one after the other, and the older one may not write last.
+    thread::sleep(Duration::from_secs(1));
+    let kept = captions();
+    assert_eq!(kept.last().map(String::as_str), Some("2: changed"));
     // A save of the revision on the page opens nothing.
     save().unwrap();
     assert_eq!(captions(), kept);
@@ -203,20 +265,13 @@ fn a_whole_app_takes_paired_revisions_and_keeps_its_page_on_a_refusal() {
 #[test]
 #[ignore = "links an app for a device from the checkout, in development and release"]
 fn only_the_phone_launch_links_the_save_client() {
-    // Accepts every signing input, so that the checks of the unsigned bundle run without one.
-    fn driver() -> Command {
-        let mut command = Command::new("/usr/bin/python3");
-        let answer = "import json, sys; print(json.dumps('bundle' in json.load(sys.stdin)))";
-        command.args(["-I", "-S", "-c", answer]);
-        command
-    }
     let (app, _) = fixture();
     let dir = app.path();
     let work = tempfile::tempdir().unwrap();
     let pair = pair::Pair::bind(Ipv4Addr::LOCALHOST).unwrap();
     let phone = request(dir, "");
     let (whole, bundle, _) =
-        Whole::launch(&phone, SdkTarget::Device, work.path(), &pair, driver).unwrap();
+        Whole::launch(&phone, SdkTarget::Device, work.path(), &pair, accepts).unwrap();
     edit(dir, "app.contract", ": label", ": changed");
     assert!(!whole.save(&phone).unwrap().is_empty());
     edit(
