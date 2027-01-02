@@ -604,7 +604,7 @@ impl Session {
 
     /// Pending local work, omitting calls whose owner retired before dispatch.
     pub fn take_local_calls(&mut self) -> Vec<u8> {
-        self.engine.sync_auth_fence();
+        self.sync_window_login();
         #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
         let compiled_reqs = self.take_compiled_package_requests();
         let plan = self.engine.plan();
@@ -774,7 +774,7 @@ impl Session {
         bytes: &[u8],
         now_ms: u64,
     ) -> Option<Verdict> {
-        self.engine.sync_auth_fence();
+        self.sync_window_login();
         #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
         if let Some((alive, on_event)) = self.local_calls.compiled_subs.get(&id) {
             if !alive.load(std::sync::atomic::Ordering::Acquire) {
@@ -868,9 +868,9 @@ impl Session {
             }
             return true;
         }
+        self.sync_window_login();
         #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
         if let Some(actor) = &mut self.data_actor {
-            self.engine.sync_auth_fence();
             if actor.awaits(&self.engine, id) {
                 let result = match bytes {
                     #[cfg(any(
@@ -894,7 +894,6 @@ impl Session {
         }
         let (cap, kind) = entry.remove();
         self.local_calls.sequences.remove(&id);
-        self.engine.sync_auth_fence();
         if self.engine.check_reply_admitted(&cap).is_err() {
             return false;
         }

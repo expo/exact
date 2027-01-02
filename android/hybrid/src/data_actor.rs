@@ -229,6 +229,7 @@ type Idle = (Arc<Scope>, mpsc::Receiver<Job>, mpsc::Sender<Vec<Event>>);
 
 /// The session's end of a worker. Dropping it ends the module.
 struct Worker {
+    login: u64,
     epoch: u64,
     scope: Arc<Scope>,
     jobs: mpsc::Sender<Job>,
@@ -300,12 +301,13 @@ impl Worker {
         }
     }
 
-    fn new(epoch: u64) -> Self {
+    fn new(engine: &CoreEngine) -> Self {
         let (jobs, asked) = mpsc::channel();
         let (answers, events) = mpsc::channel();
         let scope = Arc::<Scope>::default();
         Self {
-            epoch,
+            login: engine.seen_auth_epoch(),
+            epoch: engine.navigation_epoch(),
             scope: scope.clone(),
             jobs,
             events,
@@ -401,7 +403,7 @@ impl Actor {
         }
         let progressed = self.reconcile(engine);
         if self.worker.is_none() {
-            self.worker = Some(Worker::new(engine.navigation_epoch()));
+            self.worker = Some(Worker::new(engine));
         }
         self.start(app);
         let worker = self.worker.as_mut().unwrap();
@@ -470,8 +472,24 @@ impl Actor {
         }
     }
 
+    // An input or a module reply can observe the fence before the window wake.
+    pub(crate) fn retire_old_login(&mut self, engine: &mut CoreEngine) -> bool {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|w| w.login != engine.seen_auth_epoch())
+        {
+            self.end(engine, "[js:retired]");
+            return true;
+        }
+        false
+    }
+
     // Disconnect the old queue before retrying. A queued value cannot enter the new session.
     fn reset(&mut self, engine: &mut CoreEngine) -> bool {
+        if self.retire_old_login(engine) {
+            return true;
+        }
         let Some(worker) = self
             .worker
             .as_mut()

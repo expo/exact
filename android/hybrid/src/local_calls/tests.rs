@@ -340,6 +340,7 @@ mod actor_streams {
 
     enum Scenario {
         Collect,
+        Window(u64),
         Logout,
         Hide,
         Break,
@@ -366,6 +367,13 @@ mod actor_streams {
             .join("tests/fixtures/native-calls-demo/app.contract");
         let dir;
         let (contract, path) = match scenario {
+            Scenario::Window(_) => (
+                contract
+                    .replace("  home \"/\"", "  home \"/\"\n  room \"/room\":\n    when live else redirect login\n  login \"/login\"")
+                    .replace("when live as", "when top(nav).name == \"home\" as")
+                    .replace("reset(nav, path(\"home\"))", "reset(nav, path(\"login\"))"),
+                path,
+            ),
             Scenario::Hide => (contract.replace("press=resetClient", "press=stop"), path),
             Scenario::Logout => {
                 dir = tempfile::tempdir().unwrap();
@@ -454,7 +462,10 @@ export { count, collect,"#,
         let (tx, rx) = mpsc::channel();
         let mut session = Session::boot_with_inputs(
             &plan.encode(),
-            1,
+            match scenario {
+                Scenario::Window(id) => id,
+                _ => 1,
+            },
             Viewport {
                 width: 390.,
                 height: 844.,
@@ -502,6 +513,44 @@ export { count, collect,"#,
             scene.item(button).unwrap().node.generation,
             2
         ));
+    }
+
+    #[test]
+    fn sibling_sign_out_ends_the_client_before_the_next_call() {
+        for sample_first in [false, true] {
+            let (mut first, wake) = open(Scenario::Window(1));
+            let (mut second, _) = open(Scenario::Window(2));
+            let app = exact_core_engine::ExactApp::new(first.engine.shared_plan());
+            first.engine.attach_app(app.clone(), true, || {});
+            second.engine.attach_app(app, false, || {});
+            let old = reader(&mut first);
+            for n in 1..=2 {
+                press(&mut first);
+                wake(&mut first);
+                shown(&first, &format!("Saved: call {n}"));
+            }
+
+            second_button(&mut second);
+            if sample_first {
+                assert_eq!(
+                    first.publish_local_sample(old, 1, &Value::from("late").to_bytes(), 3),
+                    None
+                );
+            } else {
+                assert!(first.wake_window(3));
+            }
+            assert_eq!(first.engine.url(), "/login");
+            assert!(!first.data_actor.as_ref().unwrap().has_worker());
+            assert_eq!(first.take_local_calls(), revoked(old));
+            assert_eq!(
+                first.publish_local_sample(old, 1, &Value::from("late").to_bytes(), 4),
+                None
+            );
+            first.take_and_acknowledge_delta();
+            press(&mut first);
+            wake(&mut first);
+            shown(&first, "Saved: call 1");
+        }
     }
 
     #[test]

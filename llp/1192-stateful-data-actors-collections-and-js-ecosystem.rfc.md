@@ -132,6 +132,8 @@ last caller leaves, the worker rejects any pending pull so the loop can run
 its cleanup. The account provider reports sign-out success independently
 of the fields the app reads. A successful sign-out or a refused token refresh
 ends that window’s client without retrying its reads. A cancelled sign-out leaves it running.
+A guarded reset broadcasts the login change (LLP 1212.000 D4). Each sibling
+ends its worker before draining replies. The next actor call starts a new worker.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the

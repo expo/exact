@@ -511,9 +511,20 @@ impl Session {
         self.sync_auth_fence_at(0)
     }
 
+    pub(crate) fn sync_window_login(&mut self) -> bool {
+        let changed = self.engine.sync_auth_fence();
+        #[cfg(all(feature = "data-actor", exact_local_calls))]
+        if let Some(actor) = &mut self.data_actor {
+            if actor.retire_old_login(&mut self.engine) {
+                return true;
+            }
+        }
+        changed
+    }
+
     /// Apply any sibling `auth-fence` broadcast at `now_ms` and pump loader cancellations/work.
     pub fn sync_auth_fence_at(&mut self, now_ms: u64) -> bool {
-        let changed = self.engine.sync_auth_fence();
+        let changed = self.sync_window_login();
         #[cfg(exact_app_library)]
         self.sync_app_libraries_account(changed);
         if changed {
