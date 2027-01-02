@@ -556,7 +556,7 @@ fn mac_account_settings_alone_link_no_pulls() {
     let packages = mac_account_packages(
         dir.path(),
         "openLoginItemSettings",
-        "@exact/login-item",
+        local::login_item::PACKAGE_ID,
         "mutation openedSettings as shape bool
   action settings:
     send openedSettings = openLoginItemSettings()",
