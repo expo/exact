@@ -68,14 +68,26 @@ async fn text_flow(
     styles: &[TextStyle],
     work: &mut crate::work::Work,
 ) -> Option<Flow> {
-    for item in items.iter() {
-        charge!(work);
-        if item.kind != ItemKind::Text || item.style != 0 || item.source != item.bytes {
-            return None;
-        }
-    }
     let s = items.text();
     let collapse = !s.is_empty() && collapses(styles[0].white_space);
+    let mut line_feeds = false;
+    let mut boundaries = false;
+    for item in items.iter() {
+        charge!(work);
+        if item.style != 0 || item.source != item.bytes {
+            return None;
+        }
+        match item.kind {
+            ItemKind::Text => boundaries |= item.bytes.is_empty(),
+            ItemKind::ForcedBreak if !collapse && &s[item.bytes.clone()] == "\n" => {
+                line_feeds = true;
+            }
+            _ => return None,
+        }
+    }
+    if line_feeds && boundaries {
+        return None;
+    }
     // Count UTF-8 leading bytes even across chunk boundaries. Shrinking a
     // byte-sized cell buffer can copy the entire paragraph in one poll.
     let mut cells = 0;
@@ -92,7 +104,16 @@ async fn text_flow(
         }
     }
     Some(if dropped == 0 {
-        Flow::from_plain_text_steps(s, cells, work).await
+        let mut flow = Flow::from_plain_text_steps(s, cells, work).await;
+        if line_feeds {
+            for item in items.iter() {
+                charge!(work);
+                if item.kind == ItemKind::ForcedBreak {
+                    flow.mark_line_feed(item.bytes.start);
+                }
+            }
+        }
+        flow
     } else {
         Flow::from_collapsed_spaces_steps(s, s.len() - dropped, cells - dropped, work).await
     })
@@ -193,6 +214,10 @@ pub(crate) async fn collapsed(
     let mut last_prev: Option<char> = None;
     let wraps_at = |i: usize| wraps(wrapping_mode(&styles[i]));
     let mut leading = true;
+    // A space that leads the line is removed, and with it all up to the next content.
+    let mut led = false;
+    // A preserved space or a directional mark leads the line, so a later space does not.
+    let mut kept = false;
     // Where the spaces that begin a line segment stand: an edge, an empty box or a place
     // ends their first text item.
     let mut first_item = FirstItem::Ahead;
@@ -275,6 +300,10 @@ pub(crate) async fn collapsed(
                 }
                 c.ch = ' ';
                 c.kind = &ItemKind::Text;
+                // No line can show a space that leads it. What precedes it takes its order from
+                // the text that follows.
+                led |= leading && !kept && flow.cells.last().is_none_or(|c| !c.is_place());
+                emit &= !led;
                 // A collapsible space after a collapsible space is removed
                 // even across an empty inline's paint position, a bidi
                 // control or an out-of-flow box's place, which are not
@@ -294,17 +323,21 @@ pub(crate) async fn collapsed(
             }
         }
         if emit {
+            let forced = matches!(c.kind, ItemKind::ForcedBreak);
+            let mark = is_bidi_control(c.ch) && !c.source.is_empty();
+            kept = !forced && (kept || mark || c.ch == ' ' && !collapses(mode));
             if skipped(c.kind) {
                 first_item.end();
             } else {
-                first_item.read(c.ch, matches!(c.kind, ItemKind::ForcedBreak));
+                first_item.read(c.ch, forced);
             }
             if matches!(c.kind, ItemKind::EmptyInline { .. }) && !c.source.is_empty() {
                 adjacent_space = Some(flow.cells.len());
             } else if !skipped(c.kind) {
                 last_prev = Some(c.ch);
+                led = false;
                 if c.ch != ' ' {
-                    leading = matches!(c.kind, ItemKind::ForcedBreak);
+                    leading = forced;
                 }
                 adjacent_space = (c.ch == ' ' && collapses(mode)).then_some(flow.cells.len());
             }
@@ -426,4 +459,51 @@ pub fn collapse_normal(text: &str) -> alloc::borrow::Cow<'_, str> {
 #[test]
 fn collapse_scratch_borrows_the_inline_payload() {
     assert!(size_of::<RawCell>() <= 5 * size_of::<usize>());
+}
+
+#[test]
+fn preserved_line_feeds_keep_their_cells_without_collapse_scratch() {
+    use WhiteSpace::*;
+    let fast = |items: &Items, styles: &[TextStyle]| {
+        crate::work::finish(text_flow(items, styles, &mut Default::default()))
+    };
+    let text = "\n  é\n\n中 \n".repeat(200);
+    let plain = Items::plain(&text);
+    for white_space in [Pre, PreWrap, BreakSpaces] {
+        let style = TextStyle {
+            white_space,
+            ..Default::default()
+        };
+        let styles = [style.clone(), style];
+        let actual = fast(&plain, &styles).expect("preserved line feeds");
+        let mut styled = Items::default();
+        styled.push_text(&text, 0, 1);
+        let reference = phase_one(&styled, &styles);
+        assert_eq!(actual.text.as_str(), text);
+        assert_eq!(actual.cells, reference.cells);
+        assert!(actual.has_non_text && actual.has_identity_source());
+        for i in 0..actual.cells.len() {
+            assert_eq!(actual.source(i), reference.source(i));
+        }
+        for other in [
+            "\r", "\r\n", "\t", "\u{b}", "\u{c}", "\u{85}", "\u{ad}", "\u{2028}", "\u{2029}",
+            "\u{2066}",
+        ] {
+            assert!(fast(&Items::plain(&format!("a\n{other}")), &styles).is_none());
+        }
+        let mut split = Items::plain("a\n");
+        split.begin_text(2, 0);
+        split.push_text("x", 2, 0);
+        assert!(phase_one(&split, &styles).cells[2].begins_text());
+    }
+    for white_space in [Normal, Nowrap, PreLine] {
+        assert!(fast(
+            &plain,
+            &[TextStyle {
+                white_space,
+                ..Default::default()
+            }]
+        )
+        .is_none());
+    }
 }

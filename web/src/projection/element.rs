@@ -187,7 +187,7 @@ pub(super) fn open(
         && node
             .props
             .str(PropId::ImageSource)
-            .is_some_and(|source| plan.facts.templates.contains_key(source))
+            .is_some_and(|source| plan.facts.templates.at(plan, &authored, source).is_some())
     {
         ("svg", nodes::SVG)
     } else if let Some(custom_tag) = native_view {
@@ -498,7 +498,8 @@ pub(super) fn open(
                     attrs.push_str(&fields);
                 }
                 PropId::ImageSource if inline_symbol => {
-                    let art = props::symbol(plan, value.as_str().unwrap_or_default())
+                    let source = value.as_str().unwrap_or_default();
+                    let art = props::artwork::symbol_at(plan, &authored, source)
                         .map_err(needs)?
                         .at_site(plan, site);
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
@@ -578,6 +579,14 @@ pub(super) fn open(
                     }
                 }
                 PropId::NavigationKey => {}
+                PropId::NavigationScroll if *split && split::sidebar::enabled(plan) => {
+                    if let Some(name) = value.as_str() {
+                        form_attrs
+                            .as_mut()
+                            .unwrap_or(&mut attrs)
+                            .push_str(&props::html_attribute("data-route-sidebar", name));
+                    }
+                }
                 PropId::NavigationDetent if !split::owns_stops(plan, site.0 as usize) => {}
                 PropId::NavigationSplit
                     if *split
@@ -623,6 +632,11 @@ pub(super) fn open(
                         return Err(
                             at(unsupported("A link handler needs anchor projection")).into()
                         );
+                    }
+                    if page.sidebar_link == Some(node.id)
+                        && !node.props.contains(PropId::AccessibilityCurrent)
+                    {
+                        attrs.push_str(r#" aria-current="page" data-route-current"#);
                     }
                     let raw = value.as_str().unwrap_or("");
                     let unreachable =

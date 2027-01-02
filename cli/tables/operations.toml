@@ -2259,12 +2259,12 @@ summary = "Move the app's toolchain pin to the qualified release."
 description = """
 Uses the HTTPS origin in EXACT_TOOLCHAIN_ORIGIN; for a directory, run exact-bootstrap
 APP DIRECTORY CACHE --airgapped-origin -- update. Verifies the pack before changing
-app.json. A check reads no pack."""
+the pin. A check reads no pack."""
 handler = "crate::ops::update::run"
 hosts = []
 flags = [
-    { name = "check", help = "Report the qualified pin without changing app.json." },
-    { name = "releases", help = "With --check, verify and list the releases of the signed catalog." },
+    { name = "check", help = "Report the qualified pin without changing the app's. May record the verification in app.json and .exact/trust-state.json." },
+    { name = "releases", help = "With --check, verify and list the releases of the signed catalog; writes nothing." },
     { name = "all-pages", help = "Walk hash-chained catalog history pages back to sequence 1 (requires --releases)." },
 ]
 args = [
@@ -2716,7 +2716,15 @@ output = '''
     "app_groups": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
     "ipa": { "type": ["string", "null"] },
     "plan_digest": { "type": ["string", "null"] },
-    "host": { "type": ["object", "null"] },
+    "host": {
+      "type": ["object", "null"],
+      "properties": {
+        "basis": {
+          "description": "Source of iOS host capabilities for stamping or module linking. The value 'explicit' means Exact checked the supplied host template.",
+          "enum": ["default", "toolchain", "explicit"]
+        }
+      }
+    },
     "native_reasons": { "type": "array" },
     "grants": { "type": "array" },
     "entitlements": { "type": ["string", "null"] },
@@ -2802,9 +2810,13 @@ description = "Reserve the sequence. Write update.json beside the manifest."
 handler = "crate::ops::signing::sign"
 hosts = []
 target = { name = "manifest", required = true, help = "manifest.json." }
+flags = [
+  { name = "enroll", help = "Register the embedded release in its signed channel." },
+]
 args = [
   { name = "keys", type = "string", required = true, help = "Release keys folder." },
   { name = "bootstrap", type = "path", required = true, help = "Bundled delivery.json." },
+  { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "For iOS enrollment: RECORD_SHA256:EXECUTABLE." },
   { name = "sha256", type = "string", required = true, help = "Approved SHA-256 in lowercase hex." },
   { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Default: the next one." },
   { name = "commit", type = "string", required = true, help = "Source revision." },
@@ -2813,13 +2825,14 @@ side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["sign.refused"]
-output = '''{"type":"object","required":["update","sequence"],"properties":{"update":{"type":"string"},"sequence":{"type":"integer"}},"additionalProperties":false}'''
+output = '''{"type":"object","required":["update","sequence"],"properties":{"update":{"type":"string"},"sequence":{"type":"integer"},"channel":{"type":"string"}},"additionalProperties":false}'''
 
 [[operation]]
 verb = "push"
 summary = "Check, stage or publish local updates."
 description = """
-Use --against to check an iOS plan and its capabilities or sign a Mac update."""
+Use --against to check an iOS plan or sign a Mac update.
+Use --channel to sign and publish to compatible apps, or add --check to preview."""
 handler = "crate::ops::release::push"
 hosts = ["ios", "macos"]
 without_host = "uses app.json or prepared files"
@@ -2829,6 +2842,7 @@ flags = [
   { name = "stage", help = "Stage a signed update." },
 ]
 args = [
+  { name = "channel", type = "string", required = false, omit_if_absent = true, help = "Local channel under channels/." },
   { name = "against", type = "string", required = false, omit_if_absent = true, help = "iOS --check RECORD_SHA256:EXECUTABLE or Mac .app." },
   { name = "keys", type = "string", required = false, omit_if_absent = true, help = "Release keys folder." },
   { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Default: the next." },
@@ -2869,13 +2883,19 @@ output = '''
     {"required":["state","target","bootstrap_sha256","bootstrap_provenance","plan_decoding","recovery","release","manifest_sha256","manifest_bytes","comparison"]},
     {"required":["profile","admitted","published","verdict"]},
     {"required":["state","target","manifest_sha256","manifest_bytes","bootstrap_provenance","plan_decoding","sequence"]},
-    {"required":["state","changed","excluded","fleet_sha256","comparison","bootstrap_provenance","plan_decoding"]}
+    {"required":["state","changed","excluded","fleet_sha256","comparison","bootstrap_provenance","plan_decoding"]},
+    {"required":["state","channel","enrolled","compatible","requires_binary","blocked","changed","comparison","bootstrap_provenance","plan_decoding","saved_states"]}
   ],
   "properties": {
     "profile": {"type":"string"}, "admitted": {"type":"boolean"}, "published": {"enum":[false]}, "verdict": {"type":"string"},
     "state": { "enum": ["checked", "staged", "published", "unchanged"] },
     "sequence":{"type":["integer","null"]},
     "changed":{"type":"integer"}, "excluded":{"type":"integer"}, "fleet_sha256":{"type":"string"},
+    "channel":{"type":"string"},
+    "enrolled":{"type":"integer","minimum":1},
+    "compatible":{"type":"integer","minimum":0},
+    "requires_binary":{"type":"integer","minimum":0},
+    "blocked":{"type":"array","items":{"type":"object","required":["domain","route","target","reason"],"properties":{"domain":{"type":"string"},"route":{"type":"string"},"target":{"type":"string"},"reason":{"type":"string"}},"additionalProperties":false}},
     "target": { "type": "string" },
     "bootstrap_sha256": { "type": "string" },
     "bootstrap_provenance": { "enum": ["unverified"] },

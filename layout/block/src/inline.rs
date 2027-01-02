@@ -30,6 +30,9 @@ pub(crate) fn keep(
     }
 }
 
+mod floats;
+use floats::Floats;
+
 struct Span {
     node: NodeKey,
     next: usize,
@@ -41,9 +44,10 @@ enum AfterFloat {
     NextLine,
     /// The line that holds the float is broken again beside it.
     LineAgain,
-    /// As `LineAgain`, and the line stays at this block offset if its content before the
-    /// float, which ends at this cell, fits there.
-    LineStays(U, usize),
+    /// The float was only measured, for the line in hand.
+    LineGoesOn,
+    /// The next float beside the same line is placed.
+    NextBeside,
 }
 pub(crate) struct Paragraph {
     items: Items,
@@ -98,8 +102,6 @@ pub(crate) struct Paragraph {
     initialized: bool,
     /// The line in hand moved below a float.
     moved: bool,
-    /// Only floats with content of the line in hand before them stand beside it.
-    own_floats: bool,
     emit: Option<crate::line_output::LineOutput>,
     balanced: Option<Box<BalancedLines>>,
     /// By text style index: the inline boxes with block-axis padding or
@@ -109,9 +111,9 @@ pub(crate) struct Paragraph {
     shifts: Option<crate::line_output::Shifts>,
     /// The `calc()` vertical alignments, renumbered for the paragraph.
     vertical_calc: Vec<CalcExpression>,
-    /// Floats with content before them in the paragraph, by source offset:
-    /// each enters the exclusion space when the line holding it is broken.
-    deferred: alloc::collections::VecDeque<(usize, NodeKey)>,
+    /// Floats with content before them in the paragraph: each enters the
+    /// exclusion space when the line holding it is broken.
+    floats: Floats,
     /// A deferred float being laid out, and where the line job goes on after it.
     placing: Option<(Child, AfterFloat)>,
     /// The run was opened by its first box, which it takes whatever follows.
@@ -199,7 +201,10 @@ impl InlinePhase for ClampedParagraph {
         let paragraph = &mut self.0;
         // A word of a hidden line counts for the least width, up to the widest line shown.
         let least = frame.intrinsic() && paragraph.min_pass;
-        let last = !least && paragraph.committed == self.1.get() as usize;
+        let last = !least
+            && paragraph.committed == self.1.get() as usize
+            && !paragraph.floats.has_below()
+            && paragraph.placing.is_none();
         if last && paragraph.emit.is_none() {
             return paragraph.finish_pass(frame, ctx);
         }
@@ -280,12 +285,11 @@ impl Paragraph {
             start,
             initialized: false,
             moved: false,
-            own_floats: false,
             emit: None,
             box_edges: HashMap::new(),
             shifts: None,
             vertical_calc: Vec::new(),
-            deferred: Default::default(),
+            floats: Default::default(),
             placing: None,
             balanced: None,
             opener: text.is_none(),
@@ -350,6 +354,9 @@ impl Paragraph {
         }
     }
     fn text(&mut self, s: &str, style: usize) {
+        if !s.is_empty() {
+            self.floats.add_content();
+        }
         self.items.push_text(s, self.source, style);
         if let Some(m) = &mut self.minimum_items {
             m.push_text(s, self.source, style)
@@ -423,7 +430,16 @@ impl Paragraph {
             top.next += 1;
             return Ok(n.map_or(FlowChild::End, FlowChild::Box));
         }
-        Ok(match f.peek(ctx, scan) {
+        // White space alone starts no run, but parts the words of one.
+        let met = self.inline_met;
+        let renders: &mut ScanText<'_> = &mut |tree, n| {
+            if met && !tree.text(n).is_empty() {
+                Some(true)
+            } else {
+                scan(tree, n)
+            }
+        };
+        Ok(match f.peek(ctx, renders) {
             FlowChild::Box(n) => {
                 // A positioned box of either level is in the run whose
                 // in-flow inline content stands before it or follows it:
@@ -445,10 +461,7 @@ impl Paragraph {
                     };
                     placed = follows;
                 }
-                let keep_float = f.intrinsic()
-                    && !positioned(s)
-                    && s.float != FloatSide::None
-                    && self.inline_met;
+                let keep_float = !positioned(s) && s.float != FloatSide::None && self.inline_met;
                 if !is_inline(s) && !placed && !keep_float && s.display != Display::None {
                     return Ok(FlowChild::End);
                 }
@@ -580,6 +593,7 @@ impl Paragraph {
                 vertical_align,
                 out_of_flow: false,
             };
+            self.floats.add_content();
             self.items
                 .push(kind(sizes.max_content), self.source..self.source + 1, style);
             if sizes.min_content != sizes.max_content {
@@ -642,6 +656,7 @@ impl Paragraph {
                         return Ok(Some(FrameStep::Refuse(refusal)));
                     }
                 }
+                self.floats.add_place(self.source);
                 // Its zero-width place can separate two intrinsic contributions.
                 let style = self.intern_style(text_style, true);
                 self.push(
@@ -664,10 +679,13 @@ impl Paragraph {
                 }
                 // A float is placed no higher than the line holding it
                 // (CSS 2 §9.5.1): one after content waits for its line.
-                if self.source > 0 {
-                    self.deferred.push_back((self.source, n));
-                } else {
+                if self.floats.leads(self.source) {
+                    let places = self.floats.has_place();
+                    self.line_start = self.line_start.keep_places(places);
+                    self.job = LineJob::from_line(self.line_start);
                     self.float = Some(Child::new(f, ctx, n)?);
+                } else {
+                    self.floats.push(n, self.source);
                 }
                 return Ok(Some(FrameStep::Continue));
             }
@@ -712,6 +730,8 @@ impl Paragraph {
                 Direction::Rtl => sides.right,
             };
             self.bidi(ctx, n, style, true);
+            let edge = start(p) + start(s.border) + start(m);
+            self.floats.add_edge(edge, Some(self.source));
             let box_va = self.styles_slice()[style].vertical_align;
             self.push(
                 ItemKind::InlineBoxStart {
@@ -772,12 +792,19 @@ impl Paragraph {
                 Direction::Ltr => sides.right,
                 Direction::Rtl => sides.left,
             };
+            let [padding_end, border_end, margin_end] = [
+                end(paddings(s, basis, calc)?),
+                end(s.border),
+                end(sides(s.margin, basis, calc)?),
+            ];
+            self.floats
+                .add_edge(padding_end + border_end + margin_end, None);
             self.push(
                 ItemKind::InlineBoxEnd {
                     node: top.node,
-                    padding_end: end(paddings(s, basis, calc)?),
-                    border_end: end(s.border),
-                    margin_end: end(sides(s.margin, basis, calc)?),
+                    padding_end,
+                    border_end,
+                    margin_end,
                 },
                 style,
             );
@@ -803,18 +830,14 @@ impl Paragraph {
             let step = float.step(f, ctx);
             if matches!(f.phase, Phase::Children) {
                 f.phase = Phase::Inline;
-                if after != AfterFloat::NextLine {
-                    // Break the line in hand again, with the float in the
-                    // exclusions. The lines before it stay: one without height
-                    // shares the float's top, but was there first.
-                    let job = LineJob::from_line(self.line_start);
-                    self.job = match after {
-                        AfterFloat::LineStays(block, float) => job.stay(block, float),
-                        _ => job,
-                    };
-                    let ex = f.extras();
-                    ex.dirty_exclusions |= ex.bands_from != self.bands_before;
-                    ex.bands_from = self.bands_before;
+                match after {
+                    AfterFloat::NextLine => (),
+                    AfterFloat::LineAgain => self.break_again(f),
+                    AfterFloat::LineGoesOn => self.floats.measured(&float),
+                    AfterFloat::NextBeside => match self.place_beside(f, ctx) {
+                        Ok(()) => (),
+                        Err(error) => return InlineStep::Work(error.into()),
+                    },
                 }
             } else {
                 self.placing = Some((float, after));
@@ -1041,6 +1064,9 @@ impl Paragraph {
             }
             self.bands_before = f.extras.as_deref().and_then(|ex| ex.bands_from);
         }
+        if self.floats.has_below() {
+            return self.place_next(f, ctx);
+        }
         let p = self.prepared.as_ref().unwrap();
         // A line beside floats is measured below, which adds their widths to it.
         let beside_floats = !self.inline_floats.is_empty()
@@ -1064,7 +1090,9 @@ impl Paragraph {
         let origin = translate(f.origin(), self.start);
         let retained = f.extras.as_deref();
         let retained = retained.map(|ex| (ex.bands_from, ex.dirty_exclusions));
-        if let Some(ex) = f.extras.as_deref_mut().filter(|ex| !ex.rects.is_empty()) {
+        let held = self.floats.held();
+        let ex = f.extras.as_deref_mut().filter(|_| held.is_none());
+        if let Some(ex) = ex.filter(|ex| !ex.rects.is_empty()) {
             if ex.index_floats() {
                 return InlineStep::Work(FrameStep::Continue);
             }
@@ -1086,7 +1114,10 @@ impl Paragraph {
             }
             _ => vec![(Z, p.settings.width)],
         };
-        let bands = |top: U, bottom: U| gaps(top, bottom, crate::bands::LINE_GAPS);
+        let bands = |top: U, bottom: U| {
+            let gaps = gaps(top, bottom, crate::bands::LINE_GAPS);
+            self.floats.narrow(top, gaps)
+        };
         let policy = f
             .held
             .as_ref()
@@ -1096,19 +1127,21 @@ impl Paragraph {
                 // Balanced lines are chosen together, which a float after the first ones
                 // would undo.
                 !f.intrinsic()
-                    && self.deferred.is_empty()
+                    && self.floats.is_empty()
                     && (self.committed == 0 || self.balanced.is_some())
                     && self.styles_slice()[0].text_wrap == TextWrap::Balance
                     && rects.is_empty()
             });
-        let result = if let Some(policy) = policy {
+        let result = if let Some(line) = held {
+            Ready::Ready(Some(line))
+        } else if let Some(policy) = policy {
             self.balanced.get_or_insert_with(Default::default).next(
                 p,
                 &mut self.shaper,
                 policy,
                 budget,
             )
-        } else if rects.is_empty() {
+        } else if rects.is_empty() && !self.floats.narrows(self.job.block) {
             self.job.next(p, &mut self.shaper, None, budget)
         } else {
             // Inspect one band at a time. A word that fits no segment can start
@@ -1153,102 +1186,94 @@ impl Paragraph {
                                 (gap.1 - gap.0).max(Z) == offer && first(bottom) == Some(gap)
                             })
                     });
-                if let Some(&(at, node)) = self.deferred.front().filter(|&&(at, _)| {
-                    !f.intrinsic()
-                        && at >= line.source.start
-                        && (at < line.source.end || at == line.source.end && !line.forced)
-                }) {
-                    self.deferred.pop_front();
-                    match Child::new(f, ctx, node) {
-                        Ok(child) => {
-                            // A line beside an earlier float can move below that one.
-                            self.own_floats =
-                                offer >= p.settings.width || self.own_floats && !moved;
-                            let content = p.float_after_content(line.bytes.start, at);
-                            let after = match content.filter(|_| self.own_floats) {
-                                Some(float) => {
-                                    self.moved = moved;
-                                    AfterFloat::LineStays(line.block, float)
-                                }
-                                None => AfterFloat::LineAgain,
-                            };
-                            self.placing = Some((child, after));
-                        }
-                        Err(error) => return InlineStep::Work(error.into()),
+                if !f.intrinsic() && !self.floats.is_empty() {
+                    // `text-align` moves the line within its gap.
+                    let gap = gaps(top, bottom, crate::bands::LINE_GAPS)
+                        .into_iter()
+                        .find(|gap| (gap.1 - gap.0).max(Z) == offer)
+                        .unwrap_or((Z, offer));
+                    let at = floats::LineAt {
+                        gap,
+                        indent,
+                        top: self.start.y + line.block,
+                        breaks: self.job.breaks_read(),
+                        moved,
+                    };
+                    if let Some(next) = self.floats.decide(f, ctx, p, &line, at) {
+                        return self.follow(f, ctx, next, line, moved);
                     }
-                } else {
-                    self.committed += 1;
-                    self.own_floats = false;
-                    if f.intrinsic() {
-                        let indent = if self.committed == 1 {
-                            p.settings.indent
-                        } else {
-                            Z
-                        };
-                        let width = if self.min_pass {
-                            p.minimum_line_width(&line)
-                        } else {
-                            let [from, to] = [line.source.start, line.source.end];
-                            line.max_content_used
-                                + self.inline_line_float_width(ctx, from, to, !line.forced)
-                        };
-                        self.intrinsic_width = self.intrinsic_width.max(indent + width);
+                }
+                self.committed += 1;
+                if f.intrinsic() {
+                    let indent = if self.committed == 1 {
+                        p.settings.indent
                     } else {
-                        #[cfg(debug_assertions)]
-                        {
-                            budget.layout_work.line_boxes += 1;
-                        }
-                        if let Some(rows) = &p.styles[0].properties {
-                            let [over, under] = rows.trim;
-                            if let Some(over) = over.filter(|_| self.committed == 1) {
-                                self.start.y = self.start.y - (line.baseline - over);
-                            }
-                            let below = |under| line.height - line.baseline - under;
-                            self.below = under.map_or(Z, below);
-                        }
-                        let direction = p.line_direction(&line);
-                        // An overfull line stays aligned to the start edge of
-                        // its paragraph's resolved base, whatever `text-align`
-                        // says (CSS Text 3 §6.1). A right-to-left start is the
-                        // right end of the line's own offer.
-                        let inline_shift = if direction == Direction::Rtl {
-                            let offer = if rects.is_empty() {
-                                p.settings.width
-                            } else {
-                                gaps(top, bottom, 0)
-                                    .first()
-                                    .map_or(p.settings.width, |&(_, right)| right)
-                            };
-                            (offer - line.origin - line.used).min(Z)
-                        } else {
-                            Z
-                        };
-                        // Only positioned boxes' places: no glyph, no forced
-                        // break, no box of its own on the line.
-                        let placeholders = f.applies(BlockRule::PlaceholderPhantomLine)
-                            && !line.forced
-                            && line.glyphs.is_empty()
-                            && !line.atomics.is_empty()
-                            && line
-                                .atomics
-                                .iter()
-                                .all(|a| !self.fragments.contains_key(&a.node))
-                            && line.pieces.iter().all(|piece| piece.atomic.is_some());
-                        if !kept {
-                            let ex = f.extras();
-                            ex.dirty_exclusions |= ex.bands_from.take().is_some();
-                        }
-                        self.line_start = self.job.line_start();
-                        self.bands_before = f.extras.as_deref().and_then(|ex| ex.bands_from);
-                        self.emit = Some(crate::line_output::LineOutput::new(
-                            f,
-                            line,
-                            self.start,
-                            inline_shift,
-                            placeholders,
-                            direction,
-                        ));
+                        Z
+                    };
+                    let width = if self.min_pass {
+                        p.minimum_line_width(&line)
+                    } else {
+                        let [from, to] = [line.source.start, line.source.end];
+                        line.max_content_used
+                            + self.inline_line_float_width(ctx, from, to, !line.forced)
+                    };
+                    self.intrinsic_width = self.intrinsic_width.max(indent + width);
+                } else {
+                    #[cfg(debug_assertions)]
+                    {
+                        budget.layout_work.line_boxes += 1;
                     }
+                    if let Some(rows) = &p.styles[0].properties {
+                        let [over, under] = rows.trim;
+                        if let Some(over) = over.filter(|_| self.committed == 1) {
+                            self.start.y = self.start.y - (line.baseline - over);
+                        }
+                        let below = |under| line.height - line.baseline - under;
+                        self.below = under.map_or(Z, below);
+                    }
+                    let direction = p.line_direction(&line);
+                    // An overfull line stays aligned to the start edge of
+                    // its paragraph's resolved base, whatever `text-align`
+                    // says (CSS Text 3 §6.1). A right-to-left start is the
+                    // right end of the line's own offer.
+                    let inline_shift = if direction == Direction::Rtl {
+                        let offer = if rects.is_empty() {
+                            p.settings.width
+                        } else {
+                            gaps(top, bottom, 0)
+                                .first()
+                                .map_or(p.settings.width, |&(_, right)| right)
+                        };
+                        (offer - line.origin - line.used).min(Z)
+                    } else {
+                        Z
+                    };
+                    // Only positioned boxes' places and removed spaces: no
+                    // glyph, no forced break, no box of its own on the line.
+                    let placeholders = f.applies(BlockRule::PlaceholderPhantomLine)
+                        && !line.forced
+                        && line.glyphs.is_empty()
+                        && p.is_blank(&line)
+                        && !line.bytes.is_empty()
+                        && line
+                            .atomics
+                            .iter()
+                            .all(|a| !self.fragments.contains_key(&a.node))
+                        && line.pieces.iter().all(|piece| piece.atomic.is_some());
+                    if !kept {
+                        let ex = f.extras();
+                        ex.dirty_exclusions |= ex.bands_from.take().is_some();
+                    }
+                    self.line_start = self.job.line_start();
+                    self.bands_before = f.extras.as_deref().and_then(|ex| ex.bands_from);
+                    self.emit = Some(crate::line_output::LineOutput::new(
+                        f,
+                        line,
+                        self.start,
+                        inline_shift,
+                        placeholders,
+                        direction,
+                    ));
                 }
                 InlineStep::Work(FrameStep::Continue)
             }
@@ -1257,14 +1282,10 @@ impl Paragraph {
                 if let Some((ex, retained)) = f.extras.as_deref_mut().zip(retained) {
                     (ex.bands_from, ex.dirty_exclusions) = retained;
                 }
-                let Some((_, node)) = self.deferred.pop_front() else {
+                if self.floats.is_empty() {
                     return self.finish_pass(f, ctx);
-                };
-                match Child::new(f, ctx, node) {
-                    Ok(child) => self.placing = Some((child, AfterFloat::NextLine)),
-                    Err(error) => return InlineStep::Work(error.into()),
                 }
-                InlineStep::Work(FrameStep::Continue)
+                self.place_next(f, ctx)
             }
         }
     }
@@ -1278,7 +1299,7 @@ impl Paragraph {
             || self.styles_slice().len() != 1
             || !self.box_edges.is_empty()
             || !self.vertical_calc.is_empty()
-            || !self.deferred.is_empty()
+            || !self.floats.is_empty()
             || !self.fragments.is_empty()
             || self.has_varying_atomic
         {

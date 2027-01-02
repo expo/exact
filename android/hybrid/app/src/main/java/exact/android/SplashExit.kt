@@ -10,7 +10,8 @@ import android.window.SplashScreenView
 internal class SplashExit(
     private val post: (Runnable, Long) -> Boolean,
     private val cancel: (Runnable) -> Unit,
-    clearBackground: () -> Unit,
+    private val clearBackground: () -> Unit,
+    shown: () -> Unit,
 ) {
     private var ready = false
     private var removeView: (() -> Unit)? = null
@@ -21,11 +22,12 @@ internal class SplashExit(
 
     // Both windows can commit.
     private var firstFrame: Runnable? = Runnable {
-        if (!backgroundCleared) {
-            backgroundCleared = true
-            clearBackground()
-        }
+        clear()
+        shown()
     }
+
+    /** Whether Android's splash window covers this one. It goes in the first frame of this window after [attached]. */
+    var covers = false
 
     /** Whether the window's next frame has the page. */
     val hasPage get() = firstFrame == null
@@ -41,7 +43,15 @@ internal class SplashExit(
         hideCopy?.invoke()
         hideCopy = null
         finish()
+        // Nobody sees the background now, and to clear it later takes another frame.
+        if (covers) clear()
         return frame
+    }
+
+    private fun clear() {
+        if (backgroundCleared) return
+        backgroundCleared = true
+        clearBackground()
     }
 
     /**
@@ -49,6 +59,7 @@ internal class SplashExit(
      * [handoff], and the page can be there before.
      */
     fun attached(hide: () -> Unit) {
+        covers = false
         if (hasPage) hide() else hideCopy = hide
     }
 

@@ -10,6 +10,7 @@ description = "Opt-in signed updates for the Android hybrid host, packaged as li
 crate-type = ["cdylib", "rlib"]
 
 [features]
+pictures = ["exact-delivery/android-pictures"]
 collection = ["exact-delivery/android-collection"]
 # Records why the last update was refused, for a plan that reads it (LLP 1172.014 E8).
 refusals = ["exact-delivery/refusals"]

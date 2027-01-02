@@ -1311,7 +1311,11 @@ impl<
         quads: &mut Vec<crate::paint::Quad>,
         effect: impl Fn(u32) -> Effect,
     ) -> Painted {
-        self.stage_native_layers::<HARDWARE>(pixels, &mut |_, _, _| false, Some(quads), effect)
+        #[cfg(feature = "poses")]
+        let mut painter = crate::frame::Grid::ONE;
+        #[cfg(not(feature = "poses"))]
+        let mut painter = |_, _, _| false;
+        self.stage_native_layers::<HARDWARE>(pixels, &mut painter, Some(quads), effect)
     }
 
     /// Hold the applied snapshot while a display owns the staged frame.

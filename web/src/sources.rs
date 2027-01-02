@@ -32,7 +32,7 @@ pub(crate) use resets::{fences_sends, mark_reset, may_reset, resets_rows};
 #[path = "sources_platform.rs"]
 mod platform_sources;
 #[path = "sources_requests.rs"]
-mod requests;
+pub(crate) mod requests;
 pub(crate) use initial_state::{constant, delayed_roots, initial, root_initializers};
 use requests::request_helpers;
 pub(crate) use requests::{carried, graphql, limit, request, request_helpers_js};
@@ -726,7 +726,7 @@ fn scalar_gate_rows(plan: &Plan, runtime: impl Into<String>) -> Checked<String> 
 
 /// Keep the arguments apart from the request when a read can fail before dispatch.
 pub(crate) fn tracks_inputs(plan: &Plan) -> bool {
-    *plan.facts.input_gates.get_or_init(|| {
+    *plan.facts.view.input_gates.get_or_init(|| {
         !plan.resource_pages.is_empty()
             || plan.has_http_context()
             || plan.resources.iter().any(|row| {

@@ -208,6 +208,43 @@ fn a_second_width_an_intrinsic_answer_or_a_line_past_the_box_disqualifies_a_text
     }
 }
 
+/// What is not asked of a picture of a given size: that it takes the size, and has no baseline.
+/// Other replaced boxes can have one, and a picture's host can give a size that is none.
+#[test]
+fn a_picture_has_no_baseline_and_takes_every_size() {
+    use LayoutKind::{Image, NativeView, Svg, Video, WebView};
+    let sizes = [
+        None,
+        Some((40., 20.)),
+        Some((0., 0.)),
+        Some((f32::NAN, 20.)),
+        Some((40., -1.)),
+    ];
+    for kind in [Image, NativeView, Svg, Video, WebView] {
+        for natural in sizes {
+            let mut leaf = CoreLeaf::new(
+                kind,
+                DriverText::from_owned("".into()),
+                font_size(kind, &ComputedStyle::default()),
+                Default::default(),
+                Default::default(),
+            );
+            let extras = leaf.extras.get_or_insert_with(Default::default);
+            extras.natural = natural;
+            extras.native_baseline = Some(LayoutUnit::from_raw(64));
+            let size = [30, 50].map(|n| LayoutUnit::from_raw(n * 64));
+            let answer = leaf.measure(size.map(Some)).ok();
+            let answer = answer.filter(|m| m.contributions[1].min_content >= LayoutUnit::ZERO);
+            let plain = answer.is_some_and(|m| (m.size, m.baseline) == (size, None));
+            assert_eq!(
+                leaf.is_picture(),
+                kind == Image && plain,
+                "{kind:?} {natural:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn text_offers_cannot_alias_saved_rows_across_flushes() {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
