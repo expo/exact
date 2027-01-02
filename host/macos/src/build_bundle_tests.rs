@@ -1301,6 +1301,10 @@ fn a_compiled_stream_or_refresh_needs_direct_access_to_the_list_session() {
         ),
         (
             "fn example() { let _: Option<exact_app::Stream<String>> = None; }",
+            false,
+        ),
+        (
+            "impl Room { fn status_text(&self) {} fn unused(&self, out: exact_app::Stream<String>) {} }",
             true,
         ),
         (
