@@ -256,6 +256,7 @@ pub fn build_target_origin_archive_with_options(
 ) -> Result<(PathBuf, String, String)> {
     let selected = OriginArchive::for_target(envelope, plan)?;
     let mut flags = target_flags(plan);
+    flags.extend(collection_flags(selected.collection));
     let directory = target_directory(out, selected, timer, plan, &flags);
     let dir_str = directory
         .to_str()
@@ -471,6 +472,7 @@ pub(super) fn command(
     (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
     let mut flags = Vec::new();
+    flags.extend(collection_flags(selected.collection));
     let images = hooks.images;
     catalogue_flags(&mut flags, catalogue, images);
     let needs_native = selected.list_selection
@@ -750,6 +752,11 @@ pub(super) fn command(
     Ok((cargo, args))
 }
 
+fn collection_flags(collection: OriginCollection) -> impl Iterator<Item = &'static str> {
+    let local = !matches!(collection, OriginCollection::Served { .. });
+    cfgs([(local, "exact_local_collection")])
+}
+
 pub(super) fn archive_directory(
     out: &Path,
     private: Option<&Path>,
@@ -758,6 +765,8 @@ pub(super) fn archive_directory(
 ) -> PathBuf {
     let name = match collection {
         OriginCollection::Flat => "rust-origin",
+        OriginCollection::Served { timed: false } => "rust-origin-source",
+        OriginCollection::Served { timed: true } => "rust-origin-served",
         OriginCollection::Projected => "rust-origin-projected",
         OriginCollection::Notebook => "rust-origin-notebook",
     };
