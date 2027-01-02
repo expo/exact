@@ -5,7 +5,7 @@ use exact_core_data::cell;
 use exact_core_eval::ResourcePart;
 
 mod bindings;
-use bindings::{check_derive, region_fault};
+use bindings::{check_derive, region_fault, reuses_check};
 pub(super) use bindings::{mode_pin, region_refusal};
 
 impl data::Staging<'_> {
@@ -53,37 +53,6 @@ fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
             _ => {}
         }
     }
-}
-
-// Mount and each commit checked the previous value against this type.
-// In a list of records an insertion can shift a whole unchanged suffix.
-fn reuses_check(plan: &Plan, ty: exact_plan::TypesId, held: &Value, value: &Value) -> bool {
-    use exact_core_eval::same;
-    let (Value::List(old), Value::List(new)) = (held, value) else {
-        return matches!(value, Value::Record(_) | Value::Option(Some(_))) && same(held, value);
-    };
-    if exact_plan::Items::ptr_eq(old, new) {
-        return true;
-    }
-    let Some(elem) = plan.type_(ty).elem else {
-        return false;
-    };
-    if plan.type_(elem).kind != exact_plan::TypeKind::Record
-        || plan.list_length_violation(ty, new.len()).is_some()
-    {
-        return false;
-    }
-    let prefix = old.iter().zip(new).take_while(|(a, b)| same(a, b)).count();
-    let tail = &new[prefix..];
-    let suffix = old[prefix..]
-        .iter()
-        .rev()
-        .zip(tail.iter().rev())
-        .take_while(|(a, b)| same(a, b))
-        .count();
-    let changed = &tail[..tail.len() - suffix];
-    // For larger edits, the bulk check shares field lookups across rows.
-    changed.len() <= new.len() / 8 && changed.iter().all(|item| item.conforms(plan, elem))
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
@@ -398,6 +367,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             } else {
                 None
             };
+            #[cfg(exact_reset_inputs)]
+            let mut mutation_changes = mutation_changes;
             // Add these after processing assignments, which would cancel a newest send
             // and erase the failure the handler needs to see.
             #[cfg(exact_fenced_sends)]
@@ -849,7 +820,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 if writes.reset {
                     if DATA && !did_reset {
                         #[cfg(exact_reset_inputs)]
-                        staging.reset_drafts(turn, &mut locals)?;
+                        if let Some(data) = &state.data {
+                            data.guard_reset(&self.plan, &mut mutation_changes)?;
+                            if let Some(changes) = &mutation_changes {
+                                staging.mutations::<SELECT>(
+                                    turn,
+                                    changes,
+                                    &observing,
+                                    context,
+                                    &mut locals,
+                                )?;
+                                for &id in &changes.refresh {
+                                    demands.entry(id).or_insert(Demand::Refresh);
+                                    staging.affected.insert(data.binding(id));
+                                }
+                            }
+                            staging.reset_drafts(turn, &mut locals)?;
+                        }
                         staging.reset::<SELECT>(turn, &mut demands, false, false)?;
                         staging.restart(turn, &demands)?;
                     }

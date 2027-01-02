@@ -1005,12 +1005,7 @@ pub(crate) fn tab_entries(plan: &Plan) -> String {
 
 /// Whether a guard can refuse the first page of a tab beside other tabs, which resets the router.
 pub(crate) fn refusable_tabs(plan: &Plan) -> bool {
-    let parent = stack_parent(plan);
-    stacks(plan).nth(1).is_some()
-        && plan.route_guards.iter().any(|g| {
-            let row = &plan.routes[g.route.0 as usize];
-            parent(row).is_none() || peer_tab(row).is_some()
-        })
+    plan.refusable_tabs()
 }
 
 /// Whether a request that runs at a sign-out can change what a guard's source answers.

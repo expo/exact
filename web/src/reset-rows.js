@@ -3,20 +3,22 @@
 let $didReset=false,$resetNext=0/*rows{*//*blur{*/,$dropped=null/*}else{*//*}blur*//*}else{*//*}rows*/;
 const $ended=()=>$didReset&&!(nav.tabs?.flatMap(([,stack])=>stack)??nav.stack).some(([id])=>id<$resetNext);
 /*rows{*/// The answers in this tab can be the last person's, so each resource starts again.
-function $resetRows(/*blur{*/saved/*}else{*//*}blur*/){
+function $resetRows(/*snapshot{*/saved/*}else{*//*}snapshot*/){
   if($ended()){
     /*blur{*/// The turn around this one has done it.
     if($dropped)return;
-    $dropped=saved.resources;
-    /*}else{*//*}blur*/$dropRows();
+    $dropped=/*undo{*/{undo:[],resources:saved.resources}/*}else{*/saved.resources/*}undo*/;
+    /*}else{*//*}blur*/$dropRows(/*queues{*/saved.sequence/*}else{*//*}queues*/);
   }/*blur{*/else if($dropped){
-    resources.splice(0,resources.length,...$dropped.map(/*copy*/));
+    /*undo{*/for(const restore of $dropped.undo)restore();
+    if($dropped.resources)/*}else{*//*}undo*/resources.splice(0,resources.length,...$dropped/*undo{*/.resources/*}else{*//*}undo*/.map(/*copy*/));
     /*pages{*/for(const row of resources)if(row.pageLimit)pageRestore(row);
     /*}else{*//*}pages*/$dropped=null;
   }/*}else{*//*}blur*/
 }
 /*}else{*//*}rows*/function $resetEnd(){
-  $didReset=false;
+  /*fade{*/if($ended())slideResets++;
+  /*}else{*//*}fade*/$didReset=false;
   $resetNext=nav.next;
   /*rows{*//*blur{*/$dropped=null;
 /*}else{*//*}blur*//*}else{*//*}rows*/}

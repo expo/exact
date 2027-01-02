@@ -694,6 +694,67 @@ impl<
         assigned
     }
 
+    pub(super) fn effects(&self, _plan: &Plan, changes: MutationChanges<F>) -> MutationEffects {
+        #[cfg(exact_send_keys)]
+        let keys = changes.keys(_plan, |i| self.declaration(i));
+        let effects = MutationEffects::from_changes::<OWNERS, F>(changes);
+        #[cfg(exact_send_keys)]
+        let effects = MutationEffects { keys, ..effects };
+        effects
+    }
+
+    // Guards run after this turn's sends and replies have been staged.
+    #[cfg(exact_reset_inputs)]
+    pub(super) fn reset_waiting(
+        &self,
+        plan: &Plan,
+        effects: &mut Option<MutationEffects>,
+    ) -> Result<(), CoreFault> {
+        if !self.mutations.iter().any(|row| !row.waiting.is_empty()) {
+            return Ok(());
+        }
+        let mut changes = match effects.take() {
+            Some(effects) => *effects
+                .prepared
+                .downcast()
+                .map_err(|_| CoreFault::InvalidPlan)?,
+            None => MutationChanges {
+                sent: self.sent,
+                ..Default::default()
+            },
+        };
+        self.retire_waiting(plan, &mut changes)?;
+        *effects = Some(self.effects(plan, changes));
+        Ok(())
+    }
+
+    #[cfg(exact_reset_inputs)]
+    fn retire_waiting(
+        &self,
+        plan: &Plan,
+        changes: &mut MutationChanges<F>,
+    ) -> Result<(), CoreFault> {
+        for (index, row) in self.mutations.iter().enumerate() {
+            if row.waiting.is_empty() {
+                continue;
+            }
+            let staged = self.staged(&mut changes.rows, index);
+            let before = staged.waiting.len();
+            while staged
+                .waiting
+                .front()
+                .is_some_and(|entry| entry.id.seq <= self.sent)
+            {
+                let _entry = staged.waiting.pop_front().unwrap();
+                #[cfg(exact_send_keys)]
+                staged.take_key(_entry.id.seq);
+            }
+            let retired = before - staged.waiting.len();
+            changes.adjust_refreshes(self, plan, index, -(retired as isize), Some(false))?;
+        }
+        Ok(())
+    }
+
     pub fn mutations(
         &self,
         plan: &Plan,
@@ -704,30 +765,15 @@ impl<
         landed: Option<(Capability, Answer)>,
         _reset: bool,
     ) -> Result<MutationChanges<F>, CoreFault> {
-        let mut rows = BTreeMap::new();
         let mut result = MutationChanges {
             sent: self.sent,
             ..MutationChanges::default()
         };
-        // Entries with a ticket keep their original request. Retire waiting
-        // entries in the same proposal as the reset, before adding new sends.
         #[cfg(exact_reset_inputs)]
         if _reset {
-            for (index, row) in self.mutations.iter().enumerate() {
-                if row.waiting.is_empty() {
-                    continue;
-                }
-                let staged = self.staged(&mut rows, index);
-                let count = staged.waiting.len();
-                #[cfg(exact_send_keys)]
-                while let Some(entry) = staged.waiting.pop_front() {
-                    staged.take_key(entry.id.seq);
-                }
-                #[cfg(not(exact_send_keys))]
-                staged.waiting.clear();
-                result.adjust_refreshes(self, plan, index, -(count as isize), Some(false))?;
-            }
+            self.retire_waiting(plan, &mut result)?;
         }
+        let mut rows = core::mem::take(&mut result.rows);
         for &(target, seq, ref cause) in &self.pending_failures {
             let Target::Mutation { index, .. } = target else {
                 continue;

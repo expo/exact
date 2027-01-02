@@ -30,11 +30,12 @@ slideMotion.addEventListener('change',()=>{
     /*}else{*//*}shared*/slideUpdate?.();
   }
 });
-/*drafts{*/for(const type of ['input','change'])r.addEventListener(type,event=>{
+/*drafts{*/let slideResets=0;
+for(const type of ['input','change'])r.addEventListener(type,event=>{
   if(!slideUpdate)return;
-  const next=nav.next;
+  const resets=slideResets;
   slideFlush();
-  if(nav.stack.some(([id])=>id<next))return;
+  if(slideResets===resets)return;
   event.stopImmediatePropagation();
   const n=event.target;
   if(n.isConnected&&'model' in n&&typeof controlRepair==='function')controlRepair(n);

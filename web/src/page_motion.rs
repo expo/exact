@@ -54,6 +54,12 @@ pub(crate) fn presents(plan: &Plan) -> bool {
     plan.routes.iter().any(declared) || (0..plan.nodes.len()).any(presented)
 }
 
+pub(crate) fn fades_with_drafts(plan: &Plan) -> bool {
+    plan.facts.route_options.page_fade
+        && crate::resource::sources::may_reset(plan)
+        && !plan.request_drafts().is_empty()
+}
+
 /// The script that captures a page change. In `page-motion.js` the page in view is the one that is
 /// not inert, and a page with one block changes at once the other way.
 /// A step back in the history restores scroll and focus, so a fade shows the page only after it.
@@ -72,8 +78,7 @@ pub(crate) fn script(plan: &Plan) -> String {
     );
     // An edit can arrive while a reset waits for the browser to capture
     // the old page. Finish that press before the field copies the text.
-    let drafts = options.page_fade && !plan.request_drafts().is_empty();
-    let capture = select_template(&capture, "drafts", drafts);
+    let capture = select_template(&capture, "drafts", fades_with_drafts(plan));
     let capture = select_template(&capture, "page-motion", blocks);
     if !blocks {
         return capture;

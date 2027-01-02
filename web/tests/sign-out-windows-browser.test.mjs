@@ -1239,7 +1239,9 @@ for (const guarded of [false, true]) {
 }
 
 published('a tab that keeps its visit ends its autosave even without reads', 'draft-visit',
-  await fixture('auto'), '/', async page => {
+  (await fixture('auto'))
+    .replace('state draft = ""', 'state draft = token + "!"')
+    .replace('draft != ""', 'draft != token + "!"'), '/', async page => {
     const other = await page.context().newPage();
     await other.goto(page.url());
     const requests = await watchDraft(page);
@@ -1248,11 +1250,15 @@ published('a tab that keeps its visit ends its autosave even without reads', 'dr
     await press(other, 'Switch');
     await page.getByText('new', {exact: true}).waitFor();
     await page.clock.runFor(101);
+    expect(await field.inputValue()).toBe('new!');
     expect(await requests()).toEqual([]);
     await field.fill('fresh');
     await page.clock.runFor(101);
     expect(await requests()).toEqual([['/save', 'Bearer new', '{"text":"fresh"}']]);
   });
+
+const fade = {'app.json': JSON.stringify({name: 'Draft', app: {id: 'dev.example.draft', name: 'Draft'},
+  web_routes: {client_shell: true, transition: 'fade'}})};
 
 published('an edit during the fade belongs to the login still on screen', 'draft-fade',
   drafts.replace('    column:', '    main navigationKey=`${top(nav).id}`:'), '/', async page => {
@@ -1267,5 +1273,72 @@ published('an edit during the fade belongs to the login still on screen', 'draft
       ['/search/inbox', 'Bearer old', ''],
       ['/search/inbox', 'Bearer new', ''],
     ]);
-  }, [], {'app.json': JSON.stringify({name: 'Draft', app: {id: 'dev.example.draft', name: 'Draft'},
-    web_routes: {client_shell: true, transition: 'fade'}})});
+  }, [], fade);
+
+published('opening a new tab root during a fade keeps the edit in the same login', 'draft-open',
+  drafts.replace('  home "/"', '  tab home "/" ?q: string = ""\n  tab other "/other"')
+    .replace('    column:', '    main navigationKey=top(nav).id.toString():')
+    .replace('  action switch:', '  action show:\n    nav = open(nav, "/?q=1")\n  action switch:')
+    .replace('      text token', '      button "Show" press=show\n      text token'), '/', async page => {
+    await page.emulateMedia({reducedMotion: 'no-preference'});
+    const requests = await watchDraft(page, {fade: true});
+    await page.getByRole('button', {name: 'Show'}).evaluate(button => button.click());
+    expect(new URL(page.url()).search).toBe('');
+    await page.getByLabel('Draft').fill('still here');
+    expect(new URL(page.url()).search).toBe('?q=1');
+    await page.clock.runFor(201);
+    expect((await requests()).at(-1)).toEqual(['/save', 'Bearer old', '{"text":"still here"}']);
+  }, [], fade);
+
+published('a reset keeps the send from the resetting action and drops the older queue', 'draft-send',
+  drafts.replace('manual as shape string queue', 'manual as shape string queue\n    refreshes inbox')
+    .replace('    token = "new"', '    send manual = save(token, "end")\n    token = "new"'),
+  '/', async page => {
+    const requests = await watchDraft(page, {hold: true});
+    await press(page, 'Enqueue');
+    await press(page, 'Enqueue');
+    await press(page, 'Switch');
+    await page.evaluate(() => finish());
+    await page.clock.runFor(10);
+    await page.getByText('idle', {exact: true}).waitFor();
+    const sent = await requests();
+    expect(sent.filter(([path]) => path === '/save')).toEqual([
+      ['/save', 'Bearer old', '{"text":""}'],
+      ['/save', 'Bearer old', '{"text":"end"}'],
+    ]);
+    expect(sent.at(-1)).toEqual(['/search/inbox', 'Bearer new', '']);
+  });
+
+published('a blur that takes back a reset keeps the draft and the waiting send', 'draft-blur',
+  drafts.replace('  state token', '  state here = nav\n  action stay:\n    nav = here\n  state token')
+    .replace('    token = "new"\n    nav = reset(nav, "/")', '    nav = reset(nav, "/login")')
+    .replace('      input value=draft',
+      '      h1 top(nav).name\n      if top(nav).name == "home":\n        input blur=stay value=draft'),
+  '/', async page => {
+    const requests = await watchDraft(page, {hold: true});
+    await press(page, 'Enqueue');
+    await press(page, 'Enqueue');
+    await page.getByLabel('Draft').fill('private');
+    await page.getByTestId('switch').evaluate(button => button.click());
+    await heading(page, 'home');
+    await page.evaluate(() => finish());
+    await page.clock.runFor(101);
+    expect(await page.getByLabel('Draft').inputValue()).toBe('private');
+    expect((await requests()).map(([path]) => path)).toEqual([
+      '/search/inbox', '/save', '/save', '/search/private',
+    ]);
+  });
+
+published('a canceled reset keeps a visit and its scheduled autosave', 'draft-visit-blur',
+  (await fixture('auto'))
+    .replace('  provide:', '  state here = nav\n  action stay:\n    nav = here\n  provide:\n    stay')
+    .replace('  inject:', '  inject:\n    stay: action()')
+    .replace('    input bind=draft', '    input blur=stay bind=draft')
+    .replace('    token = "new"\n', ''), '/', async page => {
+    const requests = await watchDraft(page);
+    await page.getByLabel('Draft').fill('private');
+    await page.getByTestId('switch').evaluate(button => button.click());
+    await page.clock.runFor(101);
+    expect(await page.getByLabel('Draft').inputValue()).toBe('private');
+    expect(await requests()).toEqual([['/save', 'Bearer old', '{"text":"private"}']]);
+  });

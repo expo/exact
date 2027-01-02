@@ -3,6 +3,20 @@ use crate::{bytecode, Code, EventKind, MutationMode, Opcode, Plan, SlotsId};
 use alloc::collections::BTreeSet;
 
 impl Plan {
+    /// A guard can reset the router by refusing a background tab's root
+    /// or the peer that takes its place.
+    pub fn refusable_tabs(&self) -> bool {
+        self.routes
+            .iter()
+            .filter(|r| r.tab && !r.notfound)
+            .nth(1)
+            .is_some()
+            && self.route_guards.iter().any(|guard| {
+                let route = &self.routes[guard.route.0 as usize];
+                route.tab || route.presentation == crate::RoutePresentation::Peer
+            })
+    }
+
     /// Fields read automatically, including the state to which a task
     /// copies a field after a pause.
     pub fn request_drafts(&self) -> BTreeSet<SlotsId> {

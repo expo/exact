@@ -36,7 +36,7 @@ pub struct MutationEffects {
     /// The keys of the sends of a keyed mutation that have not ended.
     #[cfg(exact_send_keys)]
     pub keys: Vec<(usize, Value)>,
-    prepared: Box<dyn Any>,
+    pub(super) prepared: Box<dyn Any>,
 }
 
 impl MutationEffects {
@@ -1373,12 +1373,16 @@ book! {
             }
         }
         let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed, reset)?;
-        #[cfg(exact_send_keys)]
-        let keys = changes.keys(plan, |i| self.declaration(i));
-        let effects = MutationEffects::from_changes::<OWNERS, F>(changes);
-        #[cfg(exact_send_keys)]
-        let effects = MutationEffects { keys, ..effects };
-        Ok(Some(effects))
+        Ok(Some(self.effects(plan, changes)))
+    }
+
+    #[cfg(exact_reset_inputs)]
+    fn guard_reset(
+        &self,
+        plan: &Plan,
+        changes: &mut Option<MutationEffects>,
+    ) -> Result<(), CoreFault> {
+        self.reset_waiting(plan, changes)
     }
 
     fn prepare<'a>(

@@ -139,7 +139,14 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
 }
 
 fn reset_inputs(plan: &Plan) -> bool {
-    plan.has_waiting_sends() || !plan.request_drafts().is_empty()
+    use exact_plan::{bytecode, Opcode, Stdlib};
+    (plan.has_waiting_sends() || !plan.request_drafts().is_empty())
+        && (plan.refusable_tabs()
+            || plan.actions.iter().any(|action| {
+                bytecode::instructions_of(plan.code_at(action.body))
+                    .flatten()
+                    .any(|op| op.op == Opcode::Call && op.args[0] == Stdlib::Reset as u64)
+            }))
 }
 
 fn fenced_sends(plan: &Plan) -> bool {
