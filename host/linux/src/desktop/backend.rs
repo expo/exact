@@ -3,6 +3,9 @@ use super::*;
 use crate::{host::WindowFacts, navigation::Navigation, paint::View, Host, Key, Painted};
 use exact_core_engine::CoreEngine;
 use exact_image_api::ImageSize;
+use std::future::Future;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
 
 pub(super) struct Surface<'a> {
     pub view: View<'a>,
@@ -45,11 +48,30 @@ impl Surface<'_> {
     }
 }
 
+/// Block this thread until the next input.
+pub(super) fn receive(
+    events: &Receiver<Action>,
+    within: Option<Duration>,
+) -> std::future::Ready<Result<Action, RecvTimeoutError>> {
+    std::future::ready(match within {
+        Some(within) => events.recv_timeout(within),
+        None => events.recv().map_err(|_| RecvTimeoutError::Disconnected),
+    })
+}
+
 #[cfg(feature = "surface-models")]
 pub(super) type ModelTurn<'a> =
     dyn FnMut(&mut exact_core_engine::CoreEngine) -> Result<bool, String> + 'a;
 
 pub(super) trait Backend {
+    /// The next input, for which the window waits `within` at most.
+    fn next(
+        &mut self,
+        events: &Receiver<Action>,
+        within: Option<Duration>,
+    ) -> impl Future<Output = Result<Action, RecvTimeoutError>> {
+        receive(events, within)
+    }
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     fn take_reload(&mut self) -> bool {
         false
@@ -138,6 +160,11 @@ pub(super) trait Backend {
     #[cfg(feature = "account")]
     fn screen(&self) -> account::Screen {
         account::Screen::Fixed
+    }
+    /// What the frame that empties this window carries, while the windows leave a login.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    fn left(&mut self) -> Option<std::sync::Arc<account::Left>> {
+        None
     }
 
     fn appearance(&mut self, _dark: bool, _accent: Option<u32>) -> Result<(), String> {

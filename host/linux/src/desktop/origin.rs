@@ -41,7 +41,7 @@ mod scrolls;
 pub(super) mod several;
 pub(super) mod startup;
 #[cfg(feature = "collection-windows")]
-use close::closed;
+pub(super) use close::closed;
 pub(super) use close::drain;
 pub(super) use local::open_collecting;
 use local::Local;
@@ -221,7 +221,7 @@ pub(super) fn admitted((app, plan): Opened, provider: api::Provider) -> Result<O
     Ok((app, plan))
 }
 
-const LIMIT: Duration = Duration::from_secs(10);
+pub(super) const LIMIT: Duration = Duration::from_secs(10);
 
 pub(super) fn draw() -> [u8; 16] {
     let mut bytes = [0; 16];
@@ -307,6 +307,14 @@ fn serve<const MOTION: bool, D: Store>(
         script::CollectionCalls<exact_engine_origin::Capability>,
     >,
 ) -> Result<(), String> {
+    // A sign-out in another window can retire this one before its page opens.
+    #[cfg(feature = "collection-windows")]
+    let ticket = windows::Ticket::for_port(channels.port.as_ref());
+    #[cfg(feature = "collection-windows")]
+    let Some(turn) = ticket.enter()?
+    else {
+        return end(session, channels.input.clone(), &channels.events);
+    };
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
     let timed = startup::Startup::new(&channels, size).open(&mut session.engine.0, &wall)?;
@@ -320,6 +328,8 @@ fn serve<const MOTION: bool, D: Store>(
         view: Display::showing(!catalogue.is_empty() || !images.empty()),
     };
     host.settle()?;
+    #[cfg(feature = "collection-windows")]
+    drop(turn);
     // A sibling can send this window to another page before it shows one.
     #[cfg(feature = "collection-windows")]
     let mut asked = None;
@@ -339,10 +349,15 @@ fn serve<const MOTION: bool, D: Store>(
             asked = Some(action);
             continue;
         }
+        #[cfg(feature = "collection-windows")]
+        let Some(_turn) = ticket.enter()?
+        else {
+            return host.finish(&channels.events, &ticket);
+        };
         host.input(action)?;
     }
     #[cfg(feature = "collection-windows")]
-    if let Some(action) = asked {
+    if let (Some(action), Some(_turn)) = (asked, ticket.enter()?) {
         // That page goes before what the window had.
         if let Some(record) = &mut channels.record {
             record.take();
@@ -451,6 +466,12 @@ impl<D: Store> Backend for Device<D> {
 
     fn surface(&self) -> Surface<'_> {
         self.view.surface(&self.session.engine.0, self.size)
+    }
+
+    #[cfg(feature = "collection-windows")]
+    fn revoke(&mut self) -> Result<(), String> {
+        self.view.revoke(&mut self.session.engine.0)?;
+        self.settle()
     }
 
     #[cfg(feature = "collection-windows")]
@@ -611,12 +632,20 @@ impl<D: Store> Backend for Device<D> {
     ) -> Result<(), String> {
         #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         drop(self.calls);
-        let notify = self.input;
-        let closing = self.session.begin_close(move || {
-            let _ = notify.send(Action::Wake);
-        });
-        drain(closing, events)
+        end(self.session, self.input, events)
     }
+}
+
+/// Close `session`, whose writer wakes `input`.
+fn end<D: Store>(
+    session: Started<Local, D>,
+    input: Sender<Action>,
+    events: &Receiver<Action>,
+) -> Result<(), String> {
+    let closing = session.begin_close(move || {
+        let _ = input.send(Action::Wake);
+    });
+    drain(closing, events)
 }
 
 impl<D: Store> Device<D> {
@@ -790,6 +819,7 @@ impl Display {
             self.obey(engine.engine(), commands);
         }
     }
+
     /// Read the status items of the applied revision.
     #[cfg(feature = "tray")]
     fn place(&mut self, engine: &exact_core_engine::CoreEngine) {
