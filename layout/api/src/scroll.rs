@@ -109,6 +109,16 @@ impl BoxStyle {
         }
     }
 
+    /// The room of a scrollbar at the inline start. A box that is smaller than its edges takes the
+    /// difference from this room, so its content starts that much closer to the start edge.
+    pub fn start_gutter(&self) -> U {
+        if !self.has_gutter() {
+            return Z;
+        }
+        let g = self.scrollbar_gutter;
+        [g.top, g.right, g.bottom, g.left][self.writing.logical_sides(0)[0]].max(Z)
+    }
+
     /// The least border size that `edges` give a box. A scrollbar takes its room from the content
     /// (CSS Overflow 3 §4.1), which an intrinsic minimum has to hold beside it. The size that a
     /// ratio gives for that minimum holds the scrollbar already.

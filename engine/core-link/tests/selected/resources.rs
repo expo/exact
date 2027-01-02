@@ -719,7 +719,13 @@ fn font_leading_is_selected_for_both_apple_products() {
 #[test]
 fn only_guarded_mutations_link_sibling_send_retirement() {
     let marker = exact_plan::code_links::FENCED_SENDS;
-    for (guard, send) in [(false, true), (true, false), (true, true)] {
+    for (guard, send, tabs) in [
+        (false, true, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let tab = if tabs { "tab " } else { "" };
         let condition = if guard {
             ":\n    when signedIn else redirect home"
         } else {
@@ -732,8 +738,8 @@ fn only_guarded_mutations_link_sibling_send_retirement() {
         };
         let source = format!(
             r#"routes nav:
-  home "/"
-  detail "/detail"{condition}
+  {tab}home "/"
+  {tab}detail "/detail"{condition}
 component App:
   state signedIn = true
 {mutation}  view:
@@ -747,7 +753,48 @@ component App:
             guard && send
         );
         assert_eq!(links.contains(marker), guard && send);
+        let inputs = exact_plan::code_links::RESET_INPUTS;
+        assert_eq!(exact_core_link::archive_code(&plan).links(inputs), tabs);
+        assert_eq!(links.contains(inputs), tabs);
         exact_core_link::enable_plan_updates(&mut links);
         assert_eq!(links.matches(marker).count(), 1);
+    }
+}
+
+#[test]
+fn a_timed_preview_links_draft_reset_only_when_it_feeds_a_request() {
+    let marker = exact_plan::code_links::RESET_INPUTS;
+    for (arg, reset, selected) in [
+        (r#""news""#, true, false),
+        ("preview", false, false),
+        ("preview", true, true),
+    ] {
+        let action = if reset {
+            "  action leave:\n    nav = reset(nav, \"/\")\n"
+        } else {
+            ""
+        };
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state draft = ""
+  state preview = ""
+  resource result = lookup({arg}) as shape string
+  task debounce when draft != "" key=draft:
+    after(100, show)
+  action show:
+    preview = draft
+{action}  view:
+    column:
+      input bind=draft aria-label="Draft"
+      text preview
+      text result
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let links = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(marker), selected);
+        assert_eq!(exact_core_link::archive_code(&plan).links(marker), selected);
     }
 }
