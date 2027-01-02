@@ -191,6 +191,13 @@ pub(crate) fn project(
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
     let options = shared.options;
+    // The early press recorder embeds the visit URL in the body.
+    let separate = head::Variants::default();
+    let variants = if census.keeps_early {
+        &separate
+    } else {
+        shared.variants
+    };
     let all_tabs = shared.all_tabs;
     let map = shared.map;
     let app = shared.app;
@@ -571,7 +578,7 @@ pub(crate) fn project(
                     );
                 }
                 if !options.development && options.fragment.is_none() {
-                    for ((_, file), _) in shared.variants.documents(doc) {
+                    for ((_, file), _) in variants.documents(doc) {
                         list_hint::collect_cached(
                             plan,
                             &route_arms,
@@ -658,7 +665,7 @@ pub(crate) fn project(
         let host_end = page.host_head.len();
         let mut tx_doc = tx_doc;
         let body_file = file;
-        for ((url, file), variant) in shared.variants.documents(doc) {
+        for ((url, file), variant) in variants.documents(doc) {
             if let Some(head) = variant {
                 out.copy_body_facts(body_file, file);
                 page.activation.clone_from(&activation);
@@ -989,7 +996,7 @@ pub(crate) fn project_early(
     let routes = shared
         .routes
         .iter()
-        .filter(|(_, file)| early.contains(file) && !shared.variants.shared.contains(file));
+        .filter(|(_, file)| early.contains(file));
     let routes: Vec<_> = routes.cloned().collect();
     if routes.is_empty() {
         return Ok(());

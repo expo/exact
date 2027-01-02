@@ -525,7 +525,6 @@ component App:
         let rows: Vec<serde_json::Value> =
             serde_json::from_slice(&site.files["routes.json"]).unwrap();
         let bodies = census.findings.projected();
-        eprintln!("{links} links, {bodies} bodies");
         for id in 0..links {
             let url = format!("/cdd/{id}");
             let row = rows.iter().find(|r| r["url"] == url).unwrap();
@@ -592,5 +591,72 @@ component App:
                 .contains(&format!(">{text}<")));
         }
         assert_eq!(census.findings.projected(), if dynamic { 3 } else { 2 });
+    }
+}
+
+#[test]
+fn router_initialized_state_keeps_each_body_and_its_links() {
+    let source = r#"routes nav:
+  home "/" render=client
+  editor "/cdd/:id" render=client
+  detail "/detail/:id" render=client
+component App:
+  state current = top(nav).params.id
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      head title=top(nav).url
+      link "One" href="/cdd/1"
+      link "Two" href="/cdd/2"
+      if top(nav).name == "editor":
+        text current
+        link "Detail" href=path("detail", current)
+"#;
+    check_editor_documents(source, |id, html, rows| {
+        assert!(html.contains(&format!(">{id}<")), "editor {id}");
+        assert!(rows.iter().any(|r| r["url"] == format!("/detail/{id}")));
+    });
+}
+
+#[test]
+fn early_presses_belong_to_the_linked_visit() {
+    let source = r#"routes nav:
+  home "/" render=client
+  editor "/cdd/:id" render=client
+component App:
+  state n = 0
+  action add:
+    n = nav.tabs.length
+  view:
+    main:
+      head title=top(nav).url
+      link "One" href="/cdd/1"
+      link "Two" href="/cdd/2"
+      button "Add" press=add
+      text n.toString()
+      input type="checkbox" checked=(n > 3) aria-label="Full"
+"#;
+    check_editor_documents(source, |id, html, _| {
+        let (_, visit) = html.split_once("q.at=").unwrap();
+        assert!(visit
+            .split(';')
+            .next()
+            .unwrap()
+            .ends_with(&format!(r#"&&"/cdd/{id}""#)));
+    });
+}
+
+fn check_editor_documents(source: &str, check: impl Fn(u32, &str, &[serde_json::Value])) {
+    let (_dir, mut options) = crate::regressions_tests::fixture(source);
+    options.development = false;
+    fs::write(options.app.join("app.json"), r#"{"name":"Gallery","app":{"id":"test.gallery","name":"Gallery"},"web_routes":{"client_shell":true}}"#).unwrap();
+    let site = crate::prepare_recorded(&options, &mut Census::default()).unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&site.files["routes.json"]).unwrap();
+    for id in [1, 2] {
+        let url = format!("/cdd/{id}");
+        let row = rows.iter().find(|r| r["url"] == url).unwrap();
+        let html = std::str::from_utf8(&site.files[row["document"].as_str().unwrap()]).unwrap();
+        check(id, html, &rows);
     }
 }

@@ -323,7 +323,7 @@ type Head = exact_plan_kernel_helpers::head::Head;
 #[derive(Default)]
 pub(crate) struct Variants {
     by_body: std::collections::BTreeMap<String, Vec<(Document, Head)>>,
-    pub(crate) shared: BTreeSet<String>,
+    shared: BTreeSet<String>,
 }
 
 fn shareable(plan: &Plan) -> bool {
@@ -338,6 +338,8 @@ fn shareable(plan: &Plan) -> bool {
         && plan.resources.is_empty()
         && plan.mutations.is_empty()
         && plan.route_guards.is_empty()
+        // A binding can read the address indirectly through initialized state.
+        && plan.slots.iter().all(|slot| !reads(slot.init))
         && plan
             .component_uses
             .iter()
