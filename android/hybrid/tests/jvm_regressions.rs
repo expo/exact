@@ -987,6 +987,10 @@ object PlainStubParityTest {
     assert!(!focus.contains("ChildOrderStubKt."));
 
     let mut image_kt = stub_kt.clone();
+    image_kt.retain(|p| !p.ends_with("DeliveryStub.kt"));
+    image_kt.push(java.join("delivery/ReleaseWindows.kt"));
+    image_kt.push(java.join("delivery/pictures/ReleasePictures.kt"));
+    image_kt.push(root.join("android/hybrid/tests/jvm/SignedPicturesTest.kt"));
     image_kt.retain(|p| !p.ends_with("ImageStoreStub.kt") && !p.ends_with("ExactSymbolStub.kt"));
     image_kt.push(java.join("symbols/ExactSymbolRenderer.kt"));
     image_kt.retain(|p| {
@@ -1052,9 +1056,23 @@ object PlainStubParityTest {
     ] {
         assert!(!clock.contains(absent), "{absent} in {clock}");
     }
+    run_checked(
+        jdk.command("javac")
+            .args(["--release", "17", "-d"])
+            .arg(&image_classes)
+            .arg(root.join("android/hybrid/tests/updates/Log.java")),
+        "javac Log for signed pictures",
+    );
     let image_cp =
         std::env::join_paths([&stub_android_classes, &image_classes, &android_jar, &stdlib])
             .unwrap();
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&image_cp)
+            .arg("exact.android.SignedPicturesTest"),
+        "java SignedPicturesTest",
+    );
     run_checked(
         jdk.command("java")
             .arg("-cp")

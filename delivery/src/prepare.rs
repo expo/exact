@@ -482,7 +482,9 @@ fn signed_candidate(
             if retain_picture_readers(app, &mut manifest.linked_capabilities) {
                 let dir = blobs(candidate)?;
                 let files = (&dir, &manifest);
-                if check_plan_needs(files, files, needs, None, None)?.1 {
+                if app.target == "android-arm64"
+                    || check_plan_needs(files, files, needs, None, None)?.1
+                {
                     check_envelope(&manifest, envelope)?;
                     return Err(invalid(format!("{why}. Run exact push --check and sign its digest with the shipped delivery.json.")));
                 }

@@ -50,6 +50,7 @@ delivery_assets() {
             # that change and the keyboard's focus for all plans.
             case $name in
                 has-focus-stops | has-live-options | has-pan | has-route-sheets) ;;
+                has-images) printf 'images=%s\n' "$has_images" ;;
                 has-app-sources) printf 'app-sources=%s\n' "$app_ibc" ;;
                 *) printf '%s=%s\n' "${name#has-}" "$answer" ;;
             esac
@@ -111,6 +112,7 @@ delivery_library() {
     delivery_features="" refusals_source=RefusalsStub.kt
     [ "$has_delivery_refusals" = 0 ] || delivery_features=refusals refusals_source=Refusals.kt
     if [ "$has_collection" = 1 ]; then delivery_features="${delivery_features:+$delivery_features,}collection"; fi
+    if [ "$has_images" = 1 ]; then delivery_features="${delivery_features:+$delivery_features,}pictures"; fi
     host_library delivery 'Delivery*' '' "$delivery_features"
 }
 

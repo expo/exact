@@ -505,13 +505,27 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
     if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
         return Err(Error::Envelope(format!("grant {grant}")));
     }
-    let android =
-        envelope.target == "android-arm64" || envelope.linked_capabilities.contains(ANDROID_HOST);
-    if android && !envelope.linked_capabilities.contains(ANDROID_PICTURES) {
-        if let Some(name) = manifest.assets.keys().find(|name| android_picture(name)) {
-            return Err(Error::Envelope(format!(
-                "picture {name} (requires an APK with {ANDROID_PICTURES})"
-            )));
+    let android = cfg!(any(
+        feature = "android-pictures",
+        not(any(target_os = "android", target_os = "ios"))
+    )) && (envelope.target == "android-arm64"
+        || envelope.linked_capabilities.contains(ANDROID_HOST));
+    if android {
+        for (name, file) in &manifest.assets {
+            if !android_picture(name) {
+                continue;
+            }
+            if !envelope.linked_capabilities.contains(ANDROID_PICTURES) {
+                return Err(Error::Envelope(format!(
+                    "picture {name} (requires an APK with {ANDROID_PICTURES})"
+                )));
+            }
+            let binding = picture_binding(name, file);
+            if !manifest.linked_capabilities.contains(&binding) {
+                return Err(Error::Envelope(format!(
+                    "picture {name} requires {binding}"
+                )));
+            }
         }
     }
     let missing =
@@ -824,7 +838,20 @@ pub const ANDROID_PICTURE_EXTENSIONS: [&str; 8] = [
 ];
 
 fn android_picture(name: &str) -> bool {
-    (name.starts_with("assets/") || name.starts_with("ExactImages/"))
+    if name.contains('\\')
+        || name
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.'))
+    {
+        return false;
+    }
+    if name.starts_with("ExactImages/") {
+        return name
+            .strip_suffix(".png")
+            .and_then(|s| s.rsplit_once('.'))
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"));
+    }
+    name.starts_with("assets/")
         && name.rfind('.').is_some_and(|dot| {
             ANDROID_PICTURE_EXTENSIONS
                 .iter()
@@ -832,9 +859,16 @@ fn android_picture(name: &str) -> bool {
         })
 }
 
+fn picture_binding(name: &str, file: &Blob) -> String {
+    format!(
+        "{ANDROID_HOST}.file:{name}#{}",
+        &encode_hex(file.sha256)[..16]
+    )
+}
+
 // A release can replace a bundled picture only with the bytes its build named.
 fn supplied_picture(manifest: &BundleManifest, cap: &str) -> bool {
-    let Some((name, digest)) = cap
+    let Some((name, _)) = cap
         .strip_prefix("host.android.v1.file:")
         .and_then(|s| s.rsplit_once('#'))
     else {
@@ -844,7 +878,7 @@ fn supplied_picture(manifest: &BundleManifest, cap: &str) -> bool {
         && manifest
             .assets
             .get(name)
-            .is_some_and(|file| digest == &encode_hex(file.sha256)[..16])
+            .is_some_and(|file| cap == picture_binding(name, file))
 }
 
 pub const ANDROID_PLAN: &str = "host.android.v1.plan:";

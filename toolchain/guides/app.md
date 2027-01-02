@@ -705,6 +705,10 @@ APK at `assets/app_assets/mark.png`. Add it as `assets/mark.png` with
 the length and digest as above. For a new menu picture, change the second
 image in the example to `image "assets/menu.png" alt=""` and publish that
 file too. For `assets/mark.svg`, publish the baked `ExactImages/mark.svg.png`.
+Copy the candidate APK’s `linked_capabilities` from `delivery.json`. Each
+picture you supply needs its matching file binding, such as
+`host.android.v1.file:assets/mark.png#` followed by the first 16 hexadecimal
+digits of the file’s SHA-256 digest.
 The installed APK must list `host.android.v1.pictures`. For a text change
 on an older APK, omit unchanged pictures and use the manifest digest
 from `exact push --check` when signing. Windows has no signed update target.
