@@ -40,6 +40,33 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 }
 
 #[cfg(exact_fenced_sends)]
+pub(super) fn fenced_answers<'a>(
+    plan: &'a Plan,
+    state: &'a State,
+) -> impl Iterator<Item = SlotsId> + 'a {
+    plan.mutations
+        .iter()
+        .enumerate()
+        .filter_map(move |(_index, row)| {
+            let slot = row.slot;
+            if plan.slot(slot).owner.is_some()
+                || state.graph.slots[slot.0 as usize].value == Value::NONE
+            {
+                return None;
+            }
+            #[cfg(exact_kept_mutations)]
+            if plan
+                .kept_mutations
+                .iter()
+                .any(|k| k.mutation.0 as usize == _index)
+            {
+                return None;
+            }
+            Some(slot)
+        })
+}
+
+#[cfg(exact_fenced_sends)]
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn fence_sends(&mut self) -> Vec<usize> {
         let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) else {
@@ -51,38 +78,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// A route reset normally settles the failures. A window without a router
     /// or with a refused reset still owes that settlement.
     pub fn settle_fenced_sends(&mut self) -> Option<Result<Vec<SlotsId>, ActionError>> {
-        if self.data()?.pending_failures().is_empty() {
+        if self.data()?.pending_failures().is_empty()
+            && fenced_answers(&self.plan, self.state.as_ref()?)
+                .next()
+                .is_none()
+        {
             return None;
         }
         Some(self.settle(
             &Context::default(),
-            |_, _, _| Ok(ActionIntents::default()),
+            |_, _, _| {
+                Ok(ActionIntents {
+                    fenced: true,
+                    ..ActionIntents::default()
+                })
+            },
             |_, _| Ok(()),
         ))
-    }
-
-    /// Only the window that signs out can set its root mutations to `none`, so the fence clears
-    /// the last person's answers in the others. A kept mutation follows its owner instead.
-    pub fn clear_fenced_answers(&mut self) -> Option<Result<Vec<SlotsId>, ActionError>> {
-        let plan = &self.plan;
-        let clears = |(index, row): (usize, &exact_plan::MutationsRow)| {
-            #[cfg(exact_kept_mutations)]
-            let kept = (plan.kept_mutations.iter()).any(|k| k.mutation.0 as usize == index);
-            #[cfg(not(exact_kept_mutations))]
-            let (_, kept) = (index, false);
-            let answered = self.slot(row.slot).is_some_and(|v| *v != Value::NONE);
-            // Writing the slot of a send that a failure handler has just made would cancel it.
-            let idle = (self.mutation_snapshot(plan.str(row.name)))
-                .is_none_or(|(pending, _)| pending != Value::Bool(true));
-            (!kept && answered && idle).then_some((row.slot, Value::NONE))
-        };
-        let writes: Vec<_> = plan
-            .mutations
-            .iter()
-            .enumerate()
-            .filter_map(clears)
-            .collect();
-        (!writes.is_empty()).then(|| self.write_slots(writes, Vec::new()))
     }
 
     pub fn step_fenced_send(&mut self, row: usize) -> Option<Result<Vec<SlotsId>, ActionError>> {
