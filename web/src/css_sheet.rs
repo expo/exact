@@ -12,8 +12,9 @@ use std::sync::{
 };
 
 pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
-    plan.facts.fixed_ancestors.get_or_init(|| {
+    plan.facts.view.fixed_ancestors.get_or_init(|| {
         plan.ancestors_of(plan.view_nodes().filter_map(|(_, node)| {
+            plan.count_shared_visits(1);
             crate::plan::bindings(plan, &node)
                 .any(|b| exact_core_plan::fixed_position(plan, &b))
                 .then_some((node.parent, node.arm))
@@ -322,6 +323,7 @@ struct Entry {
     uses: usize,
     docs: BTreeSet<usize>,
     class_name: Option<String>,
+    live_range: bool,
 }
 
 /// The name and the declarations of a shared class.
@@ -450,6 +452,7 @@ impl Sheet {
         for (local, entry) in other.entries.into_iter().enumerate() {
             let docs = entry.docs.into_iter().map(|doc| doc_offset + doc);
             let id = self.record(&entry.css, entry.uses, docs);
+            self.entries[id].live_range |= entry.live_range;
             self.aliases.insert(other.base + local as u128, id);
         }
         for (token, local_id) in other.aliases {
@@ -489,6 +492,7 @@ impl Sheet {
             uses,
             docs: docs.into_iter().collect(),
             class_name: None,
+            live_range: false,
         });
         id
     }
@@ -594,7 +598,17 @@ impl Sheet {
                         attrs.push(attr(b'J'));
                         return;
                     }
-                    (true, Hoist::Prefix, false) => attribute = attr(b'Q'),
+                    (true, Hoist::Prefix, false) => {
+                        attribute = attr(b'Q');
+                        // One template can rewrite this inline style on every item every turn.
+                        if plan.node(NodesId(id as u32)).arm.is_some()
+                            && crate::resource::range_rows::passive_views(plan, 0)
+                        {
+                            if let Some(&entry) = census.css_sheet.index.get(normalized.as_str()) {
+                                census.css_sheet.entries[entry].live_range = true;
+                            }
+                        }
+                    }
                     // A split template or a shared row can live outside the view's declarations.
                     _ if plan.facts.release_single_session
                         && !plan.facts.tx_split
@@ -606,6 +620,19 @@ impl Sheet {
                     }
                     _ => pending = Some(normalized),
                 }
+            }
+        }
+        if !census.development
+            && styles.is_empty()
+            && pending.is_none()
+            && !live_styles.is_empty()
+            && plan.node(NodesId(id as u32)).arm.is_some()
+        {
+            if let Some(values) =
+                crate::resource::range_rows::position_values(plan, &live_styles, census)
+            {
+                attrs.push(attribute + &values);
+                return;
             }
         }
         styles.extend(live_styles);
@@ -630,7 +657,7 @@ impl Sheet {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.uses > e.docs.len())
+            .filter(|(_, e)| e.live_range || e.uses > e.docs.len())
             .filter(|(_, e)| {
                 !self.inline_direction
                     || !(e.css.starts_with("direction:") || e.css.contains(";direction:"))
@@ -649,7 +676,7 @@ impl Sheet {
             let docs = e.docs.len().max(1);
             let inline_cost = e.uses * (e.css.len() + 9);
             let hoisted_cost = docs * (e.css.len() + 4 + name.len()) + e.uses * (9 + name.len());
-            if hoisted_cost < inline_cost {
+            if e.live_range || hoisted_cost < inline_cost {
                 self.entries[id].class_name = Some(name);
                 rank += 1;
             }
@@ -712,6 +739,7 @@ impl Sheet {
                     uses: *count,
                     docs,
                     class_name: None,
+                    live_range: false,
                 });
                 self.index.insert(css.clone(), id);
             }
@@ -724,7 +752,10 @@ impl Sheet {
             return allowed;
         }
         let mut counts = BTreeMap::new();
-        for (_, _, id) in self.tokens(html) {
+        for (_, kind, id) in self.tokens(html) {
+            if kind == b'Q' && self.entries.get(id).is_some_and(|e| e.live_range) {
+                allowed.insert(id);
+            }
             *counts.entry(id).or_insert(0usize) += 1;
         }
         let mut saved = 0;

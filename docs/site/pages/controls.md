@@ -1203,7 +1203,7 @@ On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#te
 
 For a native listbox, put `role="listbox"` on a `list` with `virtualized=true`. Give the loop one root element, a focusable button or pressable box with `role="option"`. For a tree, use `role="tree"` and `role="treeitem"`. On macOS, iPad and Android, a choice nested inside another box participates only while mounted.
 
-With this row structure, Home and End reach the first and last available choices. Where supported, Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows and rows with a different role, even outside the window. The list scrolls the destination into view and gives it keyboard focus.
+With this row structure, Home and End reach the first and last available choices. On macOS and iPad, an arrow can cross a run of disabled rows even when the next available item is outside the window. Where supported, Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows and rows with a different role, even outside the window. The list scrolls the destination into view and gives it keyboard focus.
 
 For choices at the row root, typing starts at the next row and wraps once. The next letter of a longer prefix checks the current match first. The search by row index checks at most 4,096 rows per letter and stops at the first match. Use `aria-label`, a plain title or a single unconditional text child. Give conditional or compound titles an explicit label. The search skips a name it cannot read without mounting the row.
 
@@ -1214,11 +1214,14 @@ component App:
   state town = "Town 1"
   action pick(name: string):
     town = name
+  derive towns = range(1000).map(n => n == 700 ? "Zurich" : `Town ${n}`)
   view:
     list role="listbox" aria-label="Towns" virtualized=true height=240 estimated-item-height=32:
-      for n in range(1000) key=n:
-        button `Town ${n}` role="option" height=32 aria-selected=(town == `Town ${n}`) press=pick(`Town ${n}`)
+      for name, n in towns key=n:
+        button name role="option" tabindex=0 height=32 disabled=(n > 700 && n < 999) aria-selected=(town == name) press=pick(name)
 ```
+
+On macOS or iPad, press End to focus Town 999. Up skips the disabled rows and focuses Zurich. Typing Z from Town 999 reaches Zurich too. Press Space to select it.
 
 Write the keys yourself for virtualized trees on the web and for a flat tree that uses `aria-level` to describe its branches. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 
@@ -1370,7 +1373,7 @@ component App:
             text name
 ```
 
-This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and with `row` and `gridcell` in a grid. As in a browser, Space does not press an `a` with `href`, or a box or text with `role="link"`. It presses a `button` with that role. A `button` inside the box keeps its own press, and a screen reader finds it as a control of its own. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
+This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and with `row` and `gridcell` in a grid. As in a browser, Space does not press an `a` with `href`, or a box or text with `role="link"`. It presses a `button` with that role. A `button` inside the box [keeps its own press](#press-one-control-inside-another), and a screen reader finds it as a control of its own. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
 
 A tree item can hold other items. Put them in a `role="group"`, and a screen reader reads each one by itself. On every host the name of the outer item leaves the group out, so the first item here is "Verbs".
 
@@ -1387,6 +1390,31 @@ component App:
           text "Present" role="treeitem" aria-selected=(chosen == "Present") press=pick("Present")
           text "Past" role="treeitem" aria-selected=(chosen == "Past") press=pick("Past")
 ```
+
+## Press one control inside another
+
+A press runs one action: that of the innermost element with `press` under the pointer. The elements around it do not hear the press, so a button in a pressed card needs no `stopPropagation()`. On the web and Windows, a button without an action leaves the press to the card.
+
+A word in a text can have a `press` of its own. Put it in a nested `text`, and give it `role="link"` if it goes somewhere or `role="button"` if it does something. Here "Share" and "terms" each act alone, and a press anywhere else in the card opens it:
+
+```contract
+component App:
+  state last = "Nothing yet"
+  action run(name: string):
+    last = name
+  view:
+    column gap=12 padding=16:
+      column role="button" aria-label="Open the song" press=run("Opened") gap=8 padding=12:
+        text "Evening Song"
+        button "Share" press=run("Shared")
+        text:
+          text "Read the "
+          text "terms" role="link" press=run("Terms") text-decoration="underline"
+          text " before you share it."
+      text last
+```
+
+In a GTK window on Linux, Tab stops at the word, also when it wraps over two lines, and the focus ring goes around each part. Enter runs its action, and Space does too if its role is `button`. Orca finds the word by its role and its name, which is its `aria-label` or else its text. With `aria-hidden=true` on the word or on an element around it, Tab and a screen reader pass over the word, and a click still presses it. A word inside a `button` is part of that button and has no press of its own there.
 
 ## Sliders and progress
 

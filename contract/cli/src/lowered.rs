@@ -19,8 +19,8 @@ mod selected;
 pub(crate) use host_checks::word;
 use host_checks::{alternates, multiple_selects, selection_actions, serving_origin, sidebar_tabs};
 use loaded::compile_loaded_once;
-use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
-pub(crate) use selected::{infer_selected_types, CheckedSelection};
+use selected::declare_inferred_types;
+pub(crate) use selected::{compile_loaded_lowered, infer_selected_types, CheckedSelection};
 
 type FinalizeAccount<'a> = dyn FnMut(&mut Plan) -> Result<(), contract_lower::LowerError> + 'a;
 
@@ -191,15 +191,18 @@ fn compile_path_lowered(
         let host = cx.page_target.clone();
         sources.allow_web_options = checking || cx.authored_test && host.as_deref() == Some("web");
         let target = (capture, surfaces, profile, checking, tier, host.as_deref());
-        compile_loaded_lowered_with_holes(
+        compile_loaded_lowered(
             cx,
             path,
             &app_root,
             file,
             sources,
             target,
-            warned,
-            holes,
+            Outputs {
+                warned,
+                holes,
+                whole: None,
+            },
             &mut refused,
         )
     });
@@ -322,7 +325,10 @@ pub(crate) fn compile_publication_in(
             file,
             sources,
             options,
-            collect,
+            Outputs {
+                warned: collect,
+                ..Default::default()
+            },
             &mut refused,
         );
         cx.publishing = false;
@@ -364,7 +370,10 @@ pub(crate) fn compile_loaded(
         file,
         sources,
         target,
-        warned,
+        Outputs {
+            warned,
+            ..Default::default()
+        },
         &mut refused,
     )
     .map(ordinary);
@@ -400,7 +409,7 @@ pub(crate) fn compile_loaded_plan(
         file,
         sources,
         options,
-        None,
+        Outputs::default(),
         &mut refused,
     )
     .map(|(lowered, _)| match lowered {
@@ -420,21 +429,15 @@ type Target<'a> = (
     Option<&'a str>,
 );
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn compile_loaded_lowered(
-    cx: &mut CompileCx<'_>,
-    path: &Path,
-    app_root: &Path,
-    file: File,
-    sources: sources::Sources,
-    target: Target<'_>,
-    warned: Option<&mut Vec<CompileError>>,
-    refused: &mut sources::Refused,
-) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
-    compile_loaded_lowered_with_holes(
-        cx, path, app_root, file, sources, target, warned, None, refused,
-    )
+/// Read the whole program before the compiler drops its plan on the way to the target.
+#[derive(Default)]
+pub(crate) struct Outputs<'a, 'b> {
+    pub(crate) warned: Option<&'a mut Vec<CompileError>>,
+    pub(crate) holes: Option<&'a mut TypedHoles>,
+    pub(crate) whole: Option<WholePlan<'b>>,
 }
+
+pub(crate) type WholePlan<'a> = &'a mut dyn FnMut(&Plan, &SourceMap);
 
 /// The plan of a compile whose target has no collection port: such a compile refuses a
 /// collection before lowering.
@@ -498,7 +501,7 @@ pub(crate) fn compile_file_lowered<'a>(
     finalize_account: Option<&'a mut FinalizeAccount<'a>>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
-    compile_file_lowered_with_holes(
+    let mut result = compile_file_lowered_with_holes(
         &mut cx,
         file,
         assets,
@@ -510,7 +513,13 @@ pub(crate) fn compile_file_lowered<'a>(
         (None, false),
         BTreeMap::new(),
         None,
-    )
+    );
+    // A file with a path gets these where its errors are resolved.
+    if let Err(all) = &mut result {
+        let lines = crate::store_lines::StoreLines::of(file);
+        all.iter_mut().for_each(|e| lines.add_to(e));
+    }
+    result
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -886,7 +895,9 @@ fn compile_file_as_shared<'a>(
                 }
                 // A component nothing uses is not lowered; its literal values
                 // are checked as the lint checks them (LLP 1156.005 D3).
-                let unused = contract_lower::lint_unused_with_views(file, Some(&declared_views));
+                let mut unused =
+                    contract_lower::lint_unused_with_views(file, Some(&declared_views));
+                unused.extend(contract_lower::unowned_schedules(file));
                 match unused.is_empty() {
                     true => Ok(built),
                     false => Err(each(unused)),
@@ -908,8 +919,7 @@ fn compile_file_as_shared<'a>(
         related.chain([(e.span, &*e.message)])
     });
     let warnings = lower_warnings.iter().map(|e| (e.span, &*e.message));
-    let at = (errors.chain(warnings)).flat_map(|(span, text)| shared.standing(span, text));
-    let at = shared.alike(at.collect());
+    let at = shared.apart(errors.chain(warnings), result.is_err());
     if !at.is_empty() {
         let mut error = CompileError::from(contract_lower::LowerError {
             id: CALLS_APART,

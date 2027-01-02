@@ -147,6 +147,16 @@ A function can return its answer or a promise of it. Contract has no bytes type,
 
 With the TypeScript tools installed (see [Check your code](#check-your-code)), a build also checks each function's signature against the call. A call such as `greet(name)` cannot use an export that requires both `name` and `suffix`.
 
+You can reuse the types from `app.contract` instead of writing the return shapes twice. In the `words` folder, run `contract types app.contract -o app.contract.d.ts` to give your editor the declarations. Then import the types in `app.ts`.
+
+```ts
+import type { Result, Summary } from "./app.contract";
+```
+
+Use `Summary` as the return type of `summarize` and `Promise<Result<"checkTitle">>` as the return type of `checkTitle`. The import disappears when Exact compiles the script. An editor can also insert `import { Summary } from "./app.contract"` when you use `Summary` only as a type.
+
+Exact checks against the current Contract declarations. If you change a source signature, run the same command again to refresh the editor's copy. `exact check` warns when `app.ts` imports the types and the copy is missing or out of date. With `--strict` it does not, so use `contract types app.contract --check` in a script that must fail on an old copy.
+
 ## Return a failure
 
 A function fails by throwing, or by rejecting its promise. The failure's `code` is the error's own `code` property when that is a string of 1 to 64 printable ASCII characters without spaces, as `"E_EMPTY"` is above. Otherwise the code is `"error"`. A `code` that a getter returns does not count.
@@ -178,7 +188,7 @@ export async function checkIn(): Promise<string> {
 
 On every host, call an operation that presents a screen, such as `pickMedia`, [from a Contract action](../../@main/modules/PACKAGES.md#call-a-package-from-typescript).
 
-On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On macOS you can read the stream alongside a device collection. On iOS use an app without collections. Apple account collections cannot read module streams in `app.ts`. On Android use an app without `dataActor`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs), also [for each row of a list](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) and in each open screen. In a macOS or iOS app, you can name the generator in `dataActor.sources` to share TypeScript state. Each reader owns its subscription. Reset navigation on sign-out to close them all.
+On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On Android, iOS and macOS you can read the stream alongside a device collection. On iOS leave out `dataActor` when using a device collection. Apple account collections cannot read module streams in `app.ts`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs), also [for each row of a list](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) and in each open screen. In an Android APK, a macOS app or an iOS app without collections, you can name the generator in `dataActor.sources` to share TypeScript state. Each reader owns its subscription. On Android, a successful `exactSignOut` closes the client’s subscriptions in that window. On iOS and macOS, a change of host login closes them in every window. If your app manages its own login, reset navigation on sign-out in each window.
 
 Listing one source in `dataActor` leaves the other sources independent. This `app.json` puts only the preview in the actor.
 
@@ -228,7 +238,7 @@ component App:
       text `Revision ${latest}, preview ${first}` testId="revision"
 ```
 
-Run `exact test --target ios` or `exact test --target macos` with this in `app.test.contract`. Each subscription gets the same two frames on the test clock. The test supplies the bytes in Base64.
+Run `exact test --target android`, `exact test --target ios` or `exact test --target macos` with this in `app.test.contract`. Each subscription gets the same two frames on the test clock. The test supplies the bytes in Base64.
 
 ```contract-test
 test "Closing the preview leaves the notes reader running":
@@ -239,7 +249,7 @@ test "Closing the preview leaves the notes reader running":
   expect sent frames times == 2
 ```
 
-On macOS, you can add these two resources to a page with a device collection. Run `exact test` without a target while writing the module. Once the module has a Mac provider, run `exact test --target macos` to check the collection and the import together. Each window opens its own readers. Closing the preview in one window leaves the other window’s subscriptions open. To simulate the readers alongside an account partition, run `exact test` without a target.
+On Android, iOS and macOS, you can add these two resources to a page with a device collection. On iOS, remove `dataActor` from the example manifest and build a standalone app from a source checkout with `exact build ios --sdk simulator`. Run `exact test` without a target while writing the module or to simulate the readers alongside an account partition. With a provider for your platform, run `exact test --target android`, `exact test --target ios` or `exact test --target macos` to check the collection and the import together. Each window opens its own readers. Closing the preview in one window leaves the other window’s subscriptions open.
 
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 
@@ -255,13 +265,13 @@ In an [account app](sign-in.md#keep-records-per-account), each window has its ow
 
 The web, Linux, Android, iOS and macOS support this declaration. On iOS, use a standalone direct, App Drop or App Store build. To try the release in Simulator, run `exact build ios --release --sdk simulator`. Release builds on both Apple hosts require secure WebSockets. On Android, a release APK gives the sources timers and requests, and a development build adds WebSockets and secrets. For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). For Linux, [install one more presenter](#keep-a-client-on-linux), then run `exact dev linux`, or `exact build linux --release` for a package. With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos --release` for a Mac release. On either Apple host, omit `delivery.json`. The app binary fixes which sources share state and whether it includes WebSocket support. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
-For Android, run `exact dev android` or `exact build android` from a clone of the Exact repository on macOS or Linux, and read [how the client lives there](#keep-a-client-on-android). The APK fixes the source list. Use a standalone APK without a host pack, the Play profile or `delivery.json`. Android refuses `dataActor` in an app with a collection.
+For Android, run `exact dev android` or `exact build android` from a clone of the Exact repository on macOS or Linux, and read [how the client lives there](#keep-a-client-on-android). The APK fixes the source list. Use a standalone APK without a host pack, the Play profile or `delivery.json`. Android supports `dataActor` with a device collection. For an account collection on Android, omit `dataActor`.
 
 An Android actor can keep a client and await `exact:http` for a resource. It can also await the `async` operations that app-owned modules and [standard packages expose to TypeScript on Android](../../@main/modules/PACKAGES.md#call-a-package-from-typescript). For example, with the `storage.files` grant, a source can read a persistent preference with `getItem` from [`local/kv-storage`](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences).
 
 To let `getCurrentPosition()` ask for location permission, call it from a mutation started by a press, [before the first `await`](#wait-for-a-promise). For `@exact/clipboard`, call `readText()` directly from a press in a Contract action. Use `writeText(text=value)` as a Contract statement. Neither clipboard operation is available to TypeScript on Android.
 
-When you declare `dataActor` on Android, keep module streams out of `app.ts` and its imports, even in exports outside the actor. You cannot import `exact:app` or `exact:table` there either.
+On Android, both the client and an independent page function can [read a module stream](#wait-for-a-promise). Each loop asks for one value at a time. A full lossless queue makes the Rust sender wait while the client can still answer other calls. A navigation reset or a successful `exactSignOut` closes the client’s subscriptions in that window. With `dataActor`, keep `exact:app` and `exact:table` out of `app.ts` and its imports.
 
 Add this field to `app.json` to keep one TypeScript client in memory between calls. List every Contract app source that uses the client. The list takes 1 to 256 distinct names. Export each one from `app.ts`.
 
@@ -326,7 +336,7 @@ To read a reply in parts, use [`exact:fetch`](#read-a-reply-as-it-arrives). `exa
 
 With `exact:http`, use `await fetch(url, {})` for a GET. The options also accept string headers and a text or binary body. The reply contains `status`, lowercase `headers` and the complete `body` as an `ArrayBuffer`.
 
-We’ve tested request deadlines on macOS and Linux. A source listed in `dataActor.sources` can give a buffered `exact:http` request an `exactTimeout` of 1 through 30000 whole milliseconds. The five seconds in the example include redirects and reading the reply. If the deadline expires first, the host cancels the request and the promise rejects with `kind` set to `"Timeout"`. Network errors can still end the request sooner. On Linux a timeout closes the active HTTP/1.1 connection. The same actor can send another request to that server.
+On iOS, Android, macOS and Linux, a source listed in `dataActor.sources` can give a buffered `exact:http` request an `exactTimeout` of 1 through 30000 whole milliseconds. The five seconds in the example include redirects and reading the reply. If the deadline expires first, the host cancels the request and the promise rejects with `kind` set to `"Timeout"`. Network errors can still end the request sooner. On iOS, Android and Linux a timeout closes the active HTTP/1.1 connection. The same actor can send another request to that server. Two calls with the same limit each get their own deadline, measured from the start of that call.
 
 Omit `exactTimeout` outside the actor, with `exactBodyTo`, and when reading in parts with `exact:fetch`. In `exact test`, a held reply waits for the script to release it. Wall time does not expire it.
 
@@ -459,7 +469,7 @@ The store, pending writes and subscriptions live only in memory. Save any write 
 
 Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
-A reset discards pending replies from the old client. Every resource that stays open shows its `else` value and asks the new client again, also one whose answer had arrived or whose iterator had ended. Pending mutations fail without a retry. Calls outside the actor still deliver their replies.
+A reset discards pending replies from the old client. Every resource that stays open shows its `else` value and asks the new client again, also one whose answer had arrived or whose iterator had ended. Pending mutations fail without a retry. Calls outside the actor still deliver their replies in the window that resets. In [another native window](sign-in.md#drop-the-answer-to-a-write-at-sign-out), a guarded reset also fails ordinary mutations, including queued sends.
 
 A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action. For a live list, `current(list)` stays false until the new client answers. In a resource declared with `for`, one active iterator makes the reset clear every item and ask for each again.
 
@@ -602,6 +612,44 @@ component App:
 
 A new price can arrive while a row is saved, and the saved rows stay after a reset. Test such an app with `exact test --target linux`.
 
+A request can have a time limit beside the collection. Here `dataActor.sources` names `quote`, and the app saves each price that arrives within five seconds:
+
+```ts
+import { fetch } from "exact:http"
+
+export const grants = "net.fetch https://api.example.com"
+
+export async function quote(): Promise<string> {
+  const reply = await fetch("https://api.example.com/quote", { exactTimeout: 5000 })
+  return new TextDecoder().decode(reply.body)
+}
+```
+
+```contract
+routes nav:
+  home "/"
+
+type Mark = { id: string, price: string }
+collection marks: Mark key id origin:
+  order (id)
+
+component App:
+  mutation got as shape string then keep
+  action ask:
+    send got = quote()
+  action keep:
+    write marks.add(Mark(price=got ?? ""))
+  view:
+    column(gap=8):
+      button "Save the price" press=ask
+      text match failure(got) { case some(e) => "No price arrived", case none => "" }
+      list virtualized=true height=200 estimated-item-height=24:
+        for mark in marks:
+          text mark.price height=24
+```
+
+If the limit passes first, `quote` fails and `keep` does not run, so a late reply adds no row. A reset while the request is out does the same. Rows saved in the meantime stay, also after a restart.
+
 An app that has no collection can use [drag and drop](interactions.md#drag-and-drop) instead. Install its presenter with `transfers`:
 
 ```sh
@@ -692,7 +740,7 @@ Those instances also run the top level of `app.ts`, but they have no timers and 
 
 On the web, on Linux, in a standalone Android APK built from source, and in a standalone macOS or iOS app, a resource can keep receiving answers from a source in `dataActor.sources`. To try it in an account app, run `exact test` without a target. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation takes one answer.
 
-A [paginated resource](contract.md#load-more-pages) opens a separate iterator for each loaded page. On Android, a source in `dataActor` can yield pages itself. If `app.ts` reads a [module stream](../../@main/modules/AUTHORING.md#read-a-stream-in-appts), leave `dataActor` out of `app.json` on Android.
+A [paginated resource](contract.md#load-more-pages) opens a separate iterator for each loaded page. On Android a source can yield pages from a [module stream](../../@main/modules/AUTHORING.md#read-a-stream-in-appts) inside or outside `dataActor`.
 
 A resource in a [route's screen](#follow-a-list-in-each-screen) has an iterator for each open screen. A resource with `for` has one for each item. When a screen or an item goes away, Exact calls `return()` on its iterator alone.
 
@@ -1860,7 +1908,7 @@ Builds that also publish the JavaScript module need a number or fixed name the c
 
 Before a release build, add `--release`, as in `exact check ios --release`. For iOS, Android and macOS, the check then compiles `app.ts` with `process.env.NODE_ENV` set to `"production"`. It finds errors in code that a plain check leaves out, such as a call to `eval` behind `process.env.NODE_ENV !== "development"`. For an iOS app with a collection, `exact check ios` does not compile `app.ts`, with or without `--release`.
 
-In an app with no `app.ts` (and on iOS, no collection), `exact check ios --release` and `exact check android --release` also refuse a Contract call to a function that nothing answers. A plain check accepts it. Export the function from `app.ts`, or answer it in Rust with [live queries](rust-data.md#live-queries). [Fixed answers](rust-data.md#fixed-answers) do not work on iOS or Android.
+In an app with no `app.ts` (and on iOS, no collection), `exact check ios --release` and `exact check android --release` also refuse a Contract call to a function that nothing answers. A plain check accepts it. Export the function from `app.ts`, or [answer it in app.rs](rust.md).
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there. Set it to the folder that holds `esbuild-0.28.2-tsc-7.0.2`, with `bin/exact-ts-build` beside it for Android.
 
@@ -1908,11 +1956,6 @@ The web build accepts both names, although it does not carry `share.ts`. A name 
 - A request to a server: a `source` in Contract.
 - A platform feature, such as the camera or a file: a standard package or an [app-owned module](../../@main/modules/AUTHORING.md).
 
-Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) differs by host:
-
-- **Fixed answers** run on the web and Linux.
-- **Live queries** run on iOS, macOS, Android, Linux, Windows and, beside `app.ts` in [trusted browser sources](../../@main/web/DATA.md#send-the-parts-from-rust), the web. On iOS, macOS, Android and Windows they need a standalone app built from a clone of the Exact repository. Build the Android app on macOS or Linux, and the Windows app on Windows.
-
-For local writes on macOS, `host.macos.store` selects [`store.rs`](rust-data.md#what-a-query-can-do).
+A Contract source can call [Rust](rust.md) on every host. Each source has one implementation, so `app.ts` and `app.rs` can live beside each other. For local writes on macOS, `host.macos.store` selects `store.rs`.
 
 An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux, Windows and the web. `app.ts` can await the module's `async` operations, on Linux and Windows within the limits listed under [Wait for a promise](#wait-for-a-promise). Request a `read` operation from a Contract resource, not from `app.ts`.

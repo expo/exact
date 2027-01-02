@@ -41,19 +41,62 @@ component Settings:
 
 This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows.
 
-## Three ways to open one
+## Ways to open one
 
 | Written as | Use it for |
 | --- | --- |
 | `openWindow(location)` in an action | A button or a shortcut. It works on the web, iOS, macOS, Android, Linux and Windows. |
+| `link href=... target="_blank"` or `window="new"` | A link that always opens another window. On iOS, `window="new"` opens in place. |
+| `link href=... window="reuse"` | A link that brings back the window of that page, or opens one. On iOS it opens in place. |
 | `link href=... window="tab" aria-keyshortcuts="Meta+T"` | On macOS, opens a native tab in the window that issued the command. The tab keeps its history when detached. |
 | `link href=... window="separate" aria-keyshortcuts="Meta+N"` | On macOS, opens a separate window even when the user prefers tabs. On other hosts use `window="new"`. |
-| `link href=... window="new"` | A link that opens its own window. `window="reuse"` brings back a window that already shows the location. |
 | `link href=... target="compose"` | One window with a name of its own, on the Mac |
 
 In a shared app, put links with `window="tab"` or `window="separate"` under `if page.platform == "macos":` where `page` reads `exactPage()`. In a Mac app with an [account collection](#share-an-account-between-windows), use `target="_blank"` instead.
 
-Linux and Windows refuse `window` on a link and a `target` other than `_blank`. On both, `target="_blank"` on a link whose `href` starts with `https://` opens the person's browser, and the app stays where it is. On a link to a page of the app, such as `link "New" href="/" target="_blank"`, it opens another window on Windows. Linux refuses that link, so use `openWindow` in an app that ships there.
+### Open a window from a link on Linux and Windows
+
+Run this app with `exact dev linux` or `exact dev windows` and press each link in the first window:
+
+```contract
+routes nav:
+  list "/" List
+  note "/notes/:id" Note
+
+component App:
+  view:
+    main:
+      outlet
+
+component List:
+  view:
+    column gap=12 padding=24:
+      link "Note 1" href=path("note", "1")
+      link "Note 1 in its window" href=path("note", "1") window="reuse"
+      link "Note 2 in a new window" href=path("note", "2") window="new"
+      link "Help" href="https://example.com/help" target="_blank"
+
+component Note(id: string):
+  state words = ""
+  action edit(value: string):
+    words = value
+  action done:
+    close()
+  view:
+    column gap=12 padding=24:
+      h1 `Note ${id}`
+      input value=words input=edit aria-label=`Words of note ${id}`
+      button "Done" press=done
+```
+
+- **Note 1** opens in the same window. Hold Control or press the middle button, and it opens in a new one.
+- **Note 1 in its window** opens a window the first time and brings it forward the next time, with the words still in it. After you close that window, the link opens a new one.
+- **Note 2 in a new window** opens another window each time.
+- **Help** opens the person's browser, and the app stays where it is. Linux opens only `https://` addresses this way, and Windows also `http://`.
+
+Control and the middle button open a window only in an app that opens windows itself, with `openWindow` or with one of these links. In any other app, Control changes nothing and the middle button does nothing. A link with `press` runs its action also while Control is held. A middle click opens its page and does not run the action.
+
+`window="auto"` follows the [route's line](#which-window-comes-forward). Both hosts refuse a `target` other than `_blank`, and `window` on a link to another site. Linux refuses links that open another window in an app with [an account or a collection with a route guard](#share-state-between-windows).
 
 [Recipe: a second window](../../@main/contract/reference/docs/recipes/second-window.md) builds a compose window with `target`, and shows which state its two windows share.
 
@@ -68,6 +111,8 @@ Linux and Windows refuse `window` on a link and a `target` other than `_blank`. 
 | `single` | Brings back the route's one window, whatever its parameters. |
 
 `openWindow(location, reuse=true)` and `reuse=false` override the route's line for one call.
+
+On Linux and Windows, if the window that should come back is already closing, the page opens in a new one.
 
 ## What each host does
 
@@ -164,10 +209,47 @@ Each window has its own `nav`, state and tasks. The host and the kind of [collec
 - **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings. A collection declared with `from` instead of `origin` runs in one window.
 - **Mac or iPad, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
 - **iPad, local collection.** The windows share a local collection, unless the app uses `callEvents`, which shows a collection in one window only.
-- **Android.** One window at a time holds the records. A second window shows an error and closes when the person dismisses it.
-- **Linux.** An app with a local collection or an account collection has one window, and `exact check linux` refuses `openWindow` in it. Windows without a collection [share the app's reminders](platforms/linux.md#show-reminders-from-several-windows).
+- **Android.** Activities in the same process share a local `origin` collection. Each window sees its own pending edits. The other windows see them as the store saves them, in the same order.
+- **Linux.** The windows [share a local collection](platforms/linux.md#show-a-collection-in-several-windows). An app with an account, or with a collection and a route guard, has one window, and `exact check linux` refuses both `openWindow` and links that open another window in it. Windows also [share the app's reminders](platforms/linux.md#show-reminders-from-several-windows).
 
 [Check which hosts run it](data.md#check-which-hosts-run-it) lists the other limits of a collection and the hosts that refuse one.
+
+To try it on Android, set `app.id` in `app.json` and run `exact build android`. Type a title and choose **New window**. The new window starts with an empty field. Add a book there and return to the first window. The book appears alongside your unfinished draft. You can close either window and keep adding books in the other.
+
+```contract
+routes nav:
+  library "/" Books
+  notfound render=build
+
+type Book = { id: string, title: string }
+collection books: Book key id origin:
+  order (title)
+
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+
+component Books:
+  state draft = ""
+  action another:
+    openWindow("/", reuse=false)
+  action typeTitle(v: string):
+    draft = v
+  action add:
+    if draft != "":
+      write books.add(Book(title=draft))
+      draft = ""
+  view:
+    column gap=8:
+      button "New window" press=another
+      input value=draft input=typeTitle aria-label="Title"
+      button "Add book" press=add
+      list virtualized=true height=384 estimated-item-height=48:
+        for b in books:
+          row height=48:
+            text b.title
+```
 
 Changing a root `persist` setting updates the app's other windows. On the web, the app's other open tabs take the change too, unless you [scope the setting to a window](../../@main/web/DATA.md#offline-data-on-the-web). To keep a value in one browser tab across reloads without a `web_settings` entry, declare the root state with [`restore`](data.md#keep-a-value-with-its-window) instead of `persist`. `exact check windows` refuses `restore`.
 
@@ -177,7 +259,7 @@ On the Mac, `exactPage().name` is the window's name: `main` for the first window
 
 On Linux and Windows, each window of an app with [native modules](../../@main/modules/AUTHORING.md) opens its own copy of each module. A stream sends its values to the window that reads it. When a window closes, only its calls and streams end, and when a module fails in one window, the others go on. The copies share the module's data folder, so two of them can write the same file. Each window also runs its own copy of `app.ts` and opens its own copy of [compiled app code](compiled-app-code.md) and of a Rust data crate.
 
-On Windows, the windows share one provider of [reminders](platforms/windows.md#show-a-reminder). A reminder stays when the window that set it closes. In a built app, a click on it then goes to the window that has been open the longest. Under `exact dev`, that click does nothing.
+On Linux and Windows, the windows share one provider of reminders, so each can replace or cancel what another one set. If the provider fails in one window, reminders stop in all of them until the app starts again. On [Linux](platforms/linux.md#show-reminders-from-several-windows), a click goes to the window that the person used last. On [Windows](platforms/windows.md#show-a-reminder), a reminder stays when the window that set it closes. In a built app, a click on it then goes to the window that has been open the longest. Under `exact dev`, that click does nothing if the reminder already showed when its window closed.
 
 Here every window copies its own draft. The comment stays green in each one:
 
@@ -203,7 +285,7 @@ component App:
       button "New window" press=another
 ```
 
-Add the grant `clipboard.write` to `app.json`. On Linux, `exact check` refuses `openWindow` in an app with a collection or an account.
+Add the grant `clipboard.write` to `app.json`. On Linux, `exact check` refuses `openWindow` in an app with an account, or with a collection and a route guard.
 
 ### Share an account between windows
 

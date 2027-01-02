@@ -16,6 +16,10 @@ use std::sync::Arc;
 pub use crate::origin::observed::start_observed_module_collection;
 pub use crate::origin::verification_collection;
 pub use crate::startup::SuitePlan;
+
+/// A verifier walk cannot wait indefinitely for an app call that never replies.
+pub const VERIFY_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub use crate::test_faults::{call_names, offline_account};
 pub use crate::test_faults::{Failure, Hit};
 pub use exact_js_ibex::LocalRequest;
@@ -581,6 +585,17 @@ pub(crate) fn host_requirement_at(
                 during,
                 ..
             } if path.is_empty() && during.is_empty() => return None,
+            // A grip that moves its row to another needs no point on either.
+            Step::Drag {
+                to: Some((_, None)),
+                from: None,
+                release: None,
+                into: None,
+                mouse: false,
+                path,
+                during,
+                ..
+            } if path.is_empty() && during.is_empty() => return None,
             Step::Drag { .. } => "a drag",
             _ => return None,
         };
@@ -869,7 +884,11 @@ fn drive(
             let node = require(target, "file input")?;
             let (root, _) = case.ok_or("pick needs a test file")?;
             let root = root.canonicalize().map_err(|err| err.to_string())?;
-            let batch = step.span().line;
+            let batch = faults.map_or(1, |faults| {
+                let mut faults = faults.lock();
+                faults.picks += 1;
+                faults.picks
+            });
             let mut rows = Vec::new();
             for (i, path) in paths.iter().enumerate() {
                 let (name, mime, size) = photo(&root, path).ok_or_else(|| {

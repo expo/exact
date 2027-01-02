@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write};
 
-const VERSION: &str = concat!("exact-request-4/", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("exact-request-5/", env!("CARGO_PKG_VERSION"));
 
 /// Publish a release with a private request server beside the output directory.
 /// Pass the returned `result.request_server.sha256` to [`load_public`] through trusted
@@ -91,7 +91,10 @@ pub(crate) struct Archive {
     plan: String,
     public: BTreeSet<String>,
     pages: Pages,
+    places: Places,
     options: crate::routes::codec::Options,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drawings: Option<crate::drawing::Drawings>,
     app_module: crate::app_data::esm::AppModule,
     #[serde(default, skip_serializing_if = "is_default")]
     modules: crate::modules::Modules,
@@ -145,7 +148,7 @@ impl Server {
         for route in self.policies.keys() {
             match self.interactive.get(route) {
                 Some((Policy::Shell, _)) | Some((Policy::Render(..), Some(_))) => {}
-                Some((Policy::Refuse(why), _)) => return Err(why.clone()),
+                Some((Policy::Refuse(why), _)) => return Err(why.why.clone()),
                 _ => return Err("Missing request document. Rebuild the publication.".into()),
             }
         }
@@ -180,10 +183,10 @@ impl Server {
             // Inactive for a standalone release.
             development, test_hooks, embedded_faces,
             // Recomputed from the plan and the view, or used only to emit browser code.
-            anchor_rows, fixed_ancestors, early_input, early_presses, command_key,
+            anchor_rows, early_input, early_presses, command_key,
             app_mutations, web_tools, id_declarations, id_lookups, svg_definitions, grouped_parts,
             argument_proofs, dialog_copies, part_rules, custom_properties, split_custom_writer,
-            slider_css, dims_alike, materials, dialog_row_ids, dialog_row_handlers,
+            slider_css, materials, dialog_row_ids, dialog_row_handlers,
             scoped_dialog, unscoped_dialog, action_clock, focus_paths, wall_fields,
             option_lines, formats, adoption, viewport_bake, derive_cache, styles,
             snapshot_index, shapes, live_rows, shares_list_budget, expr_helpers, expr_finite,
@@ -195,7 +198,7 @@ impl Server {
             binding_only, member_collection, local_rows, member_version, visit_resource_inputs,
             binding_instances, own_instances, leaf_slots, leaf_row_slots, binding_graph,
             keeps_records, passive_lists, hatch_bindings, derive_functions, shared_derives,
-            shared_fns, shared_lists, printed_fns, action_functions, view, name_guards,
+            shared_fns, shared_lists, printed_fns, component_derives, action_functions, view, name_guards,
             route_handlers, excluded_def_arms, route_arms, late_popovers, undrawn_routes,
             route_selections, cold_region, route_href, fragment_href, route_encode,
             embed_non_doc, href_writes, reached, local_slots, conditional_mutations, writable,
@@ -238,14 +241,14 @@ impl Server {
             shell_codec, cooperative_boot, cold_documents, shared_log, own_scripts,
             route_targets, route_selectors, region_template, defer_art, defer_route_links,
             boots, defer_cover, markup_only, request_placement, answered, pattern_cover,
-            emitted_live, local_turn, image_requests, refusals, native, fragment_mode, sites,
+            emitted_live, local_turn, image_requests, refusals, refused, findings, native, fragment_mode, sites,
             selections, inspector, inspector_documents, styles, root_height, local_insets,
             sides, unreachable_destructive, mounted_shadows, literal_window, css_sheet_used,
             inline_ground, mode_css, ink_order, mode_children, edit_mode_css, edit_sheets,
             paired_documents, edit_only, check_only, unpublished, dev_previews, jobs, outer_fit,
             keep_omitted_style_reader, edit_environment, shadow_edit, paint, edit_scripts,
             asset_cache, app_bundle, app_code, dev_site, scripted, expected, emitted_handlers,
-            emitted, document_handlers
+            emitted, document_handlers, taken_scripts
         } tests {
             publication_work, scan_route_patterns, asset_work, omit, first_expression_refusal,
             omitted_records, seed_release_omissions, route_cases
@@ -263,7 +266,6 @@ impl Server {
             (!replies.sites.is_empty(), "live Markdown"),
             (*sdui_document, "server-driven surfaces"),
             (worlds.enabled(), "game surfaces"),
-            (drawings.enabled(), "drawing surfaces"),
         ];
         for (present, feature) in unsupported {
             if present {
@@ -306,7 +308,9 @@ impl Server {
                 .public
                 .clone(),
             pages: self.pages,
+            places: self.places,
             options: self.options,
+            drawings: drawings.enabled().then_some(drawings),
             app_module,
             modules: modules.clone(),
             motion: motion.clone(),
@@ -368,9 +372,10 @@ impl Archive {
     pub(crate) fn stage(
         mut self: Box<Self>,
         parent: &Path,
-        files: &BTreeMap<String, String>,
+        digests: &BTreeMap<String, String>,
+        files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<Staged, Box<Diagnostic>> {
-        self.files.clone_from(files);
+        self.files.clone_from(digests);
         let write = || -> io::Result<_> {
             let bytes = serde_json::to_vec(&self)?;
             // Each build owns its file until the site is published. Identical releases can overlap.
@@ -390,14 +395,33 @@ impl Archive {
                 sha256: digest(&bytes),
             })
         };
-        write().map_err(|e| {
+        let staged = write().map_err(|e| {
             diagnostic::refusal(
                 diagnostic::IO,
                 format!("Cannot write the private request server: {e}"),
                 "Choose a UTF-8 output path with a writable parent",
             )
-            .into()
-        })
+        })?;
+        let public = std::mem::take(&mut self.public);
+        drop(self);
+        // Reopen the private file before either part is published. The publisher already
+        // has the documents and every file's digest, including large media.
+        let verify = || {
+            let archive = read_archive(&staged.file, &staged.sha256)?;
+            if archive.files != *digests || archive.public != public {
+                return Err("The private request server lost files or public sources".into());
+            }
+            let config = Preparation {
+                public,
+                origin: None,
+                export: true,
+            };
+            restore(archive, files, config)
+        };
+        verify().map_err(|why| {
+            diagnostic::unsupported(why, "Serve the published page without --request-server")
+        })?;
+        Ok(staged)
     }
 }
 
@@ -436,6 +460,23 @@ fn load(
     sources: &[&str],
     origin: Option<String>,
 ) -> Result<Server, String> {
+    let mut archive = read_archive(private, sha256)?;
+    let public = names(sources);
+    if let Some(name) = public.difference(&archive.public).next() {
+        return Err(format!(
+            "The build did not allow {name}() as a public source. Remove it from the host's list."
+        ));
+    }
+    let files = publication(directory, std::mem::take(&mut archive.files))?;
+    let config = Preparation {
+        public,
+        origin,
+        export: false,
+    };
+    restore(archive, &files, config)
+}
+
+fn read_archive(private: &Path, sha256: &str) -> Result<Archive, String> {
     let bytes =
         fs::read(private).map_err(|e| format!("Cannot read the private request server: {e}"))?;
     if digest(&bytes) != sha256 {
@@ -451,13 +492,15 @@ fn load(
                 .into(),
         );
     }
-    let public = names(sources);
-    if let Some(name) = public.difference(&archive.public).next() {
-        return Err(format!(
-            "The build did not allow {name}() as a public source. Remove it from the host's list."
-        ));
-    }
-    let files = publication(directory, archive.files)?;
+    Ok(archive)
+}
+
+fn restore(
+    archive: Archive,
+    files: &BTreeMap<String, Vec<u8>>,
+    config: Preparation,
+) -> Result<Server, String> {
+    contract_lower::cx::link_style_grammars();
     let bytes = STANDARD
         .decode(archive.plan)
         .map_err(|_| "Invalid request plan encoding")?;
@@ -466,11 +509,7 @@ fn load(
     let mut plan = Plan::new(&raw);
     plan.router_cache = Some(&cache);
     let mut census = Census::default();
-    census.prepare_requests = Some(Box::new(Preparation {
-        public,
-        origin,
-        export: false,
-    }));
+    census.prepare_requests = Some(Box::new(config));
     census.title = archive.pages.title.clone();
     census.lang = archive.lang;
     census.edit_scheme = match archive.scheme.as_str() {
@@ -479,6 +518,7 @@ fn load(
         "light dark" => "light dark",
         _ => return Err("Invalid color scheme in the request server".into()),
     };
+    census.drawings = archive.drawings.unwrap_or_default();
     census.modules = archive.modules;
     census.motion = archive.motion;
     census.media = archive.media;
@@ -508,6 +548,7 @@ fn load(
         .collect();
     census.css_sheet = crate::css_sheet::Sheet::of(&classes);
     plan.facts.app_id = census.app_id.clone();
+    plan.facts.drawings = census.drawings.clone();
     plan.facts.modules = census.modules.clone();
     plan.facts.app_module = archive.app_module;
     plan.facts.kept_pictures = archive.kept_pictures.map(Arc::new);
@@ -526,8 +567,9 @@ fn load(
     plan.facts.shortcuts = census.shortcuts.clone();
     plan.facts.mounted_refs = census.mounted_refs;
     plan.facts.release_single_session = archive.release_single_session;
+    let (pages, places) = (archive.pages, archive.places);
     let server =
-        Server::from_pages(&plan, &census, archive.pages, &files, true).map_err(|d| d.message)?;
+        Server::from_pages(&plan, &census, pages, places, files, true).map_err(|d| d.message)?;
     server.check_documents()?;
     Ok(server)
 }
