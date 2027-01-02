@@ -1285,6 +1285,11 @@ const TIME_LIMIT: &str = concat!(
 /// WebKit's `fetch` rejects with an `AbortError`, whatever the reason of the abort.
 const OWN_LIMIT: &str = "const why=entry.controller?.signal.reason;if(reply.kind==='Refused'&&why?.name==='TimeoutError')Object.assign(reply,{kind:'Timeout',message:why.message});";
 
+/// A server can allow caching without varying on the token. Neither read nor seed that cache.
+pub(crate) fn private_get(token: bool) -> &'static str {
+    pick(token, "if(request.method==='GET'&&request.headers.some(([name])=>/^authorization$/i.test(name)))options.cache='no-store';")
+}
+
 /// Whether the app puts a token into `Authorization` itself. Requests of `auth.web` take nothing
 /// from the browser's cache.
 pub(crate) fn sends_token(plan: &Plan) -> bool {
@@ -1308,17 +1313,12 @@ fn request_options(
         crate::admission::clock::deadline(development),
         1,
     );
-    // The browser keeps one answer for a URL. Without `Vary` it would give one person's to the next,
-    // and no native host takes an answer from such a cache.
-    let forced = choose(
-        token,
-        "forced||request.headers.some(([name])=>/^authorization$/i.test(name))",
-        "forced",
+    let cache = pick(
+        !bare,
+        "if(request.method==='GET')options.cache=forced?'reload':'default';",
     );
-    let cache = optional(!bare, || {
-        format!("if(request.method==='GET')options.cache={forced}?'reload':'default';")
-    });
-    format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};{cache}")
+    let private = private_get(token);
+    format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};{cache}{private}")
 }
 
 fn proof_capture(unsent: Option<bool>) -> &'static str {
