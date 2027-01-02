@@ -189,6 +189,7 @@ The app and output paths must be UTF-8. The build refuses another path by name
 | `--out <dir>` | Required | Output directory. Must be new or written by an earlier build of the same app. |
 | `--dev` | Off (release by default) | Builds a development site and writes `provenance.json`. |
 | `--json` | Off | Prints the JSON operation envelope and measures each file's exact Brotli size in `result.files`. |
+| `--jobs <n>` | Automatic, up to 8 | Limits how many threads work at once. See [how many workers a build uses](../docs/site/pages/pitfalls.md). |
 | `--closure` | Off | With `--json`, adds `result.closure`, which says where the build settled each handler, binding, property, style, resource and slot: `build`, `markup` or `script`. |
 | `--map` | Requires `--json` | Includes private TypeScript source maps in `result.app_source_maps` without changing published files. |
 | `--previous <dir>` | None | Compares against an earlier build from the same app and toolchain revision, records changed inputs, and refuses to drop a URL that `pages=` listed before unless a literal route or a `redirect` covers it (`web.url-continuity`). |
