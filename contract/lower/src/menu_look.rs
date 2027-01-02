@@ -1,7 +1,5 @@
-//! How a menu stands and looks where the app's page draws it: on the web and Android. iOS, macOS,
-//! Linux and Windows present a `role="menu"` popover as a menu of their own, so the same source
-//! there needs nothing. A menu or an item with a look of its own gets none of these rows, and a menu
-//! with a place of its own keeps that.
+//! Both hosts place a menu beside its button. Android draws the menu from the plan.
+//! On the web the default stylesheet reads the buttons and their `aria-checked` attributes.
 
 use crate::menu_rows::literal;
 use crate::{Lowerer, IMPLIED};
@@ -108,16 +106,16 @@ impl Lowerer<'_> {
             rows.extend(attrs_of(PLACE, span));
             rows.extend(attrs_of(if web { WEB_PLACE } else { &[] }, span));
         }
-        if !styled(attrs, &[PLACED, &["position-anchor", "margin"]].concat()) {
+        if !web && !styled(attrs, &[PLACED, &["position-anchor", "margin"]].concat()) {
             rows.extend(attrs_of(MENU, span));
         }
         rows.extend(attrs.iter().cloned());
         let mut children = children.to_vec();
-        self.menu_items(&mut children, scope);
+        self.menu_items(&mut children, scope, web);
         Some((rows, children))
     }
 
-    fn menu_items(&self, nodes: &mut [Node], scope: &Scope) {
+    fn menu_items(&self, nodes: &mut [Node], scope: &Scope, web: bool) {
         for node in nodes {
             if let Node::Element {
                 tag,
@@ -130,27 +128,40 @@ impl Lowerer<'_> {
             {
                 if tag == "button" && !styled(attrs, &["color", "font", "font-weight", "font-size"])
                 {
-                    let checked = (attrs.iter().rfind(|a| a.name == "aria-checked"))
-                        .and_then(|a| self.menu_mark(&a.value, scope));
-                    attrs.splice(0..0, attrs_of(ITEM, *span));
-                    let drawn = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "image");
-                    let symbols = children.iter().take_while(|n| drawn(n)).count();
-                    if checked.is_some() || symbols > 0 {
-                        attrs.splice(0..0, attrs_of(LINE, *span));
-                        // A title over its subtitle.
-                        if children.len() > symbols + 1 {
-                            let words = children.split_off(symbols);
-                            children.push(element(
-                                "column",
-                                Vec::new(),
-                                vec![(crate::system_spacing::WRAPPER, Expr::Bool(true, *span))],
-                                words,
-                                *span,
-                                *instance,
-                            ));
+                    let icon = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "image" || web && tag == "svg");
+                    let symbols = children.iter().take_while(|n| icon(n)).count();
+                    let shown = if web {
+                        None
+                    } else {
+                        let checked = attrs
+                            .iter()
+                            .rfind(|a| a.name == "aria-checked")
+                            .and_then(|a| self.menu_mark(&a.value, scope));
+                        attrs.splice(0..0, attrs_of(ITEM, *span));
+                        if checked.is_some() || symbols > 0 {
+                            attrs.splice(0..0, attrs_of(LINE, *span));
                         }
+                        checked
+                    };
+                    // Keep a title over its subtitle in one flex item. A trailing picture
+                    // on the web stays beside the words in the order the author wrote.
+                    let line = if web {
+                        !children[symbols..].iter().any(icon)
+                    } else {
+                        shown.is_some() || symbols > 0
+                    };
+                    if line && children.len() > symbols + 1 {
+                        let words = children.split_off(symbols);
+                        children.push(element(
+                            "column",
+                            Vec::new(),
+                            vec![(crate::system_spacing::WRAPPER, Expr::Bool(true, *span))],
+                            words,
+                            *span,
+                            *instance,
+                        ));
                     }
-                    if let Some(shown) = checked {
+                    if let Some(shown) = shown {
                         children.insert(0, mark(shown, *span, *instance));
                     }
                 }
@@ -161,7 +172,7 @@ impl Lowerer<'_> {
                 }
             }
             for list in node.child_lists_mut() {
-                self.menu_items(list, scope);
+                self.menu_items(list, scope, web);
             }
         }
     }

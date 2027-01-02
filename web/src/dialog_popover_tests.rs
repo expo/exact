@@ -672,3 +672,23 @@ component App:
     let details = "details open=(seen == \"open\") toggle=toggled:\n          summary \"More\"";
     assert_eq!([silent, details].map(|e| pages("home", e)), [[false; 2]; 2]);
 }
+
+#[test]
+fn only_a_popover_menu_ships_menu_defaults() {
+    let page = |attrs| {
+        crate::expr_tests::build(&format!(
+            r#"component App:
+  view:
+    column {attrs}:
+      button "Save" role="menuitemcheckbox" aria-checked=true
+"#
+        ))
+        .unwrap()
+    };
+    let menu = page(r#"popover="manual" role="menu""#);
+    assert!(menu.contains("@layer exact-host{[popover][role=menu]"));
+    assert!(!menu.contains('✓') && !menu.contains("<script"));
+    for attrs in [r#"role="menu""#, r#"popover="auto""#] {
+        assert!(!page(attrs).contains("[popover][role=menu]"));
+    }
+}

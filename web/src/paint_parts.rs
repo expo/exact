@@ -337,6 +337,20 @@ pub(crate) fn install_rules(plan: &Plan) -> String {
     })
 }
 
+/// The menu layer supplies the reset for buttons directly in a menu or its section.
+pub(crate) fn menu_row(plan: &Plan, site: usize) -> bool {
+    let row = plan.node(exact_plan::NodesId(site as u32));
+    let mut parents =
+        crate::mode::ancestry(plan, crate::mode::parent(plan, &row)).map(|id| id.0 as usize);
+    let role = |at| super::direct(plan, at, PropId::AccessibilityRole);
+    let popover = |at| super::has_prop(plan, at, PropId::Popover);
+    let mut parent = parents.next();
+    if parent.is_some_and(|at| !popover(at) && role(at) == Some("group")) {
+        parent = parents.next();
+    }
+    parent.is_some_and(|at| popover(at) && role(at) == Some("menu"))
+}
+
 /// A pressable drops its browser look. Its own property keeps an outer material's tint out.
 pub(crate) fn pressable_reset(plan: &Plan, site: usize) -> String {
     use crate::projection::{props, RESET};
@@ -347,6 +361,9 @@ pub(crate) fn pressable_reset(plan: &Plan, site: usize) -> String {
             || props::literal(plan, site, id).as_deref() == Some("none")
     });
     if unpainted {
+        if menu_row(plan, site) {
+            return String::new();
+        }
         return RESET.into();
     }
     let tint = "--exact-tint:initial;background:var(--exact-tint,none)";
