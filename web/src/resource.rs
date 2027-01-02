@@ -150,10 +150,10 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
         || sources::failures(plan).message
-        || plan
-            .resources
-            .iter()
-            .any(|r| sources::graphql(plan).any(|name| name == plan.str(r.source)))
+        || {
+            let posts: std::collections::BTreeSet<_> = sources::graphql(plan).collect();
+            (plan.resources.iter()).any(|r| posts.contains(plan.str(r.source)))
+        }
         || plan
             .slots
             .iter()
@@ -405,7 +405,7 @@ impl<'a> NodeContext<'a> {
         if pressable {
             attrs.push("type:\"button\"".into());
             let reset = props::pressable_reset(plan, id);
-            base.push_str(if implied {
+            base.push_str(if implied && !reset.is_empty() {
                 reset.strip_suffix("color:inherit;").unwrap()
             } else {
                 &reset

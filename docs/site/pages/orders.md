@@ -86,7 +86,9 @@ component App:
 
 `bought = none` cancels. If no server can have the request, it is gone at once. Otherwise Exact asks the server to settle it, and the person learns whether the order was made.
 
-Exact saves the request without encryption: in IndexedDB on the web, and in the app’s private folder on native hosts. Pass a card as the token that the payment provider gives you, never as its number.
+On the web, a press survives even if the person reloads or closes the tab at once, also when another tab sends at the same time. If the browser’s storage is full and the press is not saved yet, the page requests the browser’s confirmation before it ends. Safari on iPhone and iPad has no such confirmation, so there the press is lost.
+
+Exact saves the request without encryption: in IndexedDB on the web, for a moment also in `localStorage`, and in the app’s private folder on native hosts. Pass a card as the token that the payment provider gives you, never as its number.
 
 `keep` is accepted on web, iOS, macOS, Android, Linux and Windows. On Linux, an app whose collection has `partition account keep-sealed` cannot use kept mutations. All other targets, including tvOS, watchOS and terminal, refuse `keep`. The prebuilt host of `exact dev ios` cannot run it. From a source checkout, `exact dev ios` builds a host for the app; otherwise run `exact build ios`. For a simulator, run `exact build ios --sdk simulator --profile direct`, then install and launch the resulting app with `xcrun simctl`.
 
@@ -114,6 +116,8 @@ component Shop:
   mutation left as shape AuthOutcome
   mutation bought as shape string
     keep 5m for account.subject
+    on failed(e):
+      write notes.put(Note(id="last-failure", title=`Order failed: ${e.code}`))
   action signIn:
     send entered = exactSignIn()
   action signOut:
@@ -152,7 +156,7 @@ Use this `app.json`, with the addresses of [your sign-in service](sign-in.md#con
 }
 ```
 
-Run `exact check ios` or `exact check macos`. The compiler refuses `on failed` in an app with a collection, so leave it out.
+Run `exact check ios` or `exact check macos`. The last failure appears in the signed-in person’s notes. Using the same key each time keeps one note even if the handler runs again after a restart.
 
 ## What the server does
 

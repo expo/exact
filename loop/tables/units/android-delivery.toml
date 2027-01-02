@@ -1,4 +1,4 @@
-check = "cargo test -p exact-android-delivery --features refusals"
+check = "cargo test -p exact-android-delivery --features refusals,pictures"
 gate = false
 
 package = "exact-android-delivery"
