@@ -60,7 +60,7 @@ impl<'a> Marks<'a> {
 }
 
 /// Whether a field inside this type is a marked list.
-pub(super) fn holds_mark(plan: &Plan, ty: TypesId) -> bool {
+fn holds_mark(plan: &Plan, ty: TypesId) -> bool {
     let row = plan.type_(ty);
     row.elem.is_some_and(|elem| holds_mark(plan, elem))
         || row.kind == TypeKind::Record

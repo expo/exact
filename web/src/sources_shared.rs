@@ -1,11 +1,26 @@
 //! One reader for each record that several answers hold. Without it, the script repeats the fields
 //! of such a record at every place that reads one.
-use super::{app_reply, at, platform, sends_app, skipped::holds_mark};
-use crate::list_maximum::contains;
+use super::{app_reply, at, platform, sends_app};
 use crate::plan::Plan;
 use crate::resource::quote;
 use exact_plan::{TypeKind, TypesId};
 use std::collections::BTreeMap;
+
+/// Properties of the code behind a call, including calls it makes in turn.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Reader {
+    pub height: usize,
+    pub limited: bool,
+    pub skips: bool,
+}
+
+impl Reader {
+    pub(super) fn visit(&mut self, plan: &Plan, ty: TypesId, depth: usize, marked: bool) {
+        self.height = self.height.max(depth);
+        self.skips |= marked;
+        self.limited |= plan.type_(ty).kind == TypeKind::List && plan.list_maximum(ty).is_some();
+    }
+}
 
 /// The decoder of one answer, while it is written.
 #[derive(Default)]
@@ -16,8 +31,7 @@ pub(super) struct Reply<'a> {
     pub app: Option<&'a str>,
     /// Whether the script has the shared readers.
     pub shares: bool,
-    /// Whether a shared reader in it leaves out items.
-    pub skips: bool,
+    pub reader: Reader,
     pub tables: BTreeMap<String, usize>,
     pub readers: BTreeMap<u32, (usize, String)>,
 }
@@ -71,20 +85,16 @@ fn count(plan: &Plan, ty: TypesId, places: &mut BTreeMap<u32, usize>, order: &mu
     }
 }
 
-fn height(plan: &Plan, ty: TypesId) -> usize {
-    let row = plan.type_(ty);
-    let fields = row.fields.iter().map(|id| plan.field(id).ty);
-    let inner = fields
-        .filter(|_| row.kind == TypeKind::Record)
-        .chain(row.elem);
-    inner.map(|ty| 1 + height(plan, ty)).max().unwrap_or(0)
-}
-
 /// Writes the readers that make the script smaller, and records them for the answers after it.
 pub(super) fn readers(plan: &Plan) -> String {
     let (mut places, mut order) = (BTreeMap::new(), Vec::new());
-    for row in &plan.resources {
-        if !platform(plan, row) && app_reply(plan, row).is_none() {
+    for (i, row) in plan.resources.iter().enumerate() {
+        if plan.pagination(exact_plan::ResourcesId(i as u32)).is_none()
+            && !platform(plan, row)
+            && !crate::world::resource(plan, row)
+            && plan.module_named(plan.str(row.source)).is_none()
+            && app_reply(plan, row).is_none()
+        {
             count(plan, row.ty, &mut places, &mut order);
         }
     }
@@ -100,8 +110,7 @@ pub(super) fn readers(plan: &Plan) -> String {
         if places < 2 {
             continue;
         }
-        let limited = contains(plan, ty);
-        let start = limited.then(|| PARAMETER.to_string());
+        let start = (!plan.list_maxima.is_empty()).then(|| PARAMETER.to_string());
         let mut reply = Reply {
             strict: true,
             marks: plan.has_skipped_lists(),
@@ -112,19 +121,17 @@ pub(super) fn readers(plan: &Plan) -> String {
         let Ok(body) = at(plan, ty, "v", start.as_deref(), 0, true, None, &mut reply) else {
             continue;
         };
+        let info = reply.reader;
         let tables = reply.declared();
         if (places - 1) * (body.len() + tables.len()) <= 48 + 16 * places {
             continue;
         }
         let reader = format!("{{{tables}return v=>{body}}}");
-        script.push_str(&match limited {
+        script.push_str(&match info.limited {
             true => format!("const $read{}=p=>{reader};", ty.0),
             false => format!("const $read{}=(()=>{reader})();", ty.0),
         });
-        plan.facts
-            .shared_readers
-            .borrow_mut()
-            .insert(ty.0, height(plan, ty));
+        plan.facts.shared_readers.borrow_mut().insert(ty.0, info);
     }
     script
 }
@@ -138,21 +145,24 @@ pub(super) fn call(
     depth: usize,
     reply: &mut Reply<'_>,
 ) -> Option<String> {
-    // A package's answers are strict, and the readers are not.
-    if !reply.shares || !reply.marks && holds_mark(plan, ty) {
+    if !reply.shares || plan.type_(ty).kind != TypeKind::Record {
         return None;
     }
-    let below = *plan.facts.shared_readers.borrow().get(&ty.0)?;
-    // The caller refuses a shape that nests too deep.
-    if depth + below > 64 {
+    let reader = *plan.facts.shared_readers.borrow().get(&ty.0)?;
+    // Inline a strict answer or a shape whose depth the caller must refuse.
+    if (!reply.marks && reader.skips) || depth + reader.height > 64 {
         return None;
     }
-    reply.skips |= reply.marks && holds_mark(plan, ty);
     let name = format!("$read{}", ty.0);
-    Some(match at.filter(|_| contains(plan, ty)) {
-        Some(at) => format!("{}({value})", reply.table(format!("{name}({})", path(at)))),
-        None => format!("{name}({value})"),
-    })
+    let function = if reader.limited {
+        reply.table(format!("{name}({})", path(at?)))
+    } else {
+        name
+    };
+    reply.reader.height = reply.reader.height.max(depth + reader.height);
+    reply.reader.skips |= reader.skips;
+    reply.reader.limited |= reader.limited;
+    Some(format!("{function}({value})"))
 }
 
 #[cfg(test)]

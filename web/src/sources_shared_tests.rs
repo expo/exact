@@ -25,6 +25,8 @@ fn a_shared_reader_reads_as_one_written_in_place() {
     let compiled = contract::compile(APP).unwrap();
     let plan = Plan::new(&compiled);
     let helpers = helpers(&plan);
+    let mut shared_bytes = helpers.len() - helpers.find("const $read").unwrap();
+    let mut inline_bytes = 0;
     let mut decoders = String::new();
     for row in &plan.resources {
         let name = plan.str(row.source);
@@ -34,9 +36,14 @@ fn a_shared_reader_reads_as_one_written_in_place() {
         });
         assert!(shared.contains("$read"), "{name}: {shared}");
         assert!(!own.contains("$read"), "{name}: {own}");
-        assert!(4 * shared.len() < own.len(), "{name}: {shared}");
+        shared_bytes += shared.len();
+        inline_bytes += own.len();
         decoders.push_str(&format!("{name}:[v=>{shared},v=>{own}],"));
     }
+    assert!(
+        shared_bytes < inline_bytes,
+        "{shared_bytes} >= {inline_bytes}"
+    );
     let maximum =
         crate::list_maximum::runtime(&plan, false, crate::list_maximum::Carrier::Transaction);
     crate::tests::run_js(&format!(
@@ -54,18 +61,65 @@ fn a_shared_reader_reads_as_one_written_in_place() {
         let refused=new Set(),warned=0;
         for(const [name,pair] of Object.entries(decoders))for(const post of posts){{
           const answer=JSON.stringify(name==='post'?post:{{cursor:null,feed:[good,post]}});
-          const [shared,own]=await Promise.all(pair.map(async decode=>{{
+          const results=[];
+          for(const decode of pair){{
             let read;try{{read=JSON.stringify(decode(JSON.parse(answer)))}}catch(e){{read='refused '+e.message;refused.add(e.message)}}
-            return read;
-          }}));
-          if(shared!==own)throw Error(name+': '+shared+' not '+own);
-          await null;
-          const lines=said.splice(0);
-          if(lines.length%2||lines.some((line,i)=>!lines.slice(0,i).concat(lines.slice(i+1)).includes(line)))throw Error(name+': '+lines);
-          warned+=lines.length;
+            await null;
+            results.push([read,said.splice(0)]);
+          }}
+          const [shared,own]=results;
+          if(JSON.stringify(shared)!==JSON.stringify(own))throw Error(name+': '+shared+' not '+own);
+          const lines=shared[1];
+          if(post===posts[1]){{
+            const total=name==='post'?3:4;
+            if(lines.length!==1||!lines[0].startsWith('Post.parts left out 1 of '+total+' items. The first was item 1: '))throw Error(name+': '+lines);
+            warned++;
+          }}else if(lines.length)throw Error(name+': '+lines);
         }}
-        if(!warned)throw Error('no item was left out');
+        if(warned!==3)throw Error('no item was left out');
         if(![...refused].some(m=>m.includes('likes.feed[].tags')))throw Error('paths: '+[...refused]);
         "#
     ));
+}
+
+#[test]
+fn paginated_answers_keep_only_their_budgeted_readers() {
+    let source = r#"type Page = { token: string?, title: string, count: number }
+component App:
+  resource feed = read(cursor)
+    pages cursor: string
+    next p => p.token
+    limit 2
+    as shape Page
+  resource other = load(cursor)
+    pages cursor: string
+    next p => p.token
+    limit 2
+    as shape Page
+  view:
+    text "{feed.length} {other.length}"
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    assert!(!helpers(&plan).contains("const $read"));
+}
+
+#[test]
+fn sibling_lists_share_readers_without_visiting_every_path() {
+    let mut source = String::from("type T0 = { enabled: bool, name: string, id: number }\n");
+    for level in 1..=31 {
+        let below = level - 1;
+        source += &format!("type T{level} = {{ first: T{below}[], last: T{below}[] }}\n");
+    }
+    source += "component App:\n  resource tree = load() as shape T31\n  view:\n    text tree.first.length.toString()\n";
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        done.send(helpers(&plan))
+    });
+    let script = result
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert_eq!(script.matches("const $read").count(), 31);
 }

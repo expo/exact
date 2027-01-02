@@ -21,8 +21,8 @@ mod shared;
 #[path = "sources_skipped.rs"]
 mod skipped;
 pub(crate) use failure_reads::{engine_words, failures, has_messages, misfit, Failures};
-pub(crate) use shared::path as limit_path;
 use shared::Reply;
+pub(crate) use shared::{path as limit_path, Reader};
 pub(crate) use skipped::Marks;
 #[path = "sources_pages.rs"]
 mod pages;
@@ -175,9 +175,8 @@ fn decode_reply(
         marks.answer(plan),
         &mut reply,
     )?;
-    let skips = reply.skips;
+    let skips = reply.reader.skips;
     let tables = reply.declared();
-    let skips = skips || [&decoded, &tables].iter().any(|js| js.contains("$skip("));
     let decoded = match tables.is_empty() {
         true => decoded,
         false => format!("{{{tables}return {decoded}}}"),
@@ -221,11 +220,10 @@ fn at(
             return Ok(reader.clone());
         }
     }
-    if row.kind == TypeKind::Record {
-        if let Some(read) = shared::call(plan, ty, value, path, depth, reply) {
-            return Ok(read);
-        }
+    if let Some(read) = shared::call(plan, ty, value, path, depth, reply) {
+        return Ok(read);
     }
+    reply.reader.visit(plan, ty, depth, mark.is_some());
     let many = repeated || row.kind == TypeKind::List;
     let mut child =
         |ty, v: &str, path: Option<&str>, mark| at(plan, ty, v, path, depth + 1, many, mark, reply);
@@ -236,7 +234,9 @@ fn at(
                     .iter()
                     .map(|id| quote(plan.str(plan.field(id).name))),
             );
-            format!("(v=>{{if(![{words}].includes(v))throw Error('expected an enum member');return v}})({value})")
+            format!(
+                "(v=>{{if(![{words}].includes(v))throw Error('expected an enum member');return v}})({value})"
+            )
         }
         Form::Scalar(t) => {
             let scalar = if strict {
@@ -390,7 +390,9 @@ fn at(
                         .iter()
                         .map(|id| quote(plan.str(plan.field(id).name))),
                 );
-                format!("((o,v)=>{{if(o&&typeof o==='object'&&!Array.isArray(o)){{for(const n of [{names}])if(Object.hasOwn(o,n))Object.defineProperty(v,n,{{get:()=>o[n]}})}}else v=o;return {record}}})({input},{{{defaults}}})")
+                format!(
+                    "((o,v)=>{{if(o&&typeof o==='object'&&!Array.isArray(o)){{for(const n of [{names}])if(Object.hasOwn(o,n))Object.defineProperty(v,n,{{get:()=>o[n]}})}}else v=o;return {record}}})({input},{{{defaults}}})"
+                )
             }
         }
         Form::Refused(why) => return Err(why.into()),
