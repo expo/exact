@@ -936,11 +936,14 @@ account collection. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
 `local/*` modules, [live Rust queries](https://exact.expo.dev/docs/learn/rust-data),
 reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
-`collection`. With `app.ts` it can have no HTTP
-requests or remote images. It can also have a `collection`, but then no HTTP
-requests of its own, remote images or `local/*` modules. `exact check linux`
-refuses `copyText` beside motion, live activities, signed updates and games,
-and `exactPage()` and `openWindow` in an app with a `collection`.
+`collection`. With `app.ts`, omit remote images and use
+[`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux) for
+requests through `exact:http`. `exact check linux` refuses `copyText` beside
+live activities, signed updates and games.
+
+With a local collection on Linux, omit Contract HTTP sources, remote images,
+`local/*` modules and `exactPage()`. You can [open another window](#open-a-window)
+if no route has a guard.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the

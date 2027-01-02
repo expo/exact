@@ -3617,10 +3617,12 @@ with reminders omit `rust.module.package`, and keep secrets only in the
 
 Every Linux app with reminders omits `app.ibc`, `host.linux.updates`,
 `host.linux.drawing` and live activity calls such as `startActivity`.
-Linux reminder windows also exclude remote images, native views,
-network requests other than those from an `app.ts` with `dataActor` and, with a
-collection, `exactPage` and `openWindow`. The
-only other native modules they can use are the [clipboard](#exactclipboard)
+Linux reminder windows also exclude remote images and native views. Only
+`app.ts` with `dataActor` can send network requests. With a collection,
+omit `exactPage()`. Several windows can [share a local collection](../docs/site/pages/platforms/linux.md#show-a-collection-in-several-windows)
+if no route has a guard.
+
+The only other native modules these windows can use are the [clipboard](#exactclipboard)
 and [`@exact/login-item`](#exactlogin-item). They can also use
 [`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer
 events and controls such as `select` and checkboxes.
