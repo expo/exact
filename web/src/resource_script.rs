@@ -113,6 +113,10 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     plan.facts.append_actions(&mut js);
     js.push_str(&view_fns);
     let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
+    if !simple_get && crate::routes::requests::authorization(plan) {
+        use crate::routes::requests::{protected_cache, ORDINARY_CACHE};
+        template.patch(ORDINARY_CACHE, &protected_cache("headers"))?;
+    }
     let embedded = census.fragment.is_some() || census.embed.is_some();
     active::keep_focused_row(plan, embedded, &mut template)?;
     if census.fragment.is_some() {

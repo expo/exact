@@ -284,12 +284,6 @@ pub(crate) fn runtime(
         template.before("if(edits.length)", "if(!accountLeaving(true))")?;
     }
     template.patch("credentials:'omit'", "credentials:'same-origin'")?;
-    if !plan.resources.is_empty() {
-        template.patch(
-            "options.cache=forced?'reload':'default';",
-            "options.cache='no-store';",
-        )?;
-    }
     template.patch(
         "fetch(request.url,options)",
         "accountFetch(request,options)",

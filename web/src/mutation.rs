@@ -603,6 +603,7 @@ pub(crate) fn script(
         copies: crate::commands::orders_sent_copies(plan),
         misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
+        authorization: crate::routes::requests::authorization(plan),
         modules: !plan.modules.is_empty(),
         shares: crate::commands::sends_share(plan),
         ranges: crate::text_ranges::commits(plan),

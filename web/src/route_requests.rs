@@ -266,9 +266,12 @@ pub(crate) fn document(
     let definitions = super::url_prelude(plan) + encoder;
     let options = request_options(
         ",referrer",
-        plan.has_timeouts(),
-        false,
-        plan.facts.development,
+        Transport {
+            timeouts: plan.has_timeouts(),
+            development: plan.facts.development,
+            authorization: authorization(plan),
+            ..Default::default()
+        },
     );
     let unsent = (!plan.mutations.is_empty()).then_some(!crate::admission::auth::declared(&draft));
     let send = if eager {
@@ -562,6 +565,7 @@ pub(crate) struct Transport<'a> {
     pub copies: bool,
     pub misfit: &'static str,
     pub account: bool,
+    pub authorization: bool,
     pub modules: bool,
     /// Whether a mutation takes the outcome of a `share`.
     pub shares: bool,
@@ -1134,12 +1138,7 @@ pub(crate) fn wire_transport(
         let sender = if launch {
             format!("function sendRequest(entry,referrer,held){{const {{capability,request,forced=false}}=entry;{before}(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)){response};}}")
         } else {
-            let options = request_options(
-                ",referrer",
-                transport.timeouts,
-                transport.bare,
-                transport.development,
-            );
+            let options = request_options(",referrer", transport);
             format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}{before}{}{response};}}", fetched(transport.kept))
         };
         startup_carrier(&sender, launch, transport)
@@ -1152,12 +1151,7 @@ pub(crate) fn wire_transport(
             };
             format!("const e=book.get(capability),held=launch?.take({target},request,forced,routeTop()[2])/*split-reads.take*/;if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,/*split-reads.forced*/forced))")
         } else {
-            let options = request_options(
-                "",
-                transport.timeouts,
-                transport.bare,
-                transport.development,
-            );
+            let options = request_options("", transport);
             format!("{options}{}", fetched(transport.kept))
         };
         format!("function carry(capability,request,controller,forced){{/*split-reads.early*/{before}{send}{response};}}")
@@ -1280,17 +1274,41 @@ const TIME_LIMIT: &str = concat!(
 /// WebKit's `fetch` rejects with an `AbortError`, whatever the reason of the abort.
 const OWN_LIMIT: &str = "const why=entry.controller?.signal.reason;if(reply.kind==='Refused'&&why?.name==='TimeoutError')Object.assign(reply,{kind:'Timeout',message:why.message});";
 
-fn request_options(referrer: &str, timeouts: bool, bare: bool, development: bool) -> String {
-    let limit = pick(timeouts, TIME_LIMIT).replacen(
+pub(crate) fn authorization(plan: &Plan) -> bool {
+    plan.fetches.iter().any(|f| {
+        plan.str(f.method) == "GET"
+            && plan
+                .fetch_parts(f.headers)
+                .any(|(name, _)| name.eq_ignore_ascii_case("Authorization"))
+    })
+}
+
+pub(crate) const ORDINARY_CACHE: &str = "forced?'reload':'default'";
+
+// A browser's HTTP cache can reuse a private reply for another login at the same URL.
+pub(crate) fn protected_cache(headers: &str) -> String {
+    format!("{headers}.some(([name])=>name.toLowerCase()==='authorization')?'no-store':{ORDINARY_CACHE}")
+}
+
+fn request_options(referrer: &str, transport: Transport<'_>) -> String {
+    let limit = pick(transport.timeouts, TIME_LIMIT).replacen(
         "setTimeout",
-        crate::admission::clock::deadline(development),
+        crate::admission::clock::deadline(transport.development),
         1,
     );
-    let cache = pick(
-        !bare,
-        "if(request.method==='GET')options.cache=forced?'reload':'default';",
-    );
-    format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};{cache}")
+    let cache = optional(!transport.bare, || {
+        let mode = if transport.account {
+            "'no-store'".into()
+        } else if transport.authorization {
+            protected_cache("request.headers")
+        } else {
+            ORDINARY_CACHE.into()
+        };
+        format!("if(request.method==='GET')options.cache={mode};")
+    });
+    format!(
+        "{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};{cache}"
+    )
 }
 
 fn proof_capture(unsent: Option<bool>) -> &'static str {
