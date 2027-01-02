@@ -1076,7 +1076,10 @@ pub fn apple_provider(
         (schema, folder, sources)
     } else {
         let (schema, folder) = if id == INK_PROVIDER {
-            (ink::provider(plan, target)?, root.join("modules/packages/ink"))
+            (
+                ink::provider(plan, target)?,
+                root.join("modules/packages/ink"),
+            )
         } else if id == PENCIL_PROVIDER {
             (
                 pencil::provider(plan, target)?,
