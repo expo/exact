@@ -57,7 +57,9 @@ fn a_kind_offers_the_rows_of_the_local_collection() {
     swift += "func appOriginLinks() {\n    return links\n}\n";
     rows.link(&mut header, &mut swift);
     assert!(swift.contains(
-        "rows(links, 3, 2, collectionRowsSearch, collectionRowsChanged)\n    return links\n"
+        r#"rows(links, "room", "/rooms/%s", 3, 2, collectionRowsSearch, collectionRowsChanged)
+    return links
+"#
     ));
     let swift = rows.swift();
     for text in [
@@ -65,8 +67,6 @@ fn a_kind_offers_the_rows_of_the_local_collection() {
         r#"LocalizedStringResource = "Open Room""#,
         r#"@Parameter(title: "Room")"#,
         "let collectionRowsSearch = true",
-        r#"return "/rooms/" + id."#,
-        r#")! + """#,
     ] {
         assert!(swift.contains(text), "{text}\n{swift}");
     }
@@ -130,10 +130,17 @@ fn an_app_without_a_local_collection_refuses_its_keys() {
         let errors = crate::admit::admit_plan(&plan, dir.path(), false).unwrap_err();
         let named = format!("intents.entities.room.{key}");
         assert!(
-            errors.iter().any(|e| e.message.contains(&named)),
+            errors.iter().any(|e| e.message.contains(&named)
+                && e.message.contains("Remove `url` and `search: true`")),
             "{errors:?}"
         );
     }
+    let quiet = json!({
+        "app": {"id": "org.example.rooms", "name": "Rooms"},
+        "intents": {"entities": {"room": {"title": "Room", "rows": "rooms", "search": false}}},
+    });
+    fs::write(dir.path().join("app.json"), quiet.to_string()).unwrap();
+    crate::admit::admit_plan(&plan, dir.path(), false).unwrap();
 }
 
 #[test]

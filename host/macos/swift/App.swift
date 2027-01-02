@@ -235,7 +235,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   @MainActor func finishWindowLaunch() {
-    guard !waitsForFinder(self) else { return }
+    guard !waitsForFinder(self), !waitsForRow(self) else { return }
     finishMacRestoration(self)
     startIfNeeded()
   }
@@ -473,6 +473,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @inline(__always) private func waitsForFinder(_: some NSObject) -> Bool { false }
+@inline(__always) private func waitsForRow(_: some NSObject) -> Bool { false }
 @inline(__always) private func waitsForLoginItem(_: some NSObject) -> Bool { false }
 @inline(__always) private func captureLoginItemLaunch(_: some NSObject) {}
 

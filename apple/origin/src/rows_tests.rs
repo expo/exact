@@ -1,8 +1,6 @@
 use super::*;
 use exact_collection::Engine;
-use exact_collection_api::origin::{
-    collection_id, Edit, EditDelivery, EditReply, OperationId, OriginPort, Write,
-};
+use exact_collection_api::origin::{Edit, EditDelivery, EditReply, OperationId, OriginPort, Write};
 use exact_collection_api::{Collection, Descriptor, Field, Holding, Projection, Row, Scalar};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
@@ -39,12 +37,34 @@ extern "C" fn ignore(rows: *const Rows) {
     unsafe { exact_rows_drop(rows) }
 }
 
-const LABELS: Labels = Labels {
-    title: 1,
-    detail: Some(2),
-    changed: ignore,
-    search: true,
-};
+fn labels() -> Labels {
+    Labels {
+        kind: "room".into(),
+        url: "/rooms/%s".into(),
+        title: 1,
+        detail: Some(2),
+        changed: ignore,
+        search: true,
+    }
+}
+
+const ROUTES: &str = r#"routes nav:
+  home "/" Home:
+    room "/rooms/:id" Detail
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  view:
+    text "Home"
+
+component Detail(id: string):
+  view:
+    text id
+"#;
 
 fn row(id: &str, name: &str, detail: &str, topic: &str) -> Row {
     let text = |text: &str| Value::Text(text.into());
@@ -66,6 +86,7 @@ fn remove(id: &str) -> Write {
 /// The folder of one collection, and the index that takes its changes through the C entries.
 struct Mac {
     root: TempDir,
+    plan: exact_plan::Plan,
     current: Option<Arc<Rows>>,
     index: BTreeMap<String, String>,
 }
@@ -96,8 +117,11 @@ unsafe extern "C" fn receive(
 
 impl Mac {
     fn new() -> Self {
+        let mut plan = contract::compile(ROUTES).unwrap();
+        plan.app_id = APP.into();
         Self {
             root: tempfile::tempdir().unwrap(),
+            plan,
             current: None,
             index: BTreeMap::new(),
         }
@@ -131,7 +155,7 @@ impl Mac {
         };
         let directory = Directory::new(
             NativeDirectory::new(1, Default::default()),
-            labels.map(|labels| (collection().id, labels)),
+            labels.map(|labels| Tracked::new(&self.plan, NAME, labels).unwrap()),
         );
         let (store, epoch) = directory.open_next(&self.path()).unwrap();
         self.current = store.tracker.as_ref().map(|t| t.rows.clone());
@@ -160,6 +184,18 @@ impl Mac {
         let context = ptr::from_mut(&mut given).cast();
         unsafe { exact_rows_read(Arc::as_ptr(self.current()), context, receive) };
         given
+    }
+
+    fn address(&self, id: &str) -> Option<String> {
+        unsafe extern "C" fn receive(context: *mut c_void, bytes: *const u8, len: usize) {
+            let bytes = std::slice::from_raw_parts(bytes, len).to_vec();
+            *context.cast::<Option<String>>() = Some(String::from_utf8(bytes).unwrap());
+        }
+        let mut address = None;
+        let context = ptr::from_mut(&mut address).cast();
+        let rows = Arc::as_ptr(self.current());
+        unsafe { exact_rows_address(rows, id.as_ptr(), id.len(), context, receive) };
+        address
     }
 
     fn prepare(&self) -> (*mut Delivery, bool, Given) {
@@ -212,7 +248,7 @@ fn given(rows: &[(&str, Option<&str>)]) -> Given {
 #[test]
 fn inserts_changes_and_deletions_reach_the_index_once() {
     let mut mac = Mac::new();
-    mac.launch(Some(LABELS), &[&[add("a", "Alder"), add("b", "Birch")]]);
+    mac.launch(Some(labels()), &[&[add("a", "Alder"), add("b", "Birch")]]);
     assert_eq!(
         mac.take(),
         given(&[("a", Some("Alder")), ("b", Some("Birch"))])
@@ -220,7 +256,10 @@ fn inserts_changes_and_deletions_reach_the_index_once() {
     assert!(mac.prepare().0.is_null());
 
     let named = Write::Put(row("a", "Ash", "First floor", ""));
-    mac.launch(Some(LABELS), &[&[named], &[remove("b"), add("c", "Cedar")]]);
+    mac.launch(
+        Some(labels()),
+        &[&[named], &[remove("b"), add("c", "Cedar")]],
+    );
     assert_eq!(
         mac.take(),
         given(&[
@@ -243,16 +282,16 @@ fn a_write_that_keeps_the_label_offers_nothing() {
         ignore(rows);
         CHANGED.fetch_add(1, Ordering::Relaxed);
     }
-    let labels = Labels {
+    let counted = Labels {
         changed: count,
-        ..LABELS
+        ..labels()
     };
     let mut mac = Mac::new();
-    mac.launch(Some(labels), &[&[add("a", "Alder")]]);
+    mac.launch(Some(counted.clone()), &[&[add("a", "Alder")]]);
     assert_eq!(CHANGED.load(Ordering::Relaxed), 2, "the launch and the row");
     mac.take();
     let topic = Write::Put(row("a", "Alder", "", "Plans"));
-    mac.launch(Some(labels), &[&[topic], &[remove("absent")]]);
+    mac.launch(Some(counted), &[&[topic], &[remove("absent")]]);
     assert_eq!(CHANGED.load(Ordering::Relaxed), 3, "the second launch");
     assert!(mac.prepare().0.is_null());
 }
@@ -260,10 +299,10 @@ fn a_write_that_keeps_the_label_offers_nothing() {
 #[test]
 fn a_relaunch_offers_what_the_index_did_not_take() {
     let mut mac = Mac::new();
-    mac.launch(Some(LABELS), &[&[add("a", "Alder"), add("b", "Birch")]]);
+    mac.launch(Some(labels()), &[&[add("a", "Alder"), add("b", "Birch")]]);
     mac.take();
-    mac.launch(Some(LABELS), &[&[remove("a")]]);
-    mac.launch(Some(LABELS), &[]);
+    mac.launch(Some(labels()), &[&[remove("a")]]);
+    mac.launch(Some(labels()), &[]);
     assert_eq!(mac.take(), given(&[("a", None)]));
     assert_eq!(mac.indexed(), [("b", "Birch")]);
 }
@@ -271,11 +310,11 @@ fn a_relaunch_offers_what_the_index_did_not_take() {
 #[test]
 fn a_relaunch_finds_rows_written_while_nothing_was_kept() {
     let mut mac = Mac::new();
-    mac.launch(Some(LABELS), &[&[add("a", "Alder"), add("b", "Birch")]]);
+    mac.launch(Some(labels()), &[&[add("a", "Alder"), add("b", "Birch")]]);
     mac.take();
     let renamed = Write::Put(row("b", "Beech", "", ""));
     mac.launch(None, &[&[remove("a"), renamed, add("c", "Cedar")]]);
-    mac.launch(Some(LABELS), &[]);
+    mac.launch(Some(labels()), &[]);
     assert_eq!(
         mac.take(),
         given(&[("a", None), ("b", Some("Beech")), ("c", Some("Cedar"))])
@@ -304,10 +343,10 @@ fn every_interrupted_publication_recovers_the_store_on_launch() {
         Stop::Missing,
     ] {
         let mut mac = Mac::new();
-        mac.launch(Some(LABELS), &[&[add("a", "Alder"), add("b", "Birch")]]);
+        mac.launch(Some(labels()), &[&[add("a", "Alder"), add("b", "Birch")]]);
         mac.take();
         let rename = Write::Put(row("b", "Beech", "", ""));
-        mac.launch(Some(LABELS), &[&[remove("a"), rename, add("c", "Cedar")]]);
+        mac.launch(Some(labels()), &[&[remove("a"), rename, add("c", "Cedar")]]);
         if matches!(stop, Stop::Compact) {
             mac.current().current.lock().unwrap().length = SLACK * 3;
         }
@@ -333,7 +372,7 @@ fn every_interrupted_publication_recovers_the_store_on_launch() {
         }
         // This delete also has to undo a batch that may have reached Spotlight.
         mac.launch(None, &[&[remove("c")]]);
-        mac.launch(Some(LABELS), &[]);
+        mac.launch(Some(labels()), &[]);
         mac.take();
         assert_eq!(mac.indexed(), [("b", "Beech")], "{stop:?}");
         assert!(mac.prepare().0.is_null());
@@ -343,10 +382,10 @@ fn every_interrupted_publication_recovers_the_store_on_launch() {
 #[test]
 fn a_failed_log_write_cannot_leave_shortcuts_with_stale_choices() {
     let mut mac = Mac::new();
-    mac.launch(Some(LABELS), &[&[add("a", "Alder")]]);
+    mac.launch(Some(labels()), &[&[add("a", "Alder")]]);
     mac.take();
     mac.run(
-        Some(LABELS),
+        Some(labels()),
         &[&[remove("a")], &[add("b", "Birch")]],
         |mac, step| {
             if step == 0 {
@@ -367,7 +406,7 @@ fn a_failed_log_write_cannot_leave_shortcuts_with_stale_choices() {
 #[test]
 fn the_first_batch_marks_the_domain_before_delivery_and_excludes_a_second_writer() {
     let mut mac = Mac::new();
-    mac.launch(Some(LABELS), &[&[add("a", "Alder")]]);
+    mac.launch(Some(labels()), &[&[add("a", "Alder")]]);
     let (batch, reset, rows) = mac.prepare();
     assert!(reset && mac.log().is_file());
     assert!(published(&mac.log()).is_none());
@@ -381,13 +420,13 @@ fn the_first_batch_marks_the_domain_before_delivery_and_excludes_a_second_writer
 #[test]
 fn a_compacted_deletion_does_not_hide_the_next_insert() {
     let mut mac = Mac::new();
-    mac.launch(Some(LABELS), &[&[add("a", "Alder")]]);
+    mac.launch(Some(labels()), &[&[add("a", "Alder")]]);
     mac.take();
-    mac.launch(Some(LABELS), &[&[remove("a")]]);
+    mac.launch(Some(labels()), &[&[remove("a")]]);
     mac.current().current.lock().unwrap().length = SLACK * 3;
     mac.take();
     assert!(published(&mac.log()).unwrap().0.is_empty());
-    mac.launch(Some(LABELS), &[&[add("b", "Birch")]]);
+    mac.launch(Some(labels()), &[&[add("b", "Birch")]]);
     mac.take();
     assert_eq!(mac.indexed(), [("b", "Birch")]);
 }
@@ -396,12 +435,12 @@ fn a_compacted_deletion_does_not_hide_the_next_insert() {
 fn changes_during_a_send_survive_compaction_and_a_restart() {
     let mut mac = Mac::new();
     let long = "n".repeat(SLACK as usize / 8);
-    let labels: Vec<_> = (0..40)
+    let writes: Vec<_> = (0..40)
         .map(|at| [Write::Put(row("b", &format!("{at}{long}"), "", ""))])
         .collect();
-    let edits: Vec<_> = labels.iter().map(|write| &write[..]).collect();
+    let edits: Vec<_> = writes.iter().map(|write| &write[..]).collect();
     let mut previous: *mut Delivery = ptr::null_mut();
-    mac.run(Some(LABELS), &edits, |mac, _| {
+    mac.run(Some(labels()), &edits, |mac, _| {
         if !previous.is_null() {
             assert!(unsafe { exact_rows_finish(previous, true) });
         }
@@ -413,7 +452,31 @@ fn changes_during_a_send_survive_compaction_and_a_restart() {
     assert!(unsafe { exact_rows_finish(previous, true) });
     let length = fs::metadata(mac.log()).unwrap().len();
     assert!(length < 3 * SLACK, "{length}");
-    mac.launch(Some(LABELS), &[]);
+    mac.launch(Some(labels()), &[]);
     assert!(mac.prepare().0.is_null());
     assert_eq!(mac.indexed(), [("b", &*format!("39{long}"))]);
+}
+
+#[test]
+fn a_row_whose_address_the_router_refuses_is_never_offered() {
+    let mut mac = Mac::new();
+    let refused = ["a\\b", "a/b", "..", ".", "a\0b"];
+    let edits = refused.map(|id| [add(id, "Refused")]);
+    let mut edits: Vec<_> = edits.iter().map(|write| &write[..]).collect();
+    let open = [add("a b", "Library"), add("caf\u{e9}", "Cafe")];
+    edits.push(&open);
+    // The rows arrive in this run and are read again from the store in the next one.
+    for edits in [&edits[..], &[]] {
+        mac.launch(Some(labels()), edits);
+        mac.take();
+        assert_eq!(mac.indexed(), [("a b", "Library"), ("caf\u{e9}", "Cafe")]);
+        assert_eq!(mac.rows().len(), 2);
+        assert_eq!(mac.address("a b").unwrap(), "/rooms/a%20b");
+        assert_eq!(mac.address("caf\u{e9}").unwrap(), "/rooms/caf%C3%A9");
+        for id in refused.iter().chain(&["gone", "cafe\u{301}"]) {
+            assert_eq!(mac.address(id), None, "{id}");
+        }
+    }
+    mac.launch(Some(labels()), &[&[remove("a\\b")]]);
+    assert!(mac.prepare().0.is_null());
 }

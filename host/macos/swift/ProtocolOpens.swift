@@ -5,6 +5,7 @@
   private var asked = false
   var waiting: UInt64 = 0
   private(set) var pending: [String] = []
+  var idle: Bool { !accepted && !asked && pending.isEmpty }
 
   private func reset(to epoch: UInt64) {
     pending.removeAll()
@@ -40,7 +41,7 @@
   }
 
   func finish(_ view: SessionView) {
-    guard accepted || asked || !pending.isEmpty else { return }
+    guard !idle else { return }
     let current = protocolEpoch(view)
     guard epoch == current, !view.retired else { return reset(to: current) }
     guard view.firstFrameTime != nil, let win = view.window as? ExactWindow else { return }

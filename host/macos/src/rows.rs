@@ -16,10 +16,11 @@ pub(crate) const INTENTS: &str = "RowIntents.swift";
 /// The one kind of `intents.entities` whose rows are the local collection's.
 #[derive(Clone, Debug)]
 pub struct Rows {
+    kind: String,
     /// The name of one row, as Shortcuts shows it.
     title: String,
-    /// The path that opens a row, before and after its identifier.
-    url: (String, String),
+    /// The path that opens a row, with `%s` for its identifier.
+    url: String,
     search: bool,
     label: usize,
     detail: Option<usize>,
@@ -35,7 +36,7 @@ pub(crate) fn refuse(manifest: &Manifest) -> Result<(), String> {
         } else {
             continue;
         };
-        return Err(format!("intents.entities.{kind}.{key} offers the rows of a local collection to Spotlight and Shortcuts, and this Mac app keeps none. Remove `url` and `search`, or declare the collection with `origin:` and without an account."));
+        return Err(format!("intents.entities.{kind}.{key} offers the rows of a local collection to Spotlight and Shortcuts, and this Mac app keeps none. Remove `url` and `search: true`, or declare the collection with `origin:` and without an account."));
     }
     Ok(())
 }
@@ -58,7 +59,7 @@ pub(crate) fn select(
         let search = entity["search"] == true;
         if entity["rows"] != name.as_str() {
             reject_if!(search || entity.get("url").is_some() =>
-                "{at} has `url` or `search`, which offer the rows of the local collection. Set `rows` to `{name}`, or remove them.");
+                "{at} has `url` or `search: true`, which offer the rows of the local collection. Set `rows` to `{name}`, or remove them.");
             continue;
         }
         reject_if!(offered.is_some() =>
@@ -80,10 +81,10 @@ pub(crate) fn select(
         let Some(label) = text("title").or_else(|| text("name")) else {
             return Err(format!("{at} needs a label for each row. Give the rows of `{name}` a string field `title` or `name`."));
         };
-        let (before, after) = url.split_once("%s").expect("the schema requires %s");
         offered = Some(Rows {
+            kind: kind.clone(),
             title: manifest.entity_title(kind)?,
-            url: (before.to_owned(), after.to_owned()),
+            url: url.to_owned(),
             search,
             label,
             detail: text("description"),
@@ -113,8 +114,9 @@ extension ExactMacAppDelegate {
 
 const HEADER: &str = "
 typedef void (*ExactRow)(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t);
-void exact_origin_links_rows(void *, uint32_t, uint32_t, bool, void (*)(const void *));
+void exact_origin_links_rows(void *, const char *, const char *, uint32_t, uint32_t, bool, void (*)(const void *));
 void exact_rows_read(const void *, void *, ExactRow);
+void exact_rows_address(const void *, const uint8_t *, size_t, void *, void (*)(void *, const uint8_t *, size_t));
 void exact_rows_drop(const void *);
 void *exact_rows_owed(const void *, bool, bool *, void *, ExactRow);
 bool exact_rows_finish(void *, bool);
@@ -126,8 +128,8 @@ impl Rows {
         header.push_str(HEADER);
         let detail = self.detail.map_or("UInt32.max".into(), |at| at.to_string());
         let call = format!(
-            "    exact_origin_links_rows(links, {}, {detail}, collectionRowsSearch, collectionRowsChanged)\n",
-            self.label
+            "    exact_origin_links_rows(links, {:?}, {:?}, {}, {detail}, collectionRowsSearch, collectionRowsChanged)\n",
+            self.kind, self.url, self.label
         );
         let end = swift
             .rfind("    return links\n")
@@ -149,25 +151,10 @@ impl Rows {
     fn swift(&self) -> String {
         let title = &self.title;
         let open = format!("Open {title}");
-        let (before, after) = &self.url;
         let mut swift = include_str!("../swift/RowIntents.swift")
             .replace("\"OPEN\"", &format!("{open:?}"))
             .replace("\"ROW\"", &format!("{title:?}"));
-        write!(
-            swift,
-            r#"
-let collectionRowsSearch = {}
-
-/// The path that opens a row.
-func collectionRowRoute(_ id: String) -> String {{
-  let plain = CharacterSet(
-    charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~!*'()")
-  return {before:?} + id.addingPercentEncoding(withAllowedCharacters: plain)! + {after:?}
-}}
-"#,
-            self.search
-        )
-        .unwrap();
+        write!(swift, "\nlet collectionRowsSearch = {}\n", self.search).unwrap();
         if self.search {
             swift.push_str(ROUTE);
         }

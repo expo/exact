@@ -3,11 +3,13 @@
 //! A batch goes in before publication and its final byte after acknowledgement. An unfinished
 //! batch leaves the domain's contents unknown, so the next pass replaces the entire domain.
 use exact_collection::storage::{collection_prefix, PrimaryRecord};
-use exact_collection_api::Value;
+use exact_collection_api::{origin::collection_id, Value};
+use exact_core_route::{encode_uri_component, RouteTables, Routes};
 use exact_store_api::{
     Admission, Batch, Bound, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory,
 };
 use exact_store_file_host::NativeDirectory;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::{c_void, OsString};
 use std::io::Write;
@@ -16,8 +18,12 @@ use std::sync::{Arc, Mutex};
 use std::{fs, io, ptr};
 
 /// Each notification transfers one reference to the live rows.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Labels {
+    /// The kind in `intents.entities`, for messages.
+    pub kind: String,
+    /// The path that opens a row. The encoded identifier replaces `%s`.
+    pub url: String,
     pub title: usize,
     pub detail: Option<usize>,
     pub changed: extern "C" fn(*const Rows),
@@ -28,6 +34,10 @@ pub(crate) struct Labels {
 struct Label {
     title: String,
     detail: Option<String>,
+}
+
+fn address(url: &str, id: &str) -> String {
+    url.replace("%s", &encode_uri_component(id))
 }
 
 type Live = BTreeMap<String, Label>;
@@ -145,6 +155,7 @@ struct Current {
 
 pub(crate) struct Rows {
     path: PathBuf,
+    url: String,
     current: Mutex<Current>,
 }
 
@@ -154,8 +165,8 @@ pub(crate) struct Delivery {
 }
 
 impl Rows {
-    fn open(path: PathBuf, live: Live, search: bool) -> Self {
-        let read = search.then(|| published(&path)).flatten();
+    fn open(path: PathBuf, live: Live, labels: &Labels) -> Self {
+        let read = labels.search.then(|| published(&path)).flatten();
         let reset = read.is_none();
         let (mut given, length, whole) = read.unwrap_or_default();
         let mut pending = Changes::new();
@@ -169,6 +180,7 @@ impl Rows {
         }
         Self {
             path,
+            url: labels.url.clone(),
             current: Mutex::new(Current {
                 live,
                 pending,
@@ -278,74 +290,81 @@ impl Delivery {
     }
 }
 
-struct Tracker {
+/// Reads the rows that the router can open.
+struct Reader {
     primary: Vec<u8>,
     labels: Labels,
-    rows: Arc<Rows>,
+    routes: Routes,
+    told: Cell<bool>,
 }
 
-impl Labels {
-    /// The identifier and the label in a stored record.
-    fn row(&self, record: &[u8]) -> Option<(String, Label)> {
-        let record = PrimaryRecord::decode(record, None).ok()?;
+impl Reader {
+    /// The identifier and the label in a stored record, or none if the router refuses its address.
+    fn row(&self, record: &[u8]) -> Result<Option<(String, Label)>, Refusal> {
+        let unreadable = || Refusal::CannotRecover("Unreadable collection row".into());
+        let record = PrimaryRecord::decode(record, None).map_err(|_| unreadable())?;
         let [Value::Text(id)] = &record.identity.key[..] else {
-            return None;
+            return Err(unreadable());
         };
         let text = |field: usize| match record.body.fields.get(field) {
             Some(Value::Text(text)) => Some(text.clone()),
             _ => None,
         };
         let label = Label {
-            title: text(self.title)?,
-            detail: self.detail.and_then(text).filter(|t| !t.is_empty()),
+            title: text(self.labels.title).ok_or_else(unreadable)?,
+            detail: self.labels.detail.and_then(text).filter(|t| !t.is_empty()),
         };
-        Some((id.clone(), label))
+        let Labels { kind, url, .. } = &self.labels;
+        if self.routes.canonical_url(&address(url, id)).is_err() {
+            if !self.told.replace(true) {
+                eprintln!("intents.entities.{kind}: Spotlight and Shortcuts leave out each row whose address the router refuses. Put the key in a query of `url`, as in /{kind}?id=%s.");
+            }
+            return Ok(None);
+        }
+        Ok(Some((id.clone(), label)))
     }
 
-    fn read(&self, store: &impl Store, primary: &[u8]) -> Result<Live, Refusal> {
+    fn read(&self, store: &impl Store) -> Result<Live, Refusal> {
         let mut live = Live::new();
-        let mut end = primary.to_vec();
+        let mut end = self.primary.clone();
         *end.last_mut().expect("a key family") += 1;
         let all = Range {
-            lo: Bound::Included(primary),
+            lo: Bound::Included(&self.primary),
             hi: Bound::Excluded(&end),
             limit: usize::MAX,
             reverse: false,
         };
-        let mut damaged = false;
+        let mut read = Ok(());
         store.range(all, &mut |_, record| {
-            let Some((id, label)) = self.row(record) else {
-                damaged = true;
-                return false;
-            };
-            live.insert(id, label);
-            true
+            read = self.row(record).map(|row| live.extend(row));
+            read.is_ok()
         })?;
-        if damaged {
-            return Err(Refusal::CannotRecover("Unreadable collection row".into()));
-        }
-        Ok(live)
+        read.map(|()| live)
     }
+}
+
+struct Tracker {
+    reader: Reader,
+    rows: Arc<Rows>,
 }
 
 impl Tracker {
     fn notify(&self) {
-        (self.labels.changed)(Arc::into_raw(self.rows.clone()));
+        (self.reader.labels.changed)(Arc::into_raw(self.rows.clone()));
     }
 
     fn changes(&self, store: &impl Store, batch: &Batch) -> Result<Changes, Refusal> {
         let mut changes = Changes::new();
-        let decode = |record: &[u8]| {
-            self.labels
-                .row(record)
-                .ok_or_else(|| Refusal::CannotRecover("Unreadable collection row".into()))
+        let row = |record: Option<&[u8]>| match record {
+            Some(record) => self.reader.row(record),
+            None => Ok(None),
         };
         for (key, record) in batch
             .entries()
-            .filter(|(k, _)| k.starts_with(&self.primary))
+            .filter(|(k, _)| k.starts_with(&self.reader.primary))
         {
-            let before = store.get(key)?.as_deref().map(decode).transpose()?;
-            let after = record.map(decode).transpose()?;
+            let before = row(store.get(key)?.as_deref())?;
+            let after = row(record)?;
             if before != after {
                 let (id, label) = match after {
                     Some((id, label)) => (id, Some(label)),
@@ -358,14 +377,31 @@ impl Tracker {
     }
 }
 
+/// The collection whose rows are kept, and the routes that open them.
+pub(crate) struct Tracked {
+    collection: u32,
+    labels: Labels,
+    routes: Arc<RouteTables>,
+}
+
+impl Tracked {
+    pub(crate) fn new(plan: &exact_plan::Plan, name: &str, labels: Labels) -> Result<Self, String> {
+        Ok(Self {
+            collection: collection_id(&plan.app_id, name).map_err(|e| format!("{e:?}"))?,
+            labels,
+            routes: Routes::new(plan)?.tables().clone(),
+        })
+    }
+}
+
 /// The store's directory. Without `labels` it only passes calls on.
 pub(crate) struct Directory {
     native: NativeDirectory,
-    tracked: Option<(u32, Labels)>,
+    tracked: Option<Tracked>,
 }
 
 impl Directory {
-    pub(crate) fn new(native: NativeDirectory, tracked: Option<(u32, Labels)>) -> Self {
+    pub(crate) fn new(native: NativeDirectory, tracked: Option<Tracked>) -> Self {
         Self { native, tracked }
     }
 
@@ -374,14 +410,18 @@ impl Directory {
         store: <NativeDirectory as StoreDirectory>::Handle,
         dir: &Path,
     ) -> Result<Handle, Refusal> {
-        let tracker = if let Some((collection, labels)) = self.tracked {
-            let primary = [&collection_prefix(collection)[..], &[1]].concat();
-            let live = labels.read(&store, &primary)?;
-            let rows = Arc::new(Rows::open(beside(dir, ".rows.given"), live, labels.search));
+        let tracker = if let Some(tracked) = &self.tracked {
+            let reader = Reader {
+                primary: [&collection_prefix(tracked.collection)[..], &[1]].concat(),
+                labels: tracked.labels.clone(),
+                routes: Routes::sharing(tracked.routes.clone()),
+                told: Cell::new(false),
+            };
+            let live = reader.read(&store)?;
+            let rows = Rows::open(beside(dir, ".rows.given"), live, &reader.labels);
             let tracker = Tracker {
-                primary,
-                labels,
-                rows,
+                reader,
+                rows: Arc::new(rows),
             };
             tracker.notify();
             Some(tracker)
@@ -454,8 +494,9 @@ impl Store for Handle {
         let changes = tracker.changes(&self.store, batch)?;
         self.store.commit(batch, durability)?;
         if !changes.is_empty() {
-            tracker.rows.apply(changes, tracker.labels.search);
-            if tracker.labels.search {
+            let search = tracker.reader.labels.search;
+            tracker.rows.apply(changes, search);
+            if search {
                 tracker.notify();
             }
         }
@@ -510,6 +551,27 @@ pub(crate) unsafe extern "C" fn exact_rows_read(
     );
 }
 
+/// Give the address that opens a row, or nothing for a row that is not offered.
+///
+/// # Safety
+/// As for exact_rows_read. The identifier is readable for its length.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn exact_rows_address(
+    rows: *const Rows,
+    id: *const u8,
+    len: usize,
+    context: *mut c_void,
+    receive: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+) {
+    let Ok(id) = std::str::from_utf8(std::slice::from_raw_parts(id, len)) else {
+        return;
+    };
+    if (*rows).current.lock().unwrap().live.contains_key(id) {
+        let address = address(&(*rows).url, id);
+        receive(context, address.as_ptr(), address.len());
+    }
+}
+
 /// # Safety
 /// As for exact_rows_read. The caller passes a writable reset flag and finishes each batch once.
 #[no_mangle]
@@ -553,18 +615,27 @@ pub(crate) unsafe extern "C" fn exact_rows_finish(batch: *mut Delivery, success:
 /// Label the product's rows with these fields. `detail` is `u32::MAX` for none.
 ///
 /// # Safety
-/// The product's selection must be live and exclusively borrowed. `changed` returns normally
-/// on any thread.
+/// The product's selection must be live and exclusively borrowed. `kind` and `url` are C strings.
+/// `changed` returns normally on any thread.
 #[cfg(feature = "rows")]
 #[no_mangle]
 pub unsafe extern "C" fn exact_origin_links_rows(
     links: *mut c_void,
+    kind: *const std::ffi::c_char,
+    url: *const std::ffi::c_char,
     title: u32,
     detail: u32,
     search: bool,
     changed: extern "C" fn(*const Rows),
 ) {
+    let text = |text| {
+        std::ffi::CStr::from_ptr(text)
+            .to_string_lossy()
+            .into_owned()
+    };
     (*links.cast::<crate::Product>()).rows = Some(Labels {
+        kind: text(kind),
+        url: text(url),
         title: title as usize,
         detail: (detail != u32::MAX).then_some(detail as usize),
         changed,

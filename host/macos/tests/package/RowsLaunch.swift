@@ -123,17 +123,18 @@ enum DoubleLaunch: ExactLaunchDefaults {
   // Exercise the opening event before the background runner starts a default window.
   static func registrationDefaults() -> [String: Any] {
     IndexDouble.install()
-    guard ["cold", "missing", "intent", "reopen", "badCold"].contains(step) else { return [:] }
+    let early = ["cold", "restored", "missing", "intent", "reopen", "badCold", "pending"]
+    guard early.contains(step) else { return [:] }
     let system = NSApplication.shared
     let app = ExactMacAppDelegate()
     system.delegate = app
     system.setActivationPolicy(.accessory)
-    if step == "intent" || step == "reopen" || step == "badCold" {
+    if ["intent", "reopen", "badCold", "pending"].contains(step) {
+      if step == "pending" { app.startIfNeeded() }
       Task { @MainActor in
         if step == "badCold" {
-          await expectRefusal(CollectionRow(id: "team\\general", title: "Backslash", detail: nil))
-          print("done")
-          exit(0)
+          await expectMissing("team\\general")
+          check(app.sessionView!.startURL == "/inbox")
         }
         if step == "reopen" {
           app.startIfNeeded()
@@ -141,10 +142,21 @@ enum DoubleLaunch: ExactLaunchDefaults {
           app.sessionView!.window!.close()
           check(appLiveWindowCount(app) == 0)
         }
-        let open = OpenCollectionRow()
-        open.target = CollectionRow(id: "general", title: "Lobby", detail: nil)
-        _ = try! await open.perform()
-        await until("intent") { app.sessionView?.stepTarget("opened-general").id != nil }
+        try! await open("general")
+        if step == "pending" {
+          check(app.sessionView?.firstFrameTime != nil, "answered before the first frame")
+          check(app.sessionView?.startURL == "/inbox")
+        }
+        await until("row") { app.sessionView?.stepTarget("opened-general").id != nil }
+        if step == "pending" {
+          let view = app.sessionView!
+          view.protocolOpens.accepted = true
+          let next = Task { try await open("a b") }
+          try! await Task.sleep(for: .milliseconds(100))
+          view.protocolOpens.finish(view)
+          try! await next.value
+          check(view.stepTarget("opened-a b").id != nil, "answered before the running open")
+        }
         check(appLiveWindowCount(app) == 1)
         print("done")
         exit(0)
@@ -152,7 +164,12 @@ enum DoubleLaunch: ExactLaunchDefaults {
     } else {
       app.applicationWillFinishLaunching(
         Notification(name: NSApplication.willFinishLaunchingNotification))
-      select(app, step == "cold" ? "general" : "old")
+      select(app, step == "missing" ? "old" : "general")
+      // The writer answers after AppKit has returned the windows and finished the launch.
+      if step == "restored" {
+        restore(MacWindowRecord.primary)
+        if macosHasMultiWindow { restore(.init("exact.blank.1")) }
+      }
       app.applicationDidFinishLaunching(
         Notification(name: NSApplication.didFinishLaunchingNotification))
     }
@@ -164,20 +181,32 @@ enum DoubleLaunch: ExactLaunchDefaults {
     let app = NSApp.delegate as! ExactMacAppDelegate
     Task { @MainActor in
       switch step {
-      case "cold", "missing":
+      case "cold", "restored", "missing":
         await until("first page") { app.sessionView?.firstFrameTime != nil }
         let url = app.sessionView!.startURL
         let count = appLiveWindowCount(app)
         NSLog("first URL %@, windows %d", url, count)
-        check(url == (step == "cold" ? "/rooms/general" : "/inbox"))
-        check(count == 1)
-        check(app.sessionView!.stepTarget(step == "cold" ? "opened-general" : "add").id != nil)
-      case "intent", "reopen", "badCold": return
+        check(url == (step == "missing" ? "/inbox" : "/rooms/general"))
+        check(count == (step == "restored" && macosHasMultiWindow ? 2 : 1))
+        check(app.sessionView!.stepTarget(step == "missing" ? "add" : "opened-general").id != nil)
+        for view in NSApp.windows.compactMap({ ($0 as? ExactWindow)?.sessionView }) {
+          check(view.originStartupStorage is RowStartup, "a second start of the store")
+          check(view.session != nil)
+        }
+      case "intent", "reopen", "badCold", "pending": return
+      case "stuck":
+        await until("home") { app.sessionView?.stepTarget("add").id != nil }
+        app.sessionView!.firstFrameTime = nil
+        do {
+          try await open("general")
+          fatalError("Open succeeded without a first frame")
+        } catch is RefusedRowAddress {} catch { fatalError("\(error)") }
       case "bad":
         await press(app, "bad")
-        let query = CollectionRowQuery()
-        await until("backslash") { IndexDouble.items.values.contains("Backslash") }
-        await expectRefusal(try! await query.entities(matching: "Backslash").first!)
+        await until("last") { IndexDouble.items.values.contains("Last") }
+        check(!IndexDouble.items.values.contains("Backslash"))
+        check(try! await CollectionRowQuery().entities(matching: "Backslash").isEmpty)
+        await expectMissing("team\\general")
       case "retry", "io":
         await until("startup") { app.sessionView?.firstFrameTime != nil }
         let index = CSSearchableIndex.default().indexDelegate as! CollectionIndex
@@ -222,13 +251,27 @@ enum DoubleLaunch: ExactLaunchDefaults {
     return {}
   }
 
-  @MainActor static func expectRefusal(_ row: CollectionRow) async {
+  @MainActor static func open(_ id: String) async throws {
     let open = OpenCollectionRow()
-    open.target = row
+    open.target = CollectionRow(id: id, title: "Row", detail: nil)
+    _ = try await open.perform()
+  }
+
+  @MainActor static func expectMissing(_ id: String) async {
     do {
-      _ = try await open.perform()
-      fatalError("Open succeeded for a refused path")
-    } catch is RefusedRowAddress {} catch { fatalError("\(error)") }
+      try await open(id)
+      fatalError("\(id) opened")
+    } catch is MissingCollectionRow {} catch { fatalError("\(error)") }
+  }
+
+  /// Hand the app a saved window, as AppKit does during a launch.
+  @MainActor static func restore(_ id: NSUserInterfaceItemIdentifier) {
+    let archive = NSKeyedArchiver(requiringSecureCoding: true)
+    archive.finishEncoding()
+    let state = try! NSKeyedUnarchiver(forReadingFrom: archive.encodedData)
+    MacWindowRecord.restoreWindow(withIdentifier: id, state: state) { window, _ in
+      check(window != nil, "no restored window")
+    }
   }
 
   @MainActor static func until(_ label: String, _ condition: () -> Bool) async {
@@ -285,11 +328,7 @@ enum DoubleLaunch: ExactLaunchDefaults {
     open.target = chosen[0]
     _ = try! await open.perform()
     await until("chosen row") { app.sessionView!.stepTarget("opened-a b").id != nil }
-    open.target = CollectionRow(id: "old", title: "Old", detail: nil)
-    do {
-      _ = try await open.perform()
-      fatalError("a deleted row opened")
-    } catch is MissingCollectionRow {} catch { fatalError("\(error)") }
+    await expectMissing("old")
     check(app.sessionView!.stepTarget("opened-a b").id != nil)
 
     func select(_ id: String, _ page: String) async {
@@ -305,11 +344,7 @@ enum DoubleLaunch: ExactLaunchDefaults {
     await until("East") { IndexDouble.items["é"] == "East" }
     let missing = "e\u{301}"
     check(try! await query.entities(for: [missing]).isEmpty, "canonical match")
-    open.target = CollectionRow(id: missing, title: "Gone", detail: nil)
-    do {
-      _ = try await open.perform()
-      fatalError("a different spelling opened")
-    } catch is MissingCollectionRow {} catch { fatalError("\(error)") }
+    await expectMissing(missing)
     for absent in [missing, "", "old/key"] {
       await select("é", "opened-é")
       await select(absent, "add")

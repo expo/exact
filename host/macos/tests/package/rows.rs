@@ -13,6 +13,7 @@ routes nav:
     room "/rooms/:id" Detail
 
 component App:
+  state draft = "" restore
   view:
     main width="100%" height="100%":
       outlet
@@ -24,6 +25,7 @@ component Start:
 component Home:
   action addBadKey:
     write rooms.put(Room(id="team\\general", title="Backslash", description="", visits=0))
+    write rooms.put(Room(id="z", title="Last", description="", visits=0))
   action addUnicode:
     write rooms.put(Room(id="é", title="East", description="", visits=0))
   action add:
@@ -112,23 +114,29 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
         cmd.env("CFFIXED_USER_HOME", &home)
             .env("INDEX", &index)
             .env("STEP", step);
-        // A headless app exits on a refusal before its first frame.
-        if step != "badCold" {
-            cmd.arg("--exact-background");
-        }
+        cmd.arg("--exact-background");
         let log = dir.path().join(step);
         cmd.stdout(fs::File::create(&log).unwrap());
-        assert!(run_probe_command(exe, &mut cmd).success(), "{step}");
+        let errors = dir.path().join("errors");
+        cmd.stderr(fs::File::create(&errors).unwrap());
+        let success = run_probe_command(exe, &mut cmd).success();
+        let errors = fs::read_to_string(errors).unwrap();
+        assert!(success, "{step}: {errors}");
         if step != "stop" {
             assert!(fs::read_to_string(log).unwrap().contains("done"), "{step}");
         }
+        if step == "bad" {
+            assert!(errors.contains("intents.entities.room: "), "{errors}");
+        }
+        assert!(!errors.contains("team"), "the log names a key: {errors}");
     };
     launch(&built.executable, "write");
     fs::write(&refuses, "").unwrap();
     launch(&built.executable, "refused");
     fs::remove_file(&refuses).unwrap();
     for step in [
-        "read", "cold", "missing", "intent", "retry", "io", "bad", "badCold",
+        "read", "cold", "restored", "missing", "intent", "pending", "stuck", "retry", "io", "bad",
+        "badCold",
     ] {
         launch(&built.executable, step);
     }
@@ -140,7 +148,7 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
         &release_in(workspace_root().join("target/macos-rows")),
     )
     .unwrap();
-    for step in ["cold", "missing", "reopen", "bad"] {
+    for step in ["cold", "restored", "missing", "reopen", "bad"] {
         launch(&windows.executable, step);
     }
 

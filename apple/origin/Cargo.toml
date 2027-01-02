@@ -21,11 +21,12 @@ timer = []
 # The build selects this for a Mac app whose plan sends HTTP requests.
 requests = ["dep:exact-loader"]
 # The build selects this for a Mac app that offers its rows to Spotlight or Shortcuts.
-rows = ["dep:exact-collection", "dep:exact-collection-api"]
+rows = ["dep:exact-collection", "dep:exact-collection-api", "dep:exact-core-route"]
 
 [dependencies]
 exact-origin-home = { path = "../../engine/origin-home", optional = true }
 exact-core-engine = { path = "../../engine/core-engine", optional = true }
+exact-core-route = { path = "../../engine/core-route", optional = true }
 exact-apple-session = { path = ".." }
 exact-apple-shown = { path = "../shown" }
 exact-collection = { path = "../../store/collection", optional = true }
@@ -50,6 +51,7 @@ libc = "0.2"
 contract = { path = "../../contract/cli" }
 exact-collection = { path = "../../store/collection" }
 exact-collection-api = { path = "../../store/collection-api" }
+exact-core-route = { path = "../../engine/core-route" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 tempfile = "3"
 

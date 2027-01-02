@@ -14,7 +14,7 @@ use exact_store_file_host::NativeDirectory as Directory;
 pub(super) fn native(
     partition: u128,
     #[cfg(feature = "startup-probe")] probe: std::sync::Arc<crate::probe::Probe>,
-    #[cfg(feature = "rows")] rows: Option<(u32, crate::rows::Labels)>,
+    #[cfg(feature = "rows")] rows: Option<crate::rows::Tracked>,
 ) -> Directory {
     let native = NativeDirectory::new(partition, Default::default());
     #[cfg(feature = "startup-probe")]

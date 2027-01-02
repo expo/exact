@@ -1897,6 +1897,7 @@ dependencies = [
  "exact-collection-api",
  "exact-collection-door",
  "exact-core-engine",
+ "exact-core-route",
  "exact-engine-api",
  "exact-engine-origin",
  "exact-image-api",

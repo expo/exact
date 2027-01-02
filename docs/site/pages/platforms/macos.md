@@ -651,16 +651,16 @@ component Detail(id: string):
 
 - `rows` names the collection. Only one kind can name it. Give the kind a nonblank, single-line `title`, such as `Room`.
 - Each row needs a string field `title` or `name`, which Spotlight and Shortcuts show. A string field `description` appears below it unless it is empty.
-- `url` is the path that opens a row. The percent-encoded key replaces `%s`. Use a path segment only if every key is nonempty, differs from `.` and `..`, and contains no slash, backslash or NUL. Otherwise, [put the key in a query](../navigation.md), as in `/room?id=%s`.
+- `url` is the path that opens a row. The percent-encoded key replaces `%s`. Use a path segment only if every key is nonempty, differs from `.` and `..`, and contains no slash, backslash or NUL. Otherwise, [put the key in a query](../navigation.md), as in `/room?id=%s`. Spotlight and Shortcuts leave out each row whose address the router refuses, and the app's log names its kind.
 - `search` puts the rows into Spotlight. To remove them, keep the kind and set `search` to `false`. The next launch clears the collection from Spotlight and keeps the choices in Shortcuts.
 
 Each saved write updates the index, even if no list shows the row. If the app quits during a change, the next launch brings Spotlight up to date with the collection. When a result starts the app, the first window opens directly at the row, even with `window=new`. A result for a deleted row opens the app's `start_url`, which defaults to `/`.
 
-In Shortcuts, the action **Open Room** has a parameter to choose a row by its title or description. If a saved shortcut names a deleted row, the action stops and asks the person to choose another. If the router refuses the address, the action reports that it could not open the row.
+In Shortcuts, the action **Open Room** has a parameter to choose a row by its title or description. If a saved shortcut names a row that is deleted or left out, the action stops and asks the person to choose another. The action waits for a window that is still opening. After 10 seconds it reports that it could not open the row.
 
 To try it, run `exact build macos`, open the app and press **Add General**. Then search for "General" in Spotlight. A run with `--exact-origin-dir` leaves Spotlight unchanged.
 
-`exact check macos` refuses `url` and `search` in an app without a local collection, and in one whose collection has `partition account`. The builds for other platforms ignore them. Shortcuts cannot run the app's `tool` lines on a Mac yet. To index something other than the rows of the collection, use a [Swift provider](../../../@main/modules/AUTHORING.md#open-a-link-in-the-app) with `app.spotlight` and leave `search` out.
+`exact check macos` refuses `url` and `"search": true` in an app without a local collection, and in one whose collection has `partition account`. The builds for other platforms ignore them. Shortcuts cannot run the app's `tool` lines on a Mac yet. To index something other than the rows of the collection, use a [Swift provider](../../../@main/modules/AUTHORING.md#open-a-link-in-the-app) with `app.spotlight` and leave `search` out.
 
 ### Keep a secret on the Mac
 

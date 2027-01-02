@@ -395,9 +395,14 @@ fn start_with_registry(
         })?;
     let partition = collection_partition(&plan.plan().app_id, name);
     #[cfg(feature = "rows")]
-    let rows = (rows
-        .zip(exact_collection_api::origin::collection_id(&plan.plan().app_id, name).ok()))
-    .map(|(labels, collection)| (collection, labels));
+    let rows = rows
+        .map(|labels| rows::Tracked::new(plan.plan(), name, labels))
+        .transpose()
+        .map_err(|reason| StartRefused {
+            name: name.to_owned(),
+            path: path.clone(),
+            why: Why::Engine(reason),
+        })?;
     let row_pairs = registry.row_pairs;
     #[cfg(all(feature = "windows", not(feature = "startup-probe")))]
     let (wake, open) = windows::opener(

@@ -94,9 +94,8 @@ private final class LiveRows: @unchecked Sendable {
       answer = $0
       begin(first: 1, size: ExactWindow.openingRect.size)
     }
-    let found = raw == nil ? false : await hasRow(id)
-    let route = found ? collectionRowRoute(id) : app.defaultStartURL
-    app.startIfNeeded(at: route, presentation: .restore) { _, view in
+    let address = raw == nil ? nil : await rowAddress(app, id)
+    app.startIfNeeded(at: address ?? app.defaultStartURL, presentation: .restore) { _, view in
       view.originStartupStorage = self
       self.attachFirst(view)
     }
@@ -111,12 +110,37 @@ private final class LiveRows: @unchecked Sendable {
     }
     showMacWindow(window)
     guard opened else { throw RefusedRowAddress() }
-    guard found else { throw MissingCollectionRow() }
+    guard address != nil else { throw MissingCollectionRow() }
   }
 }
 
-@MainActor private func hasRow(_ id: String) async -> Bool {
-  await keptCollectionRows().contains { $0.id.utf8.elementsEqual(id.utf8) }
+/// The path that opens a row, or nil for a row that is gone or whose path the router refuses.
+@MainActor private func rowAddress(_ app: ExactMacAppDelegate, _ id: String) async -> String? {
+  guard let rows = await RowSource.of(app).ready() else { return nil }
+  var address: String?
+  exact_rows_address(rows.raw, id, id.utf8.count, &address) { address, bytes, count in
+    address!.assumingMemoryBound(to: String?.self).pointee = String(
+      decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+  }
+  return address
+}
+
+/// A start that looks a row up owns the first window. The launch finishes after it.
+@MainActor func waitsForRow(_ app: ExactMacAppDelegate) -> Bool {
+  RowSource.of(app).opening != nil
+}
+
+/// Wait until every window has its first frame and no open runs. The router then answers the
+/// next open in the same call. Shortcuts itself gives an action 30 seconds.
+@MainActor private func waitForWindows() async throws {
+  let deadline = ContinuousClock.now + .seconds(10)
+  while NSApp.windows.contains(where: {
+    guard let view = ($0 as? ExactWindow)?.sessionView, !view.retired else { return false }
+    return view.firstFrameTime == nil || !view.protocolOpens.idle
+  }) {
+    guard ContinuousClock.now < deadline else { throw RefusedRowAddress() }
+    try await Task.sleep(for: .milliseconds(50))
+  }
 }
 
 @MainActor func openCollectionRow(_ app: ExactMacAppDelegate, _ id: String, spotlight: Bool)
@@ -130,7 +154,10 @@ private final class LiveRows: @unchecked Sendable {
     source.refused = false
     app.startIfNeeded(presentation: .auxiliariesOnly)
     let start = Task { @MainActor in
-      defer { source.opening = nil }
+      defer {
+        source.opening = nil
+        app.finishWindowLaunch()
+      }
       try await RowStartup().open(app, id)
     }
     source.opening = start
@@ -139,10 +166,10 @@ private final class LiveRows: @unchecked Sendable {
   let first = source.opening
   return Task { @MainActor in
     _ = await first?.result
-    let found = await hasRow(id)
-    guard found || spotlight else { throw MissingCollectionRow() }
-    guard openMacProtocol(app, found ? collectionRowRoute(id) : app.defaultStartURL)
-    else { throw RefusedRowAddress() }
+    let address = await rowAddress(app, id)
+    guard address != nil || spotlight else { throw MissingCollectionRow() }
+    if !spotlight { try await waitForWindows() }
+    guard openMacProtocol(app, address ?? app.defaultStartURL) else { throw RefusedRowAddress() }
   }
 }
 
