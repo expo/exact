@@ -878,24 +878,124 @@ fn pencil_interaction_links_only_when_placed_on_ios() {
 #[test]
 #[ignore = "runs the generated Pencil provider on an iPad simulator"]
 fn pencil_interaction_delivers_typed_gestures() -> exact_apple_tool::Result<()> {
+    drawing_probe("pencil", "ink", "Pencil", &["Pencil"], "Gestures", false)
+}
+
+#[test]
+fn ink_canvas_links_only_with_a_placed_current_schema() {
+    use exact_apple_tool::build::native_views::local;
+
+    let app = repo_root().join("modules/packages/ink/tests/pad");
+    let plain = contract::compile("component App:\n  view:\n    text \"Guide\"\n").unwrap();
+    for host in ["ios", "macos"] {
+        let link = if host == "ios" {
+            local::ios
+        } else {
+            local::macos
+        };
+        let built = contract::compile_path_for_build(
+            &app.join("app.contract"),
+            Default::default(),
+            Some(host),
+        )
+        .unwrap();
+        let mut plan = built.compiled.0.unwrap().0;
+        let packages = link(&plan, &app).unwrap();
+        assert!(packages.selected() && packages.views && !packages.calls);
+        assert!(!link(&plain, &app).unwrap().selected());
+        let extension = plan.views[0].extension;
+        plan.strings.set(
+            extension.0 as usize,
+            format!("schema:core:{}", "0".repeat(64)),
+        );
+        let reason = link(&plan, &app).err().expect("linked stale ink");
+        assert!(
+            reason.contains("Recompile") && reason.contains("/ink"),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "draws over changing guides and rotates a release app on an iOS simulator"]
+fn ink_canvas_touch() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "package-ink",
+        "../../../modules/packages/ink/tests/guide/app.contract",
+        "testPackageInk",
+        &include_str!("../appearance/ink/Observe.swift").replace("testInk", "testPackageInk"),
+    )
+}
+
+#[test]
+fn ink_canvas_requires_a_drawing_provider() {
+    let app = repo_root().join("modules/packages/ink/tests/pad");
+    for host in ["ios", "macos", "web"] {
+        contract::preflight(&app, Some(host)).unwrap();
+    }
+    for host in ["android", "linux", "windows", "tvos"] {
+        let errors = contract::preflight(&app, Some(host)).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.remedy.contains("ink-canvas") && e.remedy.contains("macOS")),
+            "{host}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "runs the ink canvas in an AppKit window"]
+fn ink_canvas_mouse() -> exact_apple_tool::Result<()> {
+    drawing_probe("ink", "pad", "Ink", &["Ink", "MousePad"], "Drawing", true)
+}
+
+#[test]
+#[ignore = "runs PencilKit on an iPad simulator"]
+fn ink_canvas_pencil() -> exact_apple_tool::Result<()> {
+    drawing_probe("ink", "pad", "Ink", &["Ink", "PencilPad"], "Drawing", false)
+}
+
+fn drawing_probe(
+    slug: &str,
+    fixture: &str,
+    binding: &str,
+    files: &[&str],
+    test: &str,
+    mac: bool,
+) -> exact_apple_tool::Result<()> {
     use exact_apple_tool::{build::native_views::local, run, run_swift, strings};
-    let package = repo_root().join("modules/packages/pencil");
-    let app = package.join("tests/ink");
-    let plan = pencil_plan(&app);
+    let package = repo_root().join("modules/packages").join(slug);
+    let app = package.join("tests").join(fixture);
+    let (sdk_name, triple, provider) = if mac {
+        let built = contract::compile_path_for_build(
+            &app.join("app.contract"),
+            Default::default(),
+            Some("macos"),
+        )
+        .unwrap();
+        (
+            "macosx",
+            "arm64-apple-macos14",
+            local::macos(&built.compiled.0.unwrap().0, &app)?,
+        )
+    } else {
+        (
+            "iphonesimulator",
+            "arm64-apple-ios17.0-simulator",
+            local::ios(&pencil_plan(&app), &app)?,
+        )
+    };
     let temp = tempfile::tempdir()?;
     let out = temp.path();
-    let sdk = run(
-        "xcrun",
-        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
-    )?;
-    let triple = "arm64-apple-ios17.0-simulator";
-    local::ios(&plan, &app)?.attach(
+    let sdk = run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
+    provider.attach(
         &local::Build {
             out,
             cache: out,
             resources: out,
             sdk: &sdk,
-            sdk_name: "iphonesimulator",
+            sdk_name,
             triple,
             has_exact_modules: false,
         },
@@ -904,7 +1004,7 @@ fn pencil_interaction_delivers_typed_gestures() -> exact_apple_tool::Result<()> 
     let probe = out.join("probe");
     let mut args = strings(&[
         "--sdk",
-        "iphonesimulator",
+        sdk_name,
         "swiftc",
         "-parse-as-library",
         "-swift-version",
@@ -919,17 +1019,39 @@ fn pencil_interaction_delivers_typed_gestures() -> exact_apple_tool::Result<()> 
         out.display().to_string(),
         "-L".into(),
         out.display().to_string(),
-        out.join("ExactPencilBindings.swift").display().to_string(),
-        package.join("swift/Pencil.swift").display().to_string(),
-        package.join("tests/Gestures.swift").display().to_string(),
+        out.join(format!("Exact{binding}Bindings.swift"))
+            .display()
+            .to_string(),
+    ]);
+    for file in files {
+        args.push(
+            package
+                .join(format!("swift/{file}.swift"))
+                .display()
+                .to_string(),
+        );
+    }
+    args.extend([
+        package
+            .join(format!("tests/{test}.swift"))
+            .display()
+            .to_string(),
         "-o".into(),
         probe.display().to_string(),
     ]);
     run_swift(&args, out)?;
-    let mut device = Simulator::pad(&format!("pencil-{}", std::process::id()))?;
-    let result = device.run_probe(&probe);
-    device.delete()?;
-    let output = result?;
+    let output = if mac {
+        std::process::Command::new(&probe).output()?
+    } else {
+        let mut device = Simulator::pad(&format!(
+            "{slug}-{}-{}",
+            env!("CARGO_PKG_NAME"),
+            std::process::id()
+        ))?;
+        let result = device.run_probe(&probe);
+        device.delete()?;
+        result?
+    };
     assert!(
         output.status.success() && output.stdout.starts_with(b"passed"),
         "{output:?}"

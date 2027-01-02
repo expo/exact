@@ -15,7 +15,7 @@ use support::{acknowledge, post, Backend, Loopback, Signal, World};
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod support;
 
-#[cfg(feature = "account-modules")]
+#[cfg(feature = "account-module-streams")]
 #[path = "modules_tests.rs"]
 mod modules;
 

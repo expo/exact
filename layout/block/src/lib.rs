@@ -450,7 +450,7 @@ impl BlockFrame {
         self.flow.held = balance.map(|policy| {
             Box::new(inline::Held {
                 balance: Some(policy),
-                lookahead: None,
+                ..Default::default()
             }) as Box<dyn core::any::Any>
         });
         self

@@ -949,6 +949,21 @@ pub(super) fn unfold(
     Ok(())
 }
 
+/// The field of a derived record for a style, if each outcome of the derive is a constant there.
+pub(super) fn chosen(plan: &Plan, record: &Entry, index: u32, scope: &Scope) -> Option<Entry> {
+    fn constant(value: &Entry) -> bool {
+        match value.choice.as_deref() {
+            Some((_, yes, no)) => constant(yes) && constant(no),
+            None => value.value.is_some(),
+        }
+    }
+    let varies = record.lazy_derive.is_some() || record.choice.is_some();
+    (scope.string_choices && varies).then_some(())?;
+    let mut record = record.clone();
+    unfold(plan, &mut record, scope, &mut false).ok()?;
+    Some(alternatives::field(&record, index as usize)).filter(constant)
+}
+
 /// The lowered body of a derive that this probe has read as a call. Every reader shares it.
 fn evidence(
     plan: &Plan,

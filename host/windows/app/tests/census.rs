@@ -35,6 +35,7 @@ const ACCEPTED: &[(&str, Runner)] = &[
     ("notes", Runner::Standard),
     ("notes/document", Runner::Standard),
     ("product-tabs", Runner::Standard),
+    ("section-index", Runner::Standard),
     ("studio", Runner::Standard),
     ("tier2-text", Runner::Plain),
 ];

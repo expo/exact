@@ -94,7 +94,6 @@ mod pages;
 pub mod polls;
 pub mod terminal_reload;
 pub mod terminal_surface;
-#[cfg(exact_timeouts)]
 mod timeouts;
 pub mod viewport;
 pub use book::{Book, MutationEffects, ResourceRows};
@@ -108,6 +107,7 @@ pub use members::shared::Taken;
 use mutations::MutationChanges;
 pub use mutations::{Due, Send};
 pub use pages::projection;
+pub use timeouts::RequestDeadline;
 
 /// The failure value visible to Contract, with fields in declaration order. A `true` says that the
 /// server refuses the answer to this person, so the resource shows its placeholder again.

@@ -53,8 +53,16 @@ pub(super) fn action_cell(cx: Option<&crate::cx::LowerCx>, children: &[Node]) ->
 }
 
 /// A symbol that is no accessory, or an `if` whose every branch shows one
-/// such at most.
+/// such at most. A choice in one image's source is none: it makes no row an
+/// action and adds no disclosure (LLP 1263.004 D8).
 pub(super) fn leading(cx: Option<&crate::cx::LowerCx>, node: &Node) -> bool {
+    leads(node, &|n| {
+        symbol(cx, n).is_some_and(|s| accessory(s).is_none())
+    })
+}
+
+/// Whether `node` is an `icon`, or an `if` whose every branch shows one at most.
+pub(super) fn leads(node: &Node, icon: &dyn Fn(&Node) -> bool) -> bool {
     match node {
         Node::When {
             then, otherwise, ..
@@ -62,11 +70,11 @@ pub(super) fn leading(cx: Option<&crate::cx::LowerCx>, node: &Node) -> bool {
             let shown: Vec<&Node> = branch.iter().filter(|c| !hidden(c)).collect();
             match shown.as_slice() {
                 [] => true,
-                [one] => leading(cx, one),
+                [one] => leads(one, icon),
                 _ => false,
             }
         }),
-        _ => symbol(cx, node).is_some_and(|s| accessory(s).is_none()),
+        _ => icon(node),
     }
 }
 
