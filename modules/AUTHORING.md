@@ -3485,12 +3485,15 @@ can write in its container. Access outside it needs separate permission.
 
 #### Hash a picked file
 
-A server that stores uploads can ask for the SHA-256 of a file before it takes
-the file. On iOS and macOS, neither Contract nor `app.ts` can read the bytes of a
-picked file, so the hash needs a module. Declare an operation such as
-`async fileHash(path: string) -> string` beside `importDictionary`, and add it
-to the provider. It reads the file in parts, so a video of several gigabytes
-needs no more memory than a small one.
+An upload server may ask for the SHA-256 of a file picked with
+`input type="file"`. On macOS, [install `local/files`](#keep-files-between-launches)
+to read up to 1 MiB at a time from `app.ts` with
+`await readFile({ path, start, end })`. On iOS, use a Swift provider to read
+the pick.
+
+To hash a large file on either host, declare
+`async fileHash(path: string) -> string` beside `importDictionary` and add
+this method to the same Swift provider. It reads the file in 1 MiB chunks.
 
 ```swift
 import CryptoKit
@@ -4201,7 +4204,7 @@ On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream o
 Contract cannot hold. On Android, iOS and macOS you can use a device collection alongside
 the stream. On iOS omit `dataActor` in that case. Apple account collections
 cannot read module streams in `app.ts`.
-On Android, [a session client and a page](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise) can each open a reader. A successful `exactSignOut` closes the client’s readers in that window.
+On Android, [a session client and a page](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise) can each open a reader. A successful `exactSignIn` or `exactSignOut` closes the client’s readers in that window.
 
 Declare the packets in `modules/link/module.contract`. List `"local/link"` in `packages` in `app.json`.
 
@@ -6960,7 +6963,17 @@ the typed answer survives.
 
 ### Host a SwiftUI chart and present Translate
 
-Use one local module for a Swift Charts view and a Translate button.
+For the system translation panel alone, import `presentTranslation` from
+`"@exact/translation"` and declare `mutation shown as shape bool`. From a press,
+call `send shown = presentTranslation(text=sentence, element="original")`
+beside `text sentence id="original"`. Omit `element` to use the presenting view.
+The call returns true on dismissal or false if the named element is gone or
+out of sight. A second presentation in the same window gets `busy`.
+For the panel alone, set `host.ios.minimumOS` to `"17.4"` or later or
+`host.macos.minimumOS` to `"14.4"` or later in `app.json`.
+The offline calls still need version 26.
+
+To host both controls yourself, use one local module for a Swift Charts view and a Translate button.
 The [panel fixture](https://github.com/expo/exact/blob/main/host/macos/tests/package/Panel.contract) shows
 how to place multiple instances on one screen. For this example, set
 `host.ios.minimumOS` to `"17.4"` and `host.macos.minimumOS` to `"14.4"`
