@@ -21,14 +21,15 @@
 //! ([`Expanded::repeats`]).
 
 use super::ahead::LOOK_AHEAD;
-use super::arms::Places;
+use super::arms::{Expansion, Places};
 use super::repeats::{Drawn, Place};
 use super::use_node::Origin;
 use super::{
-    is_action, names_action, reads_device, status_input, untyped_leaf, Ctx, Expanded, Fill, Owner,
-    Subst,
+    expand_from, is_action, names_action, reads_device, status_input, untyped_leaf, Ctx, Expanded,
+    Fill, Owner, Root, Subst,
 };
 use crate::ast::{Attr, Component, Expr, File, Param, LOCAL_ID_PATH};
+use crate::parser::SyntaxError;
 use crate::{Node, Nodes, Span, VisitSpans};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -38,6 +39,37 @@ use std::rc::Rc;
 
 #[cfg(test)]
 mod tests;
+
+/// Expand `file` as in the `checked` expansion, but with the calls apart that it now names
+/// ([`keep_calls_apart`]). What stays equal is held by both views.
+pub fn expand_apart(
+    file: &File,
+    capture_callers: bool,
+    checked: &Expanded,
+) -> (Expanded, Vec<SyntaxError>) {
+    let root = Root::Apart(&checked.root.view);
+    expand_for_checks(file, capture_callers, &checked.unexpanded, true, root)
+}
+
+pub(super) fn expand_for_checks(
+    file: &File,
+    capture_callers: bool,
+    unexpanded: &BTreeSet<String>,
+    repeats: bool,
+    root: Root<'_>,
+) -> (Expanded, Vec<SyntaxError>) {
+    let compiled = (!unexpanded.is_empty()).then_some(unexpanded);
+    let places = Places::checked(repeats);
+    let checked = |bodies| (capture_callers, Expansion::Checked { bodies, places });
+    let (mut expanded, mut errors) = expand_from(file, checked(true), compiled, root);
+    // The shown bodies can pass a limit that the page itself keeps.
+    let limit = |e: &SyntaxError| e.id.starts_with("syntax-inline-");
+    if compiled.is_some() && !expanded.certain && errors.iter().any(limit) {
+        (expanded, errors) = expand_from(file, checked(false), compiled, root);
+    }
+    expanded.unexpanded = unexpanded.clone();
+    (expanded, errors)
+}
 mod written;
 
 /// The calls and declarations of an expansion that later ones can share.

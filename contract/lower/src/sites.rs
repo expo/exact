@@ -946,12 +946,15 @@ pub(crate) fn node_site(
 
 /// The style rows of `bindings`, each with its origin.
 pub(crate) fn style_rows(bindings: &[BindingsRow], origins: &[Origin]) -> Vec<(StyleId, Origin)> {
-    bindings
+    let mut rows: Vec<_> = bindings
         .iter()
         .zip(origins)
         .filter(|(b, _)| b.kind == BindingKind::Style)
         .filter_map(|(b, o)| StyleId::from_bit(b.id as u32).map(|row| (row, o.clone())))
-        .collect()
+        .collect();
+    // The map keeps a list for every element.
+    rows.shrink_to_fit();
+    rows
 }
 
 #[cfg(test)]

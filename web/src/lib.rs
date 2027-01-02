@@ -711,6 +711,12 @@ fn prepare_inner(
             });
         }
     }
+    // Only a published file or an edit needs the bytes after the digest.
+    let encoded_plan = if census.check_only && edit.is_none() {
+        Vec::new()
+    } else {
+        encoded_plan
+    };
     finish_edit(
         comparing,
         "plan admission and input digest",
