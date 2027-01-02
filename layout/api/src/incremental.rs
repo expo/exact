@@ -10,7 +10,7 @@ mod calculations;
 pub(crate) use calculations::{bits, Lengths, Sharing, Use};
 mod children;
 mod deferred;
-pub(crate) use children::Bookmarks;
+pub(crate) use children::{Bookmarks, RESUMED};
 pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
 pub(crate) use deferred::{Deferred, Runs};
 mod observe;
@@ -1067,9 +1067,10 @@ impl LayoutJob {
         // Replacing a source can withdraw the guarantee under which flex reused
         // its natural answer as final. Its parent must establish a new contract.
         let prior = self.tree.measured_leaf(key);
-        let contract_changed = prior
-            .zip(source.as_ref())
-            .map(|(a, b)| a.natural_block_is_final() != b.natural_block_is_final());
+        let sources = [prior, source.as_ref()];
+        let follows_offer = sources.map(|s| s.is_some_and(|s| !s.natural_block_is_final()));
+        let contract_changed =
+            (sources.iter().all(Option::is_some)).then(|| follows_offer[0] != follows_offer[1]);
         // A posted replacement under the same contract changes only the source and epoch.
         if contract_changed == Some(false) && self.state.txn.active && !self.state.txn.inserted(key)
         {
@@ -1081,16 +1082,14 @@ impl LayoutJob {
             self.save_fields(key, true);
             self.state.txn.mark_dirty(key);
         }
-        let added = source.is_some();
         let local_only = self.tree.replace_measured_leaf_local(key, source);
-        if !local_only {
-            self.changed_leaf_membership(key, added);
-        } else if contract_changed == Some(true) {
+        if contract_changed == Some(true) {
             if let Some(p) = self.tree.parent(key) {
                 self.state.bookmarks.remove(&self.state.arena, &p);
-                self.touch_local_with_undo(p);
-                self.state.txn.mark_dirty(p);
             }
+        }
+        if !local_only || follows_offer[0] != follows_offer[1] {
+            self.changed_leaf_membership(key, follows_offer);
         }
         if can_begin_to_fill {
             self.mark_around_filling_image(key);
@@ -1234,11 +1233,7 @@ impl LayoutJob {
                 })));
         }
         // A box with a parent reads the page of its root. If it becomes a root again, its page is new.
-        if let Some(height) = self.tree.set_page(key, None) {
-            if self.state.txn.active {
-                (self.state.txn.undo).push(TxnUndo::Page(key, Some(height)));
-            }
-        }
+        self.leave_page(key);
         if old_parent.is_none() && self.state.accepted_roots.contains_key(&key) {
             // A root given a parent: its layout as a root is retired, so that being a
             // root again later is a first layout and not a change from this one.
@@ -1282,7 +1277,17 @@ impl LayoutJob {
         });
     }
 
+    /// Takes the height of its page from `key`, until the turn is undone.
+    fn leave_page(&mut self, key: NodeKey) {
+        if let Some(height) = self.tree.set_page(key, None) {
+            if self.state.txn.active {
+                (self.state.txn.undo).push(TxnUndo::Page(key, Some(height)));
+            }
+        }
+    }
+
     fn detach_for_removal(&mut self, key: NodeKey) -> Box<RemoveUndo> {
+        self.leave_page(key);
         // A box inside can go on elsewhere.
         if !self.tree.children(key).is_empty() {
             self.leaves_containing_blocks(key);

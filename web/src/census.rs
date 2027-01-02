@@ -13,6 +13,8 @@ pub(crate) use crate::census_tests::RouterWork;
 pub(crate) use crate::census_tests::{record_visit, PublicationWork};
 
 type ActionSite = (exact_plan::ActionsId, Option<usize>);
+/// The site of a refusal, its message and the command that it is about.
+pub(crate) type RefusalKey = (String, String, Option<ActionSite>);
 
 /// The records by item. Each worker, each document and each cached script has most items of a large
 /// app, so they share the names.
@@ -162,7 +164,12 @@ pub(crate) struct Census {
     pub emitted_live: bool,
     pub local_turn: bool,
     pub(crate) image_requests: BTreeSet<(String, usize)>,
-    pub refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
+    pub refusals: BTreeMap<RefusalKey, exact_diag::Diagnostic>,
+    /// How often this thread refused something, also what `refusals` already has.
+    pub(crate) refused: usize,
+    /// What `refused` was when the projection came to this document.
+    pub(crate) refused_before: usize,
+    pub(crate) findings: Arc<crate::provisional::Findings>,
     pub native: bool,
     pub fragment_mode: Option<String>,
     pub title: String,
@@ -233,6 +240,8 @@ pub(crate) struct Census {
     pub emitted: Records,
     /// The handler records of the document being projected; `emitted` holds every document's.
     pub document_handlers: Records,
+    /// The shared scripts that `emitted` and `route_selectors` hold.
+    pub(crate) taken_scripts: crate::activation_cache::Taken,
     #[cfg(test)]
     pub omit: Option<String>,
     #[cfg(test)]
@@ -260,7 +269,7 @@ pub(crate) struct WorkerCensusDelta {
     emitted_handlers: usize,
     route_selectors: BTreeMap<(String, String), usize>,
     image_requests: BTreeSet<(String, usize)>,
-    refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
+    refusals: BTreeMap<RefusalKey, exact_diag::Diagnostic>,
     emitted: Records,
     document_handlers: Records,
     row_tables: BTreeSet<u32>,
@@ -318,13 +327,20 @@ impl Census {
     pub(crate) fn read_settings(
         &mut self,
         manifest: &serde_json::Value,
-        plan: &Plan,
+        plan: &mut Plan,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         use crate::{diagnostic::input_error, shortcuts, web_persist};
+        self.web_auth = contract::web_auth(manifest).ok().flatten();
+        self.webpage_origin = manifest["app"]["origin"]
+            .as_str()
+            .or_else(|| manifest["app"]["webpageOrigin"].as_str())
+            .map(str::to_owned);
         self.mounted_refs = manifest["web_mounted_references"] == true;
+        plan.facts.mounted_refs = self.mounted_refs;
         self.settings = web_persist::Settings::read(manifest, plan, &self.restored).map_err(
             input_error("Declare root persisted states in web_settings.slots in app.json"),
         )?;
+        plan.facts.window_slots = web_persist::window_slots(plan, self);
         self.tooltips = contract::TooltipSettings::from_manifest(manifest)
             .map_err(input_error("Check the web_tooltips settings in app.json"))?;
         self.shortcuts = shortcuts::read(manifest, plan).map_err(input_error(
@@ -383,6 +399,7 @@ impl Census {
             pointer,
             edit_scheme,
             mixed,
+            findings,
         )
     }
 
@@ -442,6 +459,8 @@ impl Census {
         next_sheet: crate::css_sheet::Sheet,
         next_mixed: bool,
     ) -> WorkerCensusDelta {
+        // The tables that hold these scripts leave with the delta.
+        self.taken_scripts = Default::default();
         let styles = std::mem::take(&mut self.styles);
         let mut site_patches = Vec::new();
         if !self.sites.is_empty() {
@@ -525,6 +544,7 @@ impl Census {
         self.emitted_handlers += other.emitted_handlers;
         self.route_selectors.extend(other.route_selectors);
         self.image_requests.extend(other.image_requests);
+        self.refused += other.refusals.len();
         for (k, d) in other.refusals {
             self.refusals.entry(k).or_insert(d);
         }
@@ -576,7 +596,31 @@ impl Census {
         }
     }
 
+    /// Whether this document was refused. What an earlier one lacks says nothing about it.
+    pub(crate) fn refuses_document(&self) -> bool {
+        self.refused != self.refused_before
+    }
+
+    /// Notes the error that ended a document. The caller returns the first of them in `failed`.
+    pub(crate) fn fail_document(
+        &mut self,
+        failed: &mut Option<Box<exact_diag::Diagnostic>>,
+        d: Box<exact_diag::Diagnostic>,
+    ) {
+        let place = |d: &exact_diag::Diagnostic| {
+            let at = d.range.as_ref().map(|at| (at.file.clone(), at.start));
+            format!("document {at:?}")
+        };
+        match failed {
+            None => *failed = Some(d),
+            // A mistake that the documents share fails each of them.
+            Some(first) if first.message == d.message && place(first) == place(&d) => {}
+            Some(_) => self.record_refusal(place(&d), *d),
+        }
+    }
+
     pub fn record_refusal(&mut self, site: impl Into<String>, diagnostic: exact_diag::Diagnostic) {
+        self.refused += 1;
         self.refusals
             .insert((site.into(), diagnostic.message.clone(), None), diagnostic);
     }
@@ -584,6 +628,7 @@ impl Census {
         self.refuse_at(site.into(), message.into(), None);
     }
     fn refuse_at(&mut self, site: String, message: String, action: Option<ActionSite>) {
+        self.refused += 1;
         self.refusals
             .entry((site.clone(), message.clone(), action))
             .or_insert_with(|| {
@@ -608,6 +653,7 @@ impl Census {
                 owner
             },
         );
+        self.refused += 1;
         self.refusals
             .entry((owner, diagnostic.message.clone(), None))
             .or_insert(diagnostic);
@@ -738,12 +784,24 @@ impl Census {
                         };
                         if let Some(name) = name {
                             d.actual = Some(format!("{kind} `{name}` ({site})"));
+                            if let Some(path) = crate::expr::alternative_path(plan, b.expr, &d.message) {
+                                d.actual = Some(format!("{kind} `{name}` → {path} ({site})"));
+                            }
                             if let Some(member) = d.message.strip_prefix("Invalid enum member ")
-                                .filter(|_| b.kind == exact_plan::BindingKind::Style)
+                                .filter(|_| b.kind == exact_plan::BindingKind::Style || b.id == exact_kernel_style::PropId::BackgroundMaterial as u16)
                             {
                                 d.message = format!("`{name}` cannot use enum member {member}");
                                 if let Some(fix) = d.fixes.first_mut() {
                                     fix.title = format!("Map this member to a valid `{name}` value or change its spelling in the enum");
+                                }
+                            } else if d.message.starts_with("value needs finite constant alternatives")
+                                || d.message.starts_with("choose between literal strings")
+                                || d.message.starts_with("Style(")
+                                || d.message.starts_with("StyleKind {")
+                            {
+                                d.message = format!("`{name}`: {}", d.message);
+                                if let Some(fix) = d.fixes.first_mut() {
+                                    fix.title = format!("Choose between valid literal values for `{name}` with a condition");
                                 }
                             }
                         }

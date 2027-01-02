@@ -344,8 +344,8 @@ pub(super) fn specialize_build_time(
     let fixable = fixable_resources(compiled, &reads, &rust_set);
     let view = web_plan::Plan::new(compiled);
 
-    let mut build_route_ids = BTreeSet::new();
-    let mut snapshot_ids = BTreeSet::new();
+    // The pages that read each resource as they are built, as the app names them.
+    let mut readers = BTreeMap::<u32, BTreeSet<String>>::new();
 
     for (index, route) in compiled.routes.iter().enumerate() {
         if route.render != RenderPolicy::Build {
@@ -353,6 +353,7 @@ pub(super) fn specialize_build_time(
         }
         let pattern = compiled.str(route.pattern);
         let pages = compiled.str(route.pages);
+        let page = format!("`{}`", if route.notfound { "notfound" } else { pattern });
         if !pages.is_empty() && pages != exact_plan::STATIC_PAGES {
             return Err(refuse(
                 None,
@@ -380,7 +381,7 @@ pub(super) fn specialize_build_time(
                             "Use fixed inputs for build-time route guards or render the route on the client",
                         ));
                     }
-                    build_route_ids.insert(res_idx);
+                    readers.entry(res_idx).or_default().insert(page.clone());
                 }
             }
         }
@@ -399,7 +400,7 @@ pub(super) fn specialize_build_time(
             for res_idx in route_reached_ids(&view, &url) {
                 let source = compiled.str(compiled.resources[res_idx as usize].source);
                 if rust_set.contains(source) {
-                    build_route_ids.insert(res_idx);
+                    readers.entry(res_idx).or_default().insert(page.clone());
                 }
             }
         }
@@ -423,15 +424,17 @@ pub(super) fn specialize_build_time(
                             "Use fixed build-time arguments without clock reads or remove the URL from web.url_states",
                         ));
                     }
-                    snapshot_ids.insert(res_idx);
+                    let page = format!("`{url}` of web.url_states");
+                    readers.entry(res_idx).or_default().insert(page);
                 }
             }
         }
     }
 
     let mut selected = vec![false; compiled.resources.len()];
-    for id in build_route_ids.into_iter().chain(snapshot_ids) {
-        selected[id as usize] = fixable[id as usize];
+    readers.retain(|&id, _| fixable[id as usize]);
+    for &id in readers.keys() {
+        selected[id as usize] = true;
     }
     if !selected.contains(&true) {
         return Ok(());
@@ -444,10 +447,18 @@ pub(super) fn specialize_build_time(
         }
         EvalOutcome::Impure(err) => {
             let src = err.source().map(str::to_owned);
+            // A clock read names no source, so it can be behind any of them.
+            let reached = |id: u32| compiled.str(compiled.resources[id as usize].source);
+            let pages: BTreeSet<&str> = readers
+                .iter()
+                .filter(|(&id, _)| src.as_deref().is_none_or(|s| s == reached(id)))
+                .flat_map(|(_, pages)| pages.iter().map(String::as_str))
+                .collect();
+            let pages = pages.into_iter().collect::<Vec<_>>().join(", ");
             Err(refuse(
                 src.as_deref(),
                 format!(
-                    "Cannot fix compiled app code at build time: {err}. Render the route on the client or keep build-time sources pure."
+                    "Cannot fix compiled app code at build time: {err}. These pages are built ahead and read it: {pages}. Write `render=client` on each of these routes, `notfound` too, and take a URL out of `web.url_states`; or keep these sources pure."
                 ),
                 "Remove HTTP requests, system clock reads, and cross-call state from build-time sources, or render the route on the client",
             ))
@@ -465,7 +476,11 @@ pub(super) fn specialize_build_time(
 
 /// Returns which names in `rust_sources` are still referenced by a runtime resource or `Send`
 /// mutation in `compiled` after build-time folding.
-pub(super) fn remaining_sources(compiled: &Plan, rust_sources: &[String]) -> Vec<String> {
+pub(super) fn remaining_sources(
+    compiled: &Plan,
+    rust_sources: &[String],
+    has_ts: bool,
+) -> Vec<String> {
     let mut used: BTreeSet<&str> = compiled
         .resources
         .iter()
@@ -479,7 +494,8 @@ pub(super) fn remaining_sources(compiled: &Plan, rust_sources: &[String]) -> Vec
     }
     rust_sources
         .iter()
-        .filter(|name| used.contains(name.as_str()))
+        // Imports used only by app.ts have no resource or Send instruction.
+        .filter(|name| used.contains(name.as_str()) || has_ts && name.contains('/'))
         .cloned()
         .collect()
 }

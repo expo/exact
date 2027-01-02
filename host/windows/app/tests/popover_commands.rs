@@ -163,8 +163,10 @@ fn a_press_elsewhere_closes_a_panel_of_an_action() {
     assert_eq!(rect(&d, "info"), None);
     send(&mut d, key());
     assert!(rect(&d, "info").is_some());
-    let (x, y) = middle(&d, "hide");
+    let (x, y) = middle(&d, "grow");
     send(&mut d, Input::Down(x, y));
+    assert!(rect(&d, "info").is_some());
+    send(&mut d, Input::Up(x, y));
     assert_eq!(rect(&d, "info"), None);
 }
 
@@ -1249,6 +1251,18 @@ fn a_button_toggles_a_popover_that_another_opened() {
         }
     }
     assert_eq!(ran, 55);
+}
+
+#[test]
+fn the_letter_case_of_hide_does_not_count() {
+    let source = include_str!("../../../linux/tests/popover-buttons/app.contract");
+    for action in ["hide", "HIDE", "Hide"] {
+        let mut d = open(&source.replace("action=\"hide\"", &format!("action=\"{action}\"")));
+        for (press, heard) in [("Hide", ""), ("Act", " open"), ("Hide", " open closed")] {
+            press_past_menu(&mut d, press);
+            assert_eq!(said(&d), format!("Said{heard}"), "{action}: {press}");
+        }
+    }
 }
 
 /// Press a button of the page. A press outside an open system menu closes the menu. A show

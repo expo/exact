@@ -73,6 +73,7 @@ macro_rules! selection_flags {
             pub archive_plan: CoreArchivePlan,
             release_links: Option<Result<String, crate::MacosAdmissionRefusal>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
+            pub(crate) header_origins: Vec<(String, String)>,
             pub(crate) picture_cache: Option<exact_apple_tool::build::images::PictureCache>,
             pub(crate) workspace_columns: Vec<String>,
             pub(crate) workspace_save: Option<String>,
@@ -174,6 +175,7 @@ macro_rules! selection_flags {
                     reader_scrolls: crate::reader::listeners($plan, Scroll),
                     sound_files: exact_apple_tool::build::sounds::files($plan),
                     worker_font_weights: worker_font_weights($plan),
+                    header_origins: selection::header_origins($plan),
                     picture_cache: $config.picture_cache.clone(),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
@@ -670,6 +672,7 @@ selection_flags! {
         menu_submenus: true => "macMenuSubmenus" from menu_popovers(plan, menus::Placement::Bar),
         page_menus: true from menu_popovers(plan, menus::Placement::Page),
         menu_pictures: true from selection::menu_pictures(plan),
+        release_pictures: true from exact_apple_tool::build::images::uses_release_pictures(plan),
         menu_palettes: true from role_inside(plan, "menuitemradio", "group"),
         menu_groups: true => "macMenuGroups" derived(menu_groups(plan, base.page_menus)),
         menu_alternates: true => "macMenuAlternates",
@@ -769,7 +772,6 @@ selection_flags! {
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
         module_launch: false,
-        rust_streams: false,
         native_slots: false from exact_core_link::plan_uses_native_slots(plan),
         picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
@@ -1030,6 +1032,10 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
 pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = &'static str> {
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
+        (
+            selected.archive_plan.origin_requests && !selected.header_origins.is_empty(),
+            "MAC_HEADER_SECRETS",
+        ),
         (shown, "CAPTURED_SHOWN"),
         (selected.picture_cache.is_some(), "KEPT_PICTURES"),
         (selected.exits, "MAC_EXITS"),

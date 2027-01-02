@@ -6,7 +6,7 @@ use crate::{
     projection::{props::direct, Page},
 };
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::NodesRow;
+use exact_plan::{NodesId, NodesRow};
 
 pub(crate) const ATTRIBUTE: &str = "data-exact-scroll-start";
 /// A page can keep the elements of an embedded module that it has ended.
@@ -42,8 +42,11 @@ pub(crate) struct BoxScript {
 
 impl BoxScript {
     pub(crate) fn selected(&self, plan: &Plan) -> bool {
-        plan.view_nodes()
-            .any(|(site, node)| (self.holds)(plan, site, &node))
+        !self.sites(plan).is_empty()
+    }
+
+    fn sites(&self, plan: &Plan) -> std::sync::Arc<[u32]> {
+        plan.sites(self.attribute, self.holds)
     }
 
     pub(crate) fn script(&self, plan: &Plan, root: &str, live: bool, more: &str) -> String {
@@ -52,6 +55,8 @@ impl BoxScript {
             "split",
             crate::routes::split::selected(plan),
         );
+        let source =
+            crate::routes::select_template(&source, "leading", crate::swipes::leading(plan));
         let source = source
             .replace("/*covered*/", &crate::output::covered_under_modals(plan))
             .replace("/*added*/", &(pick(live, self.added).to_owned() + more));
@@ -78,7 +83,7 @@ impl BoxScript {
         if census.embed.is_some() {
             return self.selected(plan);
         }
-        if !self.wanted(plan, page, census) {
+        if !self.wanted(plan, page) {
             return false;
         }
         let live = !page.activation.is_empty();
@@ -90,16 +95,16 @@ impl BoxScript {
     }
 
     /// Whether this page has or can come to have a box for the script.
-    pub(crate) fn wanted(&self, plan: &Plan, page: &Page, census: &crate::census::Census) -> bool {
+    pub(crate) fn wanted(&self, plan: &Plan, page: &Page) -> bool {
         let live = !page.activation.is_empty();
-        let shared = plan.facts.tx_split || census.shared_region_url;
-        let later = || {
-            plan.view_nodes().any(|(site, node)| {
-                (self.holds)(plan, site, &node)
-                    && (shared || crate::regions::emitted_node(plan, &node))
-            })
-        };
-        page.html.contains(self.attribute) || live && later()
+        page.html.contains(self.attribute) || live && self.emitted(plan)
+    }
+
+    pub(crate) fn emitted(&self, plan: &Plan) -> bool {
+        self.sites(plan).iter().any(|&id| {
+            plan.facts.shared_templates
+                || crate::regions::emitted_node(plan, &plan.node(NodesId(id)))
+        })
     }
 }
 

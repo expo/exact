@@ -185,7 +185,15 @@ fn a_read_of_the_host_counts_against_every_limit() {
         ),
         (Limits { waves: 0, ..LIMITS }, 502),
     ] {
-        assert_eq!(ask(&server, limits, answer).status, status);
+        let page = ask(&server, limits, answer);
+        assert_eq!(page.status, status);
+        if status == 502 {
+            let line = page.log.unwrap();
+            assert!(
+                line.contains("resource item") && line.contains("app.contract:"),
+                "{line}"
+            );
+        }
     }
     let long = ask(&server, LIMITS, |_| {
         Ok(json!({"title": "x".repeat(600_000)}))
@@ -483,8 +491,9 @@ fn preparation_refuses_what_app_ts_does_not_answer_with_one_value() {
 fn preparation_refuses_a_function_that_can_return_an_iterator() {
     let manifest = r#"{"name":"Stream","app":{"id":"dev.exact.web.stream","name":"Stream"},"packages":["local/link"]}"#;
     let live = edit(&[("render=build", "render=client")]);
-    let answer = |manifest: &str, lookup: &str| {
-        let app = format!("import {{ titles }} from \"local/link\";\n{lookup}");
+    let import = "import { titles } from \"local/link\";";
+    let answer = |manifest: &str, titles: &str, lookup: &str| {
+        let app = format!("{titles}\n{lookup}");
         let files = [
             ("app.ts", app.as_str()),
             (
@@ -504,14 +513,15 @@ fn preparation_refuses_a_function_that_can_return_an_iterator() {
 
     let one = format!("export async function lookup(id: string): Promise<{{title: string}}> {{ {each} return {{ title }}; return {{ title: id }}; }}\n");
     let owned = manifest.replacen('{', r#"{"modules":["app-sources"],"#, 1);
-    for (manifest, why) in [
-        (manifest, "only a function of app.ts"),
-        (&owned, "async iterator"),
+    let own = "async function* titles() { yield 'Lamp'; }";
+    for (manifest, titles, why) in [
+        (manifest, import, "only a function of app.ts"),
+        (&owned, own, "async iterator"),
     ] {
-        let error = answer(manifest, &many).unwrap_err();
+        let error = answer(manifest, titles, &many).unwrap_err();
         assert!(error.contains(why), "{error}");
     }
-    assert_eq!(answer(manifest, &one), Ok(()));
+    assert_eq!(answer(manifest, import, &one), Ok(()));
 }
 
 #[test]
@@ -634,14 +644,19 @@ fn documents_and_fragments_both_check_source_arguments() {
 #[test]
 fn preparation_refusal_keeps_the_reason_in_the_server_log() {
     let answer = |log: &mut dyn io::Write| {
-        let page = Answer::preparation_refused("/details/:id", "private/file", log);
+        let mut page = Answer::refused("private/file");
+        Places::default().explain(&mut page, "/details/:id", true, None, 0);
+        let page = page.logged(log);
         assert_eq!(page.status, 500);
         assert!(page.html.contains("This route cannot be served"));
         assert!(!page.html.contains("private/file"));
     };
     let mut log = Vec::new();
     answer(&mut log);
-    assert_eq!(log, b"Cannot serve /details/:id: private/file\n");
+    assert_eq!(
+        log,
+        b"Cannot serve /details/:id: web.static-required: private/file\n"
+    );
 
     let (reader, mut writer) = io::pipe().unwrap();
     drop(reader);
@@ -654,10 +669,16 @@ fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
         (MANIFEST, FIXTURE.to_owned(), ("app.rs", RUST)),
         (OWNED, live(), ("modules/web/index.mjs", MODULE)),
     ] {
-        let server = prepared_with(manifest, &source, &[file], &[]).unwrap();
-        let page = render_interactive(&server, "/details/7", LIMITS, no_get).unwrap();
+        let manifest = manifest.replacen('{', r#"{"lang":"fr-CA","#, 1);
+        let server = prepared_with(&manifest, &source, &[file], &[]).unwrap();
+        let target = Target {
+            url: "/details/7",
+            languages: &["ja"],
+        };
+        let page = render_interactive(&server, target, LIMITS, no_get).unwrap();
         assert_eq!(page.status, 500, "{page:?}");
-        assert!(page.html.contains("This route cannot be served"));
+        assert!(page.html.contains("<title>500</title>"));
+        assert!(page.html.contains("Page indisponible"));
         assert!(!page.html.contains("lookup"));
         let why = page.refusal.unwrap();
         assert_eq!(why, "Serve the published shell for lookup()");
@@ -732,13 +753,15 @@ fn app_source_active_package_names_the_read_and_route() {
         let page =
             render_public(server, url, LIMITS, no_get, |_| panic!("unexpected call")).unwrap();
         assert_eq!(page.status, 500);
-        if server.refusals().next().is_some() {
-            assert!(page.html.contains("This route cannot be served"));
-            assert!(!page.html.contains("notificationStatus"));
-        } else {
-            assert!(page.html.is_empty());
-        }
+        assert!(page.html.contains("This route cannot be served"));
+        assert!(!page.html.contains("notificationStatus"));
         let why = page.refusal.unwrap();
+        // Only the build's reason is known to hold nothing of the request.
+        let prepared = server.refusals().next().is_some();
+        let log = page.log.unwrap();
+        let place = log.split_once("app.contract:").expect("a place").1;
+        assert!(place.contains(": web.static-required"), "{log}");
+        assert_eq!(log.contains(&why), prepared, "{log}");
         let needs = format!("{route} needs notificationStatus()");
         assert!(why.starts_with(&needs) && why.contains("package"), "{why}");
     };
@@ -775,7 +798,19 @@ fn app_source_reply_opens_a_package_read() {
     let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Eight" })));
     assert_eq!((page.status, page.refusal), (200, None));
     let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Seven" })));
-    assert!(page.html.is_empty());
+    assert!(page.html.contains("This route cannot be served"));
+    let log = page.log.unwrap();
+    let line = source.lines().position(|l| l.contains("resource status"));
+    let place = format!("app.contract:{}:", line.unwrap() + 1);
+    assert!(log.starts_with("Cannot serve /details/:id: "), "{log}");
+    assert!(
+        log.contains(&place) && log.ends_with(": web.static-required"),
+        "{log}"
+    );
+    assert!(
+        !log.contains("Seven") && !log.contains("/details/7"),
+        "{log}"
+    );
     let why = page.refusal.unwrap();
     assert!(
         why.starts_with("/details/7 needs notificationStatus()"),

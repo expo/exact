@@ -395,6 +395,8 @@ pub struct Sites {
     pub scroll_clip_margin: Option<Span>,
     /// First `-exact-max-zoom`, for host admission.
     pub max_zoom: Option<Span>,
+    /// First request to save or restore a scroll zoom, for host admission.
+    pub zoom_state: Option<Span>,
     /// First `placeholder` or `fadeDuration` of an `image`, for host admission.
     pub image_fade: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
@@ -748,6 +750,7 @@ impl Sites {
         } else {
             self.instances.push(Instance {
                 component: body.name.clone(),
+                number: 0,
                 parent: None,
                 call: body.span,
                 span: None,
@@ -760,6 +763,7 @@ impl Sites {
                     };
                     Some(Instance {
                         component: name.clone(),
+                        number: 0,
                         parent: Some(base),
                         call: *span,
                         span: capture.then_some(*span),

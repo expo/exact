@@ -106,3 +106,82 @@ fn an_image_with_a_ratio_and_a_scrollbar_has_one_width_in_every_layout() {
         assert_fresh(root, &[Edit::Style(4, lower)]);
     }
 }
+
+/// Square tiles around an image or a box that reads their height. The first layout, and one for a new
+/// gap, cost what they do around a box of a given height.
+#[test]
+fn a_grid_of_photos_costs_what_one_of_plain_boxes_does() {
+    let whole = LengthValue::Percent(1.);
+    let photo = || {
+        let mut photo = sized(whole, whole);
+        photo.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        Node(photo, loaded(4, 2), vec![])
+    };
+    let contents: [&dyn Fn() -> Node; 3] =
+        [&|| node(sized(px(20.), px(20.)), vec![]), &photo, &|| {
+            node(sized(LengthValue::Auto, LengthValue::Percent(0.5)), vec![])
+        }];
+    let photos = |gap| {
+        let mut photos = style(Display::Grid);
+        photos.grid.columns = vec![GridTrackSize::Fr(1.); 3];
+        photos.gap = [px(gap); 2];
+        photos
+    };
+    let work = contents.map(|content| {
+        let mut tile = style(Display::Block);
+        tile.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        let tiles = (0..24).map(|_| node(tile.clone(), vec![content()]));
+        let root = block(vec![node(photos(0.), tiles.collect())]);
+        let edits = [2., 5., 2.].map(|gap| Edit::Style(1, photos(gap)));
+        let [work, _] = assert_fresh(root, &edits);
+        work
+    });
+    assert_eq!([&work[1], &work[2]], [&work[0]; 2]);
+}
+
+/// A square tile that is a flex container around an image. Padding above or below counts for its
+/// content width through the ratio, whichever path answers after an edit.
+#[test]
+fn padding_that_the_ratio_of_a_tile_takes_in_counts_for_its_width() {
+    let photo = |mut s: BoxStyle, width, height| {
+        s.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        Node(s, loaded(width, height), vec![])
+    };
+    let all = LengthValue::Percent(1.);
+    for (above, left) in [
+        (LengthValue::Percent(0.3), px(6.)),
+        (px(18.), px(6.)),
+        (px(6.), px(18.)),
+    ] {
+        let mut tile = flex(FlexDirection::Row);
+        tile.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        tile.box_sizing = BoxSizing::BorderBox;
+        (tile.padding[0], tile.padding[3]) = (above, left);
+        let plain = photo(style(Display::Block), 6, 2);
+        let tiles = vec![
+            node(flex(FlexDirection::Row), vec![plain]),
+            node(tile, vec![photo(sized(all, all), 4, 2)]),
+        ];
+        let mut photos = style(Display::Grid);
+        photos.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Start);
+        let mut square = photos.clone();
+        square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        let root = block(vec![node(
+            style(Display::Grid),
+            vec![node(photos.clone(), tiles)],
+        )]);
+        let square = || Edit::Style(2, square.clone());
+        for edits in [
+            vec![square(), Edit::Window(150)],
+            vec![Edit::Window(150), square()],
+            vec![Edit::AtOnce(vec![square(), Edit::Window(150)])],
+            vec![square(), Edit::Style(2, photos.clone()), Edit::Window(150)],
+        ] {
+            assert_fresh(root.clone(), &edits);
+        }
+    }
+}

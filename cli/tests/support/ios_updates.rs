@@ -43,11 +43,8 @@ export { label };"#;
         .with_secret_grants(&["secret.keep example".into()])
         .bytes;
     let plain = module(&["label"]);
-    let plan = contract::compile(
-        "component App:\n  resource title = label() as shape string\n  view:\n    text title\n",
-    )
-    .unwrap()
-    .encode();
+    let contract = titled_source("label");
+    let plan = titled("label");
     let (mut f, bootstrap) = ios_fixture();
     for (linked, bytes) in [(false, &plain), (false, &kept), (true, &kept)] {
         let mut boot: serde_json::Value = serde_json::from_slice(&bootstrap).unwrap();
@@ -64,22 +61,51 @@ export { label };"#;
                 ("app.ibc", ibc),
             ]
         };
+        let boot = boot.to_string();
         let pair = signed(
             &f,
-            boot.to_string().as_bytes(),
+            boot.as_bytes(),
             &assets(if linked { &kept } else { &plain }),
             &assets(bytes),
         );
-        let out = check(&pair, None);
-        if !linked && bytes == &kept {
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|d| d.message.contains("exact:secrets")),
-                "{out:?}"
-            );
-        } else {
-            assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+        let mut record = release_record(&plan, boot.as_bytes(), true);
+        record.reads_script = true;
+        record.compiled_sources = Some(vec![]);
+        let raw = serde_json::to_vec(&record).unwrap();
+        let verify = |file| {
+            source_check(
+                &raw,
+                boot.as_bytes(),
+                &[
+                    ("app.contract", contract.as_bytes()),
+                    (
+                        "app.json",
+                        br#"{"app":{"id":"org.example.test","name":"Test"}}"#,
+                    ),
+                    file,
+                ],
+            )
+        };
+        let mut checks = vec![check(&pair, None), verify(("app.ibc", bytes.as_slice()))];
+        if bytes == &kept {
+            checks.push(verify((
+                "app.ts",
+                br#"import { read } from "exact:secrets";
+export const grants = "secret.keep example";
+export async function label() { return (await read("example")) ?? ""; }"#,
+            )));
+        }
+        for out in checks {
+            if !linked && bytes == &kept {
+                assert!(
+                    out.findings
+                        .iter()
+                        .any(|d| d.message.contains("exact:secrets")),
+                    "{out:?}"
+                );
+            } else {
+                assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            }
         }
     }
 }
@@ -336,9 +362,8 @@ fn ios_preparation_checks_exports_for_both_plan_names() {
 fn a_build_that_reads_app_ibc_needs_it_after_the_last_call_is_gone() {
     let (f, bootstrap) = ios_fixture();
     let prior = titled("label");
-    let plain = contract::compile("component App:\n  view:\n    text \"Today\"\n")
-        .unwrap()
-        .encode();
+    let source = "component App:\n  view:\n    text \"Today\"\n";
+    let plain = contract::compile(source).unwrap().encode();
     let code = module(&["label"]);
     let mut record = release_record(&prior, &bootstrap, true);
     for (reads, brings) in [(true, false), (true, true), (false, false)] {
@@ -354,12 +379,22 @@ fn a_build_that_reads_app_ibc_needs_it_after_the_last_call_is_gone() {
             ("app.ibc", &code),
         ];
         let pair = signed(&f, &bootstrap, &first, &next);
-        let out = check(&pair, Some(&raw));
+        let mut files = vec![("app.contract", source.as_bytes())];
+        if brings {
+            files.push(("app.ibc", &code));
+        }
+        let prepared = check(&pair, Some(&raw));
+        let from_source = source_check(&raw, &bootstrap, &files);
         if reads && !brings {
-            assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
-            assert!(out.findings[0].message.contains("app.ibc"), "{out:?}");
+            assert_eq!(from_source.verdict, Verdict::Findings, "{from_source:?}");
+            assert_eq!(prepared.verdict, Verdict::Findings, "{prepared:?}");
+            let why = &from_source.findings[0].message;
+            assert!(why.contains("app.ibc beside app.contract"), "{why}");
+            assert!(prepared.findings[0].message.ends_with(why), "{prepared:?}");
         } else {
-            assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            for out in [prepared, from_source] {
+                assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            }
         }
     }
 }
@@ -603,6 +638,7 @@ fn compiled_build(
     let mut boot: serde_json::Value = serde_json::from_slice(&bootstrap).unwrap();
     let digest = exact_library_build::delivery_digest(
         app,
+        exact_library_build::Host::Ios,
         &exact_plan::Plan::decode(base).unwrap(),
         &serde_json::json!({}),
     )
@@ -614,7 +650,8 @@ fn compiled_build(
     boot["linked_capabilities"] = serde_json::json!(f.envelope.linked_capabilities);
     let boot = boot.to_string();
     let mut record = release_record(base, boot.as_bytes(), true);
-    record.compiled_sources = Some(exact_library_build::sources(app).unwrap());
+    record.compiled_sources =
+        Some(exact_library_build::sources(app, exact_library_build::Host::Ios).unwrap());
     (f, boot, record)
 }
 
@@ -776,6 +813,18 @@ fn an_account_build_checks_the_plan_inside_the_signed_envelope() {
     let prior = [("evolution.json", STATE), ("origin.plan", &base.envelope)];
     for (element, missing) in [
         ("text \"Updated\"", None),
+        (
+            r#"text "123" -exact-content-transition="numeric""#,
+            Some("archive.numerals"),
+        ),
+        (
+            r#"text "Title" -exact-max-text-size="large""#,
+            Some("archive.text-size-limit"),
+        ),
+        (
+            r#"text "Tint" accent-color="red" color="AccentColor""#,
+            Some("archive.accent-roles"),
+        ),
         ("input aria-label=\"Name\"", Some("node.TextInput")),
         (r#"text formatDate(count, 0, "month")"#, Some("dates")),
         (r#"text formatNumber(count, "file")"#, Some("file-sizes")),
@@ -784,18 +833,38 @@ fn an_account_build_checks_the_plan_inside_the_signed_envelope() {
         let next = compile(&candidate);
         let assets = [("evolution.json", STATE), ("origin.plan", &next.envelope)];
         let pair = signed(&f, &boot, &prior, &assets);
+        let both = |raw: &[u8]| {
+            [
+                check(&pair, Some(raw)),
+                source_check(
+                    raw,
+                    &boot,
+                    &[
+                        ("app.contract", candidate.as_bytes()),
+                        ("app.json", &manifest),
+                    ],
+                ),
+            ]
+        };
+        if missing == Some("archive.numerals") {
+            let mut old: serde_json::Value = serde_json::from_slice(&records[0]).unwrap();
+            old["links"].as_object_mut().unwrap().remove("readers");
+            for out in both(&serde_json::to_vec(&old).unwrap()) {
+                assert_eq!(out.result["ios_kinds"]["status"], "not checked", "{out:?}");
+                assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+                let why = &out.findings[0].message;
+                assert!(
+                    why.contains("not checked") && why.contains("archive.numerals"),
+                    "{why}"
+                );
+                assert!(!why.contains("kind-unlinked"), "{why}");
+            }
+        }
         for (any, raw) in [false, true].into_iter().zip(&records) {
-            let prepared = check(&pair, Some(raw));
-            let from_source = source_check(
-                raw,
-                &boot,
-                &[
-                    ("app.contract", candidate.as_bytes()),
-                    ("app.json", &manifest),
-                ],
-            );
-            for out in [prepared, from_source] {
-                if let Some(kind) = missing.filter(|kind| !any || *kind == "node.TextInput") {
+            for out in both(raw) {
+                if let Some(kind) =
+                    missing.filter(|kind| !any || !matches!(*kind, "dates" | "file-sizes"))
+                {
                     assert_eq!(out.verdict, Verdict::Findings, "{kind}: {out:?}");
                     assert!(out.findings[0].message.contains(kind), "{out:?}");
                 } else {
@@ -866,7 +935,10 @@ export async function label() { return String(cost() + (await fetch("https://api
     let (f, boot, mut record) = compiled_build(&base, app);
     let boot = boot.as_bytes();
     record.reads_script = true;
-    let cost = exact_library_build::direct::inspect(app).unwrap().functions[0].digest();
+    let cost = exact_library_build::direct::inspect(app, exact_library_build::Host::Ios)
+        .unwrap()
+        .functions[0]
+        .digest();
     let prior = [
         ("evolution.json", STATE),
         ("hello.plan", &base),
@@ -875,6 +947,22 @@ export async function label() { return String(cost() + (await fetch("https://api
     let native = source
         .replace("  resource title = label() as shape string\n", "")
         .replace("      text title\n", "");
+    let removed = source_check(
+        &serde_json::to_vec(&record).unwrap(),
+        boot,
+        &[
+            ("app.contract", native.as_bytes()),
+            ("app.rs", library),
+            ("app.ts", ts),
+        ],
+    );
+    assert!(
+        removed
+            .findings
+            .iter()
+            .any(|f| f.message.contains("app.ibc")),
+        "{removed:?}"
+    );
     for (contract, file, body) in [
         (source, "app.ts", ts.as_slice()),
         (&native, "app.ibc", &bytes),
@@ -931,4 +1019,96 @@ export async function label() { return String(cost() + (await fetch("https://api
             "{out:?}"
         );
     }
+}
+
+#[test]
+fn an_older_binary_names_the_picture_it_cannot_replace() {
+    let (f, bootstrap) = ios_fixture();
+    let plan = contract::compile("component App:\n  view:\n    image \".//assets/mark.png\"\n")
+        .unwrap()
+        .encode();
+    let prior = [("evolution.json", STATE), ("hello.plan", plan.as_slice())];
+    let next = [
+        prior[0],
+        prior[1],
+        ("assets/another.png", b"unrelated".as_slice()),
+        ("assets/mark.png", b"blue".as_slice()),
+    ];
+    let mut pair = signed(&f, &bootstrap, &prior, &next);
+    let (_, candidate) = pair
+        .files
+        .iter_mut()
+        .find(|(name, _)| name == "next/manifest.json")
+        .unwrap();
+    let mut manifest: exact_delivery::BundleManifest = serde_json::from_slice(candidate).unwrap();
+    manifest
+        .linked_capabilities
+        .insert("host.ios.v1.pictures".into());
+    *candidate = serde_json::to_vec(&manifest).unwrap();
+    let out = check(&pair, None);
+    let reason = &out.findings[0].message;
+    assert!(
+        reason.contains("assets/mark.png") && reason.contains("host.ios.v1.pictures"),
+        "{reason}"
+    );
+    assert!(!reason.contains("another.png"), "{reason}");
+}
+
+#[test]
+fn a_source_check_compares_pictures_with_the_archived_app() {
+    let (_, bootstrap) = ios_fixture();
+    let source = "component App:\n  view:\n    image \"assets/mark.png\" alt=\"Before\"\n";
+    let plan = contract::compile(source).unwrap().encode();
+    let raw = serde_json::to_vec(&release_record(&plan, &bootstrap, true)).unwrap();
+    let mark = include_bytes!("../../../apple/tool/tests/navigation/panes/assets/mark.png");
+    let updated = source.replace("Before", "After");
+    let check = |picture: &[u8]| {
+        source_check(
+            &raw,
+            &bootstrap,
+            &[
+                ("app.contract", updated.as_bytes()),
+                ("assets/mark.png", picture),
+                ("App.app/assets/mark.png", mark),
+                ("App.app/hello.plan", &plan),
+            ],
+        )
+    };
+    let out = check(mark);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let mut changed = *mark;
+    changed[0] ^= 1;
+    let out = check(&changed);
+    assert_ne!(out.verdict, Verdict::Pass);
+    let why = format!("{:?}", out.findings);
+    assert!(
+        why.contains("assets/mark.png") && why.contains("host.ios.v1.pictures"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_unread_plan_keeps_every_picture_reader_it_lists() {
+    let (f, bootstrap) = ios_fixture();
+    let prior = [("evolution.json", STATE), ("hello.plan", b"old".as_slice())];
+    let next = [
+        prior[0],
+        ("hello.plan", b"another format".as_slice()),
+        ("assets/mark.png", b"blue".as_slice()),
+    ];
+    let mut pair = signed(&f, &bootstrap, &prior, &next);
+    assert_eq!(check(&pair, None).verdict, Verdict::Pass);
+    let (_, candidate) = pair
+        .files
+        .iter_mut()
+        .find(|(name, _)| name == "next/manifest.json")
+        .unwrap();
+    let mut manifest: exact_delivery::BundleManifest = serde_json::from_slice(candidate).unwrap();
+    let reader = exact_delivery::prepare::IOS_PICTURES;
+    manifest.linked_capabilities.insert(reader.into());
+    *candidate = serde_json::to_vec(&manifest).unwrap();
+    let out = check(&pair, None);
+    assert_ne!(out.verdict, Verdict::Pass, "{out:?}");
+    assert!(out.findings[0].message.contains(reader), "{out:?}");
+    assert!(out.result["manifest_sha256"].is_null(), "{out:?}");
 }

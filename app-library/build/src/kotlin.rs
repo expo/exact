@@ -236,26 +236,15 @@ pub(crate) fn render_kotlin_generated(
     plans: &ContractPlans,
     is_jvm: bool,
 ) -> Result<(String, String, ir::AppIr), String> {
-    let kt_path = app.join(Language::Kotlin.file_name());
-    let text = fs::read_to_string(&kt_path).map_err(|e| format!("{}: {e}", kt_path.display()))?;
-    let mut decl = direct_kotlin::parse_kotlin_export_header(&text)?;
     let shapes = direct::contract_shapes(app)?;
     let target = if is_jvm {
         "aarch64-linux-android"
     } else {
         "wasm32-unknown-unknown"
     };
-    let cfg = kotlin_maven::load_kotlin_config(app, target)?;
-    let sources = collect_kotlin_sources(app, &kt_path, &cfg)?;
-    let mut combined = text;
-    for extra in sources.iter().skip(1) {
-        if let Ok(s) = fs::read_to_string(extra) {
-            combined.push('\n');
-            combined.push_str(&s);
-        }
-    }
-    direct_kotlin::detect_kotlin_stream_sources(&combined, &mut decl);
+    let (decl, combined) = kotlin_exports(app, target)?;
     let direct_surface = direct_kotlin::inspect_kotlin_direct(&combined, &decl, &shapes)?;
+    let decl = decl.for_entry(&crate::entry_path(app, Language::Kotlin));
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_kotlin::render_kotlin_types(&app_ir, is_jvm);
     let entry_src = if is_jvm {
@@ -263,19 +252,23 @@ pub(crate) fn render_kotlin_generated(
     } else {
         codegen_kotlin::render_kotlin_wasm_entry(&app_ir)
     };
-    Ok((types_src, entry_src, app_ir))
+    Ok((
+        crate::kotlin_scope::generated(app, types_src),
+        crate::kotlin_scope::generated(app, entry_src),
+        app_ir,
+    ))
 }
 
 pub(crate) fn render_used_kotlin_packages(
     app: &Path,
     plans: Option<&ContractPlans>,
 ) -> Result<Option<String>, String> {
-    let used = codegen_packages::used_packages(app, plans);
+    let used = codegen_packages::used_packages(app, crate::Language::Kotlin, plans);
     if used.is_empty() {
         return Ok(None);
     }
     let src = codegen_packages_kotlin::render_packages_kotlin(&used)?;
-    Ok(Some(src))
+    Ok(Some(crate::kotlin_scope::generated(app, src)))
 }
 
 /// Combined generated Kotlin source for cache-key stamping in `host_test.rs` and `web/`.
@@ -498,8 +491,55 @@ fn jar_provides_coroutines(jar: &Path) -> bool {
     fs::read(jar).is_ok_and(|bytes| bytes.windows(MARKER.len()).any(|w| w == MARKER))
 }
 
+fn write_android_dependencies(
+    path: &Path,
+    artifacts: &[kotlin_maven::StagedArtifact],
+) -> Result<(), String> {
+    if artifacts.is_empty() {
+        return Ok(());
+    }
+    let doc = serde_json::json!({ "version": 1, "artifacts": artifacts });
+    let text = serde_json::to_string_pretty(&doc)
+        .map_err(|e| format!("serialize kotlin-deps.json: {e}"))?;
+    write_changed(path, &(text + "\n"))?;
+    Ok(())
+}
+
+/// Local archives and the lock file that pins downloaded Android dependencies.
+pub fn android_dependency_inputs(app: &Path) -> Result<Vec<PathBuf>, String> {
+    let cfg = kotlin_maven::load_kotlin_config(app, "aarch64-linux-android")?;
+    let mut inputs = cfg.local_jars;
+    if !cfg.dependencies.is_empty() {
+        inputs.push(
+            app.canonicalize()
+                .map_err(|e| e.to_string())?
+                .join(kotlin_maven::LOCK_FILE),
+        );
+    }
+    Ok(inputs)
+}
+
+/// Resolve the APK inputs without compiling app.kt. The caller supplies a fresh
+/// directory so no app JAR from an earlier plan can reach the shrinker.
+pub fn stage_android_dependencies(
+    app: &Path,
+    stage: &Path,
+    work: &Path,
+    jar: &Path,
+    release: bool,
+) -> Result<(), String> {
+    let target = "aarch64-linux-android";
+    let cfg = kotlin_maven::load_kotlin_config(app, target)?;
+    if cfg.dependencies.is_empty() && cfg.local_jars.is_empty() {
+        return Ok(());
+    }
+    let deps = kotlin_maven::resolve_dependencies(app, work, jar, &cfg, target, release)?;
+    fs::create_dir_all(stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+    write_android_dependencies(&stage.join("kotlin-deps.json"), &deps.artifacts)
+}
+
 struct PreparedJvmInputs {
-    all_sources: Vec<PathBuf>,
+    all_sources: crate::kotlin_scope::Sources,
     compile_cp: String,
     extra_flags: Vec<String>,
     runtime_jars: Vec<PathBuf>,
@@ -614,7 +654,7 @@ fn prepare_kotlin_jvm_inputs(
         watch_set.insert(w);
     }
     Ok(PreparedJvmInputs {
-        all_sources,
+        all_sources: crate::kotlin_scope::sources(app, &work.join("kotlin"), &all_sources)?,
         compile_cp: cp_parts.join(CP_SEP),
         extra_flags,
         runtime_jars,
@@ -737,7 +777,7 @@ impl Package<'_> {
             None,
         )?;
         let check_jar = out_dir.join("check.jar");
-        let mut kt_sources = prepared.all_sources;
+        let mut kt_sources = prepared.all_sources.paths.clone();
         kt_sources.push(entry_kt);
         let extra_refs: Vec<&str> = prepared.extra_flags.iter().map(String::as_str).collect();
         run_kotlinc_jvm(
@@ -748,19 +788,30 @@ impl Package<'_> {
             &kt_sources,
             "check app.kt",
         )
+        .map_err(|e| prepared.all_sources.diagnostic(e))
     }
 
-    pub(crate) fn build_kotlin(&self, release: bool, source: &Path) -> Result<Built, String> {
+    pub(crate) fn build_kotlin(
+        &self,
+        release: bool,
+        source: &Path,
+        symbol: &str,
+    ) -> Result<Built, String> {
         if self.target.starts_with("wasm32") {
             return self.build_kotlin_wasm(release, source);
         }
         if crate::kotlin_native::uses_kotlin_native(self.target, self.crate_type) {
-            return self.build_kotlin_native(release, source);
+            return self.build_kotlin_native(release, source, symbol);
         }
-        self.build_kotlin_jvm(release, source)
+        self.build_kotlin_jvm(release, source, symbol)
     }
 
-    pub(super) fn build_kotlin_jvm(&self, release: bool, source: &Path) -> Result<Built, String> {
+    pub(super) fn build_kotlin_jvm(
+        &self,
+        release: bool,
+        source: &Path,
+        symbol: &str,
+    ) -> Result<Built, String> {
         let plans = self
             .plans
             .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
@@ -790,7 +841,7 @@ impl Package<'_> {
             None,
         )?;
         let app_jar = out_dir.join("app.jar");
-        let mut kt_sources = prepared.all_sources;
+        let mut kt_sources = prepared.all_sources.paths.clone();
         kt_sources.push(entry_kt);
         let extra_refs: Vec<&str> = prepared.extra_flags.iter().map(String::as_str).collect();
         run_kotlinc_jvm(
@@ -800,7 +851,8 @@ impl Package<'_> {
             &app_jar,
             &kt_sources,
             "compile app.kt",
-        )?;
+        )
+        .map_err(|e| prepared.all_sources.diagnostic(e))?;
 
         // Stage JARs, ProGuard rules, and AAR JNI `.so` files cleanly into `$work/kotlin/`
         // (clearing stale files from earlier builds so removed dependencies add zero bytes, P9).
@@ -850,58 +902,15 @@ impl Package<'_> {
                 }
             }
         }
-        if !prepared.artifacts.is_empty() {
-            let entries: Vec<serde_json::Value> = prepared
-                .artifacts
-                .iter()
-                .map(|a| {
-                    let jars: Vec<String> = a
-                        .jars
-                        .iter()
-                        .map(|j| {
-                            src_to_staged
-                                .get(j)
-                                .unwrap_or(j)
-                                .display()
-                                .to_string()
-                        })
-                        .collect();
-                    let jni_obj: serde_json::Map<String, serde_json::Value> = a
-                        .jni_libs
-                        .iter()
-                        .map(|(abi, list)| {
-                            (
-                                abi.clone(),
-                                serde_json::Value::Array(
-                                    list.iter()
-                                        .map(|p| serde_json::Value::String(p.display().to_string()))
-                                        .collect(),
-                                ),
-                            )
-                        })
-                        .collect();
-                    serde_json::json!({
-                        "coordinate": a.coordinate,
-                        "group": a.group,
-                        "artifact": a.artifact,
-                        "version": a.version,
-                        "packaging": a.packaging,
-                        "jars": jars,
-                        "manifest": a.manifest.as_ref().map(|p| p.display().to_string()),
-                        "res_dir": a.res_dir.as_ref().map(|p| p.display().to_string()),
-                        "assets_dir": a.assets_dir.as_ref().map(|p| p.display().to_string()),
-                        "services_dir": a.services_dir.as_ref().map(|p| p.display().to_string()),
-                        "proguard_files": a.proguard_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-                        "jni_libs": jni_obj,
-                    })
-                })
-                .collect();
-            let doc = serde_json::json!({ "version": 1, "artifacts": entries });
-            let text = serde_json::to_string_pretty(&doc)
-                .map_err(|e| format!("serialize kotlin-deps.json: {e}"))?
-                + "\n";
-            write_changed(&deps_manifest, &text)?;
+        let mut artifacts = prepared.artifacts;
+        for artifact in &mut artifacts {
+            for jar in &mut artifact.jars {
+                if let Some(staged) = src_to_staged.get(jar) {
+                    *jar = staged.clone();
+                }
+            }
         }
+        write_android_dependencies(&deps_manifest, &artifacts)?;
 
         let is_hostless_cdylib =
             self.crate_type == CrateType::Cdylib && !self.target.contains("android");
@@ -936,6 +945,7 @@ impl Package<'_> {
             &app_ir,
             hostless_jars.as_deref(),
             libjvm.as_deref(),
+            crate::kotlin_scope::namespace(self.app).as_deref(),
         );
         let entry_c = out_dir.join("exact_kotlin_entry.c");
         write_changed(&entry_c, &entry_c_src)?;
@@ -947,6 +957,7 @@ impl Package<'_> {
 
         let shim_o = out_dir.join("exact_kotlin_entry.o");
         let mut cc = Command::new(cc_bin);
+        cc.arg(format!("-Dexact_library_kotlin={symbol}"));
         cc.args([
             "-std=c11",
             "-fPIC",
@@ -1054,13 +1065,14 @@ impl Package<'_> {
         }
         let libs = lib_parts.join(CP_SEP);
         let mut compile = kotlinc_wasm(&tools, &libs, &app_klib_dir, "exact_app_code");
+        let scoped = crate::kotlin_scope::sources(self.app, &out_dir, &all_sources)?;
         compile
             .arg("-nopack")
             .args(&plugin_flags)
             .args(&cfg.flags)
-            .args(&all_sources)
+            .args(&scoped.paths)
             .arg(&entry_path);
-        run(compile, "compile app.kt")?;
+        run(compile, "compile app.kt").map_err(|e| scoped.diagnostic(e))?;
 
         // Link with standardized Wasm exception handling (supported in Chrome and WebKit).
         let mut link = kotlinc_wasm(&tools, &libs, &out_dir, "exact_app_code");
@@ -1357,7 +1369,7 @@ impl KotlinDevCompiler {
         dex_dir: &Path,
     ) -> Result<(PathBuf, Vec<PathBuf>), String> {
         let _lock = lock_work(&self.work)?;
-        let source = validated_kotlin_source(&app.join(Language::Kotlin.file_name()))?;
+        let source = validated_kotlin_source(&crate::entry_path(app, Language::Kotlin))?;
         let tools = find_kotlin_tools()?;
         let sdk_jar = ensure_exact_app_jar(&self.root, &self.work, &tools)?;
 
@@ -1396,7 +1408,7 @@ impl KotlinDevCompiler {
             parts.push(flag.clone());
         }
         parts.push(types_kt.display().to_string());
-        for s in &prepared.all_sources {
+        for s in &prepared.all_sources.paths {
             parts.push(s.display().to_string());
         }
         parts.push(entry_kt.display().to_string());
@@ -1414,7 +1426,7 @@ impl KotlinDevCompiler {
                 }
                 Ok((dex, prepared.watch_files))
             }
-            WorkerOutcome::CompileError(err) => Err(err),
+            WorkerOutcome::CompileError(err) => Err(prepared.all_sources.diagnostic(err)),
             WorkerOutcome::Crashed(err) => Err(format!("compile app.kt:\n{err}")),
         }
     }
@@ -1425,4 +1437,24 @@ impl Drop for KotlinDevCompiler {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+pub(crate) fn kotlin_exports(
+    app: &Path,
+    target: &str,
+) -> Result<(direct::ExportDecl, String), String> {
+    let kt_path = app.join(Language::Kotlin.file_name());
+    let text = fs::read_to_string(&kt_path).map_err(|e| format!("{}: {e}", kt_path.display()))?;
+    let mut decl = direct_kotlin::parse_kotlin_export_header(&text)?;
+    let cfg = kotlin_maven::load_kotlin_config(app, target)?;
+    let sources = collect_kotlin_sources(app, &kt_path, &cfg)?;
+    let mut combined = text;
+    for extra in sources.iter().skip(1) {
+        if let Ok(s) = fs::read_to_string(extra) {
+            combined.push('\n');
+            combined.push_str(&s);
+        }
+    }
+    direct_kotlin::detect_kotlin_stream_sources(&combined, &mut decl);
+    Ok((decl, combined))
 }

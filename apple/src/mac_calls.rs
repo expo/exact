@@ -238,7 +238,12 @@ pub(crate) mod actor;
 #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
 use crate::actor_sockets as sockets;
 
+#[cfg(exact_phone_revisions)]
+mod phone;
+
 enum Request {
+    #[cfg(exact_phone_revisions)]
+    Opened(mpsc::Sender<bool>),
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     Configure(url_session::Sender<Ticket>),
     #[cfg(exact_app_direct)]
@@ -270,6 +275,8 @@ enum Request {
 mod save;
 
 struct Worker {
+    #[cfg(exact_phone_revisions)]
+    opening: phone::Opening,
     #[cfg(any(test, exact_mac_save))]
     save: Option<Box<save::Save>>,
     #[cfg(exact_app_secrets)]
@@ -421,6 +428,11 @@ impl Worker {
                     #[cfg(feature = "data-actor")]
                     let mut wake_empty = true;
                     let answers = match request {
+                        #[cfg(exact_phone_revisions)]
+                        Request::Opened(done) => {
+                            let _ = done.send(!scripted || runtime.ibex.is_ok());
+                            continue;
+                        }
                         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
                         Request::Configure(sender) => {
                             #[cfg(feature = "data-actor")]
@@ -547,6 +559,8 @@ impl Worker {
             download: None,
             #[cfg(any(test, exact_mac_save))]
             save: None,
+            #[cfg(exact_phone_revisions)]
+            opening: Default::default(),
             waiting: 0,
             #[cfg(feature = "script-streams")]
             readers: Default::default(),
@@ -738,6 +752,8 @@ impl Worker {
     }
 
     fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
+        #[cfg(exact_phone_revisions)]
+        self.opening.begin(&self.requests);
         let (turns, hook) = (session.turns, session.settle);
         let _fenced = if const {
             Interim::FENCED_SENDS || cfg!(any(feature = "data-actor", exact_app_library))
@@ -869,15 +885,12 @@ impl Worker {
                 |s, _| turns.settle(s.engine.as_mut().unwrap(), hook),
                 actor::session_calls,
             )?;
-            if const { Interim::FENCED_SENDS || cfg!(exact_live_queries) } {
-                let loaded = session.engine()?;
-                _worker.check_batch(
-                    loaded,
-                    |s| &mut s.engine,
-                    |s, _| turns.settle(s, hook),
-                    &mut calls,
-                );
-            }
+            _worker.check_batch(
+                session.engine()?,
+                |s| &mut s.engine,
+                |s, _| turns.settle(s, hook),
+                &mut calls,
+            );
             Ok(calls)
         })
     }
@@ -1121,9 +1134,7 @@ pub unsafe fn exchange_origin_calls<T>(
             let mut next = next;
             next(state)?
         };
-        if Interim::FENCED_SENDS {
-            worker.check_batch(state, engine, settle, &mut calls);
-        }
+        worker.check_batch(state, engine, settle, &mut calls);
         Ok(calls)
     })
 }
@@ -1427,15 +1438,6 @@ pub unsafe extern "C" fn exact_mac_calls_close(raw: *mut c_void) {
         #[cfg(exact_app_library)]
         worker.libraries.clear_life_targets();
         drop(worker);
-    }
-}
-
-#[cfg(feature = "data-actor")]
-impl Drop for Worker {
-    fn drop(&mut self) {
-        self.scope.invalidate();
-        // Provider callbacks can still own senders after the window closes.
-        let _ = self.requests.send(Request::Close);
     }
 }
 

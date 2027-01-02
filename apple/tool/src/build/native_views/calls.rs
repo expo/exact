@@ -5,13 +5,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
-/// AppKit may exit as soon as the last session closes. All hooks share one deadline.
-pub const FINISH_MAC_STREAMS: &str = r#"@MainActor func finishMacStreams() {
-  NotificationCenter.default.post(
-    name: Notification.Name("ExactMacClosingStreams"), object: DispatchTime.now() + 1)
-}
-"#;
-
 pub const WORKER: &str = "\
 bool exact_mac_calls_transfer(void *, void *);\n\
 void *exact_ibex_local_bridge_create(void);\n\
@@ -52,6 +45,10 @@ pub fn ios_header(collection: bool) -> String {
 /// Bind the names that the host calls to the entries of a collection's archive.
 pub fn mac_collection(header: &mut String, swift: &mut String) {
     header.push_str(&session_calls!().replace("exact_app_modules_", "exact_origin_modules_"));
+    collection_aliases(swift);
+}
+
+pub(in crate::build) fn collection_aliases(swift: &mut String) {
     for op in ["take", "live", "issuer", "publish", "reply"] {
         writeln!(
             swift,

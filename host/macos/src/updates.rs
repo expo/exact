@@ -50,6 +50,15 @@ pub(crate) fn host_features(
                 .and_then(|binding| delivery::table_name("workspaceSave#", binding)),
         )
         .chain(worlds.flatten())
+        .chain(
+            selected
+                .header_origins
+                .iter()
+                .filter(|_| selected.archive_plan.origin_requests)
+                .map(|(name, origin)| {
+                    delivery::table_name("header#", &format!("{name} {origin}")).unwrap()
+                }),
+        )
         .collect()
 }
 
@@ -286,6 +295,21 @@ pub(super) fn emit_checks(
     header: &mut String,
     swift: &mut String,
 ) {
+    if delivery && selected.release_pictures {
+        swift.push_str(
+            r#"
+func macReleasePicture(_ name: String) -> (() throws -> (Data, CGFloat)?)? {
+  MainActor.assumeIsolated {
+    guard let app = NSApp.delegate as? ExactMacAppDelegate else { return nil }
+    return DeliveryHost.attached(to: app)?.pictureReader(name)
+  }
+}
+func releaseIcon(_: AnyObject, _ name: String) throws -> Data? {
+  try macReleasePicture(name)?()?.0
+}
+"#,
+        );
+    }
     let relaunch = delivery && selected.archive_plan.mac_relaunch;
     crate::links_window::emit_window_records(selected, relaunch, header, swift);
     if relaunch {
@@ -537,6 +561,38 @@ fn recorded_host(plan: &exact_plan::Plan, selected: &super::SelectedPlan, update
 }
 
 #[test]
+fn local_header_updates_require_the_installed_name_and_origin() {
+    let features = |name: &str, host: &str| {
+        let source = format!(
+            r#"source profile() -> string:
+  url "https://{host}/me"
+  header "Authorization" "Bearer {{secret:{name}}}"
+component App:
+  resource me = profile() as shape string else empty()
+  view:
+    text me
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let config = crate::MacosAppConfig::defaults_for("Rooms");
+        let mut selected = crate::select::select_for_plan(&plan, &config, true);
+        selected.archive_plan.origin_requests = true;
+        host_features(&selected, &plan)
+            .into_iter()
+            .collect::<Names>()
+    };
+    let installed = features("chat.session", "chat.example.com");
+    assert_eq!(installed, features("chat.session", "Chat.Example.com:443"));
+    for (name, host) in [
+        ("other", "chat.example.com"),
+        ("chat.session", "other.example.com"),
+    ] {
+        assert!(!features(name, host).is_subset(&installed));
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn seeded_mac_updates_keep_compiled_app_code_digest() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
@@ -563,9 +619,14 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
     write("app.contract", contract_v1);
     let plan_v1 = contract::compile_path(&app.join("app.contract")).unwrap();
     let manifest_v1: serde_json::Value = serde_json::from_str(manifest_text).unwrap();
-    let digest_v1 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v1, &manifest_v1)
-        .unwrap()
-        .expect("app.rs digest");
+    let digest_v1 = exact_apple_tool::build::app_code::delivery_digest(
+        app,
+        exact_apple_tool::build::app_code::Host::Macos,
+        &plan_v1,
+        &manifest_v1,
+    )
+    .unwrap()
+    .expect("app.rs digest");
     let record = |plan: &exact_plan::Plan, digest: Option<&str>| -> Names {
         let mut fixture = signed::Fixture::new();
         fixture.root.expires_at = u64::from(u32::MAX);
@@ -610,9 +671,14 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
     );
     write("app.contract", &contract_v1.replace("Label v1", "Label v2"));
     let plan_v2 = contract::compile_path(&app.join("app.contract")).unwrap();
-    let digest_v2 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v2, &manifest_v1)
-        .unwrap()
-        .expect("app.rs digest");
+    let digest_v2 = exact_apple_tool::build::app_code::delivery_digest(
+        app,
+        exact_apple_tool::build::app_code::Host::Macos,
+        &plan_v2,
+        &manifest_v1,
+    )
+    .unwrap()
+    .expect("app.rs digest");
     assert_eq!(digest_v1, digest_v2);
     assert_eq!(
         stage(&installed, record(&plan_v2, Some(&digest_v2))),
@@ -624,9 +690,14 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
         "app.rs",
         "use exact_app::Error;\nexact_app::export!(App: greet);\n#[derive(Default)]\nstruct App;\nimpl App { async fn greet(&self) -> Result<String, Error> { Ok(\"v2\".into()) } }\n",
     );
-    let digest_v3 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v2, &manifest_v1)
-        .unwrap()
-        .expect("app.rs digest");
+    let digest_v3 = exact_apple_tool::build::app_code::delivery_digest(
+        app,
+        exact_apple_tool::build::app_code::Host::Macos,
+        &plan_v2,
+        &manifest_v1,
+    )
+    .unwrap()
+    .expect("app.rs digest");
     assert_ne!(digest_v1, digest_v3);
     let refused = stage(&installed, record(&plan_v2, Some(&digest_v3)));
     assert!(

@@ -610,8 +610,8 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     // before touching declarations, the plan, or any bundle output (LLP 1207 D3).
     let dir = parent(Path::new(input));
     let module = dir.join("app.ts");
-    let has_module = module.exists();
     let source_map = map.as_ref().expect("build captures its source map");
+    let has_module = module.exists() && !source_map.omits_script(&plan);
     if let Some(host @ ("ios" | "macos" | "android")) = target {
         source_map.select_native_scroll_views(&mut plan, host, |_, _| ());
     }
@@ -625,9 +625,10 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
             return report_all(session, &[refusal], &warnings, json, 1);
         }
     };
-    let app_code_sources = if target == Some("android") && exact_library_build::file(dir).is_some()
+    let app_code_sources = if target == Some("android")
+        && exact_library_build::file(dir, exact_library_build::Host::Android).is_some()
     {
-        match exact_library_build::sources(dir) {
+        match exact_library_build::sources(dir, exact_library_build::Host::Android) {
             Ok(names) => names,
             Err(message) => {
                 return report(&error("contract-app-code", message, Some(input)), json, 1)

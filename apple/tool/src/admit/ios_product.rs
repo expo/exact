@@ -384,7 +384,7 @@ pub fn check_ios_bundles(
         });
     }
     let mut advice = PurposeAdvice {
-        unused: if exact_library_build::file(app_dir).is_some() {
+        unused: if exact_library_build::file(app_dir, exact_library_build::Host::Ios).is_some() {
             Vec::new()
         } else {
             manifest.json["apple"]["permissions"]
@@ -479,7 +479,8 @@ pub fn check_ios_bundles(
         || !requests.uses.is_empty()
         || manifest.json.get("protocol_handlers").is_some()
         || manifest.json["share_target"]["claim"] == "acknowledged"
-        || (is_origin && links_incoming_calls(plan))
+        || (is_origin
+            && (links_incoming_calls(plan) || !account && local::calls(plan).any(|row| row.live)))
         || (!is_origin
             && (link::plan_uses_native_views(plan)
                 || local::has_calls(plan)

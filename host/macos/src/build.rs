@@ -410,7 +410,7 @@ fn compile_presentation(
                 "macos",
                 &plan,
                 &actor,
-                &app_code::sources(app_dir)?,
+                &app_code::sources(app_dir, exact_apple_tool::build::app_code::Host::Macos)?,
                 provider.ibc.as_deref(),
             )
             .map_err(BuildError::Admission)?;
@@ -631,10 +631,11 @@ fn select_session(
     release: bool,
     dir: &Path,
     manifest: &serde_json::Value,
-) -> SelectedPlan {
+) -> Result<SelectedPlan, String> {
     let services = config
         .app_code
-        .then(|| app_code::services_need(dir, manifest))
+        .then(|| app_code::services_for_plan(dir, manifest, &app.plan, macos_target_triple()))
+        .transpose()?
         .unwrap_or_default();
     // The display callback and refresh handler both enter Session directly.
     // A list worker owns a different session type on its engine thread.
@@ -643,7 +644,7 @@ fn select_session(
     }
     let mut selected = app.select(config, release);
     selected.archive_plan.app_services = services;
-    selected
+    Ok(selected)
 }
 
 pub(crate) fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
@@ -747,7 +748,7 @@ fn build_compiled(
         options.release,
         app_dir,
         &manifest.json,
-    );
+    )?;
     let live = queries.is_some();
     if live {
         reject_if!(use_pack => BuildError::Admission(exact_apple_tool::build::queries::MAC_STANDALONE.into()));
@@ -946,7 +947,11 @@ fn build_compiled(
         preview_links(&mut links_swift, &selected);
     }
     if delivery_json.is_some() && selected.origin && ibex {
-        links_swift += &app_code::delivery_sources(selected.archive_plan.app_code, app_dir)?;
+        links_swift += &app_code::delivery_sources(
+            selected.archive_plan.app_code,
+            app_dir,
+            app_code::Host::Macos,
+        )?;
     }
     links_h.push_str(&delivery_header);
     widgets::app_links(packages, widget_group.as_deref(), &mut links_swift);
@@ -1215,7 +1220,12 @@ fn build_compiled(
         false => delivery::NO_VECTORS.to_vec(),
     };
     let app_code_digest = if selected.archive_plan.app_code {
-        app_code::delivery_digest(app_dir, plan, &manifest.json)?
+        app_code::delivery_digest(
+            app_dir,
+            exact_apple_tool::build::app_code::Host::Macos,
+            plan,
+            &manifest.json,
+        )?
     } else {
         None
     };
@@ -1237,7 +1247,7 @@ fn build_compiled(
     )?;
     apple_tool!("write Mac update manifest" =>
         delivery::record(&resources_dir, delivery_json.as_deref(), plan_name,
-            bytes, ibc.as_deref(), None));
+            bytes, ibc.as_deref(), None, is_update.then_some(plan)));
     if signed {
         let child = declared_helper.map(|path| contents_dir.join(path));
         signer.sign(

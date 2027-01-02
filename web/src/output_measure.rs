@@ -32,24 +32,32 @@ pub(crate) fn measure_brotli_parallel(
     Ok((sizes.collect::<Result<_, _>>()?, total_bytes))
 }
 
-/// The concurrency budget of a web check, shared by every admission attempt.
+/// The concurrency budget and the listener of a web check, shared by every admission attempt.
 #[derive(Clone, Default)]
 pub struct CheckJobs {
     pub limit: Option<std::num::NonZeroUsize>,
+    /// Hears the findings as the check comes to them.
+    pub listen: Option<crate::Listen>,
+    /// Report progress for this check even when the caller shares a process with other checks.
+    pub progress: bool,
     #[cfg(feature = "worker-counts")]
     pub counts: Option<std::sync::Arc<std::sync::Mutex<Vec<(&'static str, usize)>>>>,
 }
 
 impl crate::census::Census {
+    pub(crate) fn large_plan(&self, nodes: usize) -> bool {
+        let large = nodes > crate::build_prepare::LARGE_PLAN;
+        #[cfg(test)]
+        let large = large || self.publication_work.large_plan;
+        large
+    }
+
     pub(crate) fn projection_workers(&self, nodes: usize) -> usize {
         let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         #[cfg(test)]
         let available = self.publication_work.available_threads.unwrap_or(available);
-        let large = nodes > crate::build_prepare::LARGE_PLAN;
-        #[cfg(test)]
-        let large = large || self.publication_work.large_plan;
         let workers = self.jobs.workers(available);
-        if large {
+        if self.large_plan(nodes) {
             workers.min(2)
         } else {
             workers

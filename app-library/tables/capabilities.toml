@@ -2458,7 +2458,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 [[capability]]
 id = "files"
 name = "App folders, picked files, assets, and watch"
-summary = "Discover app folders, open user-picked files across launches, read bundled assets, run blocking I/O off the turn thread, watch paths for changes, and use OPFS private storage on the web."
+summary = "Discover app folders and module data under modules/<slug> for local packages or modules/@exact/<slug> for installed packages, open user-picked files across launches, read bundled assets, run blocking I/O off the turn thread, watch paths for changes, and use OPFS private storage on the web."
 grant = "none"
 suite = true
 
@@ -2790,8 +2790,8 @@ name = "HTTP/1.1 full-duplex on native hosts"
 reason = "Native hosts support full-duplex request and response streaming on HTTP/2 and HTTP/1.1 servers that answer while reading; HTTP/1.1 streaming uploads with unknown length use chunked transfer encoding."
 
 [[capability.limit]]
-name = "OPFS paths on the web"
-reason = "File uploads and downloads on the web read and write OPFS private files directly rather than native filesystem paths."
+name = "Browser file access"
+reason = "Downloads write private OPFS files. Uploads read relative OPFS paths, picked files or live blob URLs."
 
 [capability.cells.ts]
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
@@ -2903,8 +2903,8 @@ name = "Background uploads are at-least-once"
 reason = "If the process or device stops after the server received a background upload and before the host records the reply, the system daemon or journal may send the upload again; attach an Idempotency-Key header to make background uploads safe to retry."
 
 [[capability.limit]]
-name = "Refused on the web"
-reason = "Browsers terminate page fetch transfers when a tab closes; background transfers are refused on the web."
+name = "Page lifetime on the web"
+reason = "Upload transfers wait for the reply and keep records only for the page session. The browser can stop fetch when the tab closes. Background downloads require a native host."
 
 [capability.cells.ts]
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
@@ -2922,7 +2922,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2932,7 +2932,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2942,7 +2942,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2952,7 +2952,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2962,7 +2962,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
@@ -2972,7 +2972,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2982,7 +2982,7 @@ macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2992,7 +2992,7 @@ macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 
@@ -3621,7 +3621,7 @@ windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskS
 [[capability]]
 id = "modules"
 name = "Modules and Rust query crates"
-summary = "Combine app code with native modules, rust.module.package query crates, host.macos.store, and web modules app-sources."
+summary = "Build a declared provider beside the app library. Each provider has its own state, entry and dependencies."
 grant = "none"
 suite = false
 
@@ -3640,7 +3640,7 @@ linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::app_rs_comb
 windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::seeded_app_ts_calls_a_module_that_carries_bytes"] }
 
 [capability.cells.rust]
-hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_compiled_app_code_features_direct_caching_and_refusals"] }
+hostless = { status = "works", tests = ["contract/cli/tests/it/modules/compiled.rs::two_rust_providers_link_beside_the_apps_own_library", "cli/tests/app_code_suite.rs::hostless_compiled_app_code_features_direct_caching_and_refusals"] }
 macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::macos_builds_and_runs_app_rs_with_collections_data_actor_delivery_and_store", "host/macos/src/calls_tests.rs::app_rs_combines_with_store_and_delivery_and_refuses_store_overlap"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::check_ios_allows_combined_features_and_checks_source_ownership"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
@@ -4023,6 +4023,107 @@ linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotl
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 
 [[capability]]
+id = "process"
+name = "Start a desktop process"
+summary = "Start a child with the native language’s process API and wait off the turn thread. The Rust platform program in app-library/suite/platform checks its exit status."
+grant = "none"
+suite = false
+
+[[capability.limit]]
+name = "Process authority"
+reason = "Native code has the app’s OS permissions. The installed process module checks process.run before starting a command for a Contract caller. A browser page cannot launch a desktop program."
+
+[capability.cells.ts]
+hostless = { status = "refused", sentence = "The script runtime has no native process API. Use the process module on desktop." }
+macos = { status = "refused", sentence = "The script runtime has no native process API. Use the process module on desktop." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "refused", sentence = "The script runtime has no native process API. Use the process module on desktop." }
+windows = { status = "refused", sentence = "The script runtime has no native process API. Use the process module on desktop." }
+
+[capability.cells.rust]
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
+macos = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
+windows = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
+
+[capability.cells.c]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.kotlin]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[[capability]]
 id = "platform"
 name = "Platform handles on the main thread"
 summary = "Run a closure on the host main thread with borrowed OS handles (Activity/Application/JavaVM on Android, UIWindowScene/UIWindow/UIViewController on iOS, NSWindow on macOS, HWND on Windows, GtkWindow on Linux)."
@@ -4130,7 +4231,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 [[capability]]
 id = "streams"
 name = "Streams to a screen"
-summary = "Answer a Contract resource as a latest-value or every-value stream from any thread, delivering tables without copying and bytes by borrowed handle into base64 string resources."
+summary = "Answer a Contract resource from any thread using latest-value coalescing, lossless delivery, or a bounded queue in Rust, Swift or Kotlin that drops the oldest pending sample, delivering tables without copying and bytes by borrowed handle into base64 string resources."
 grant = "none"
 suite = true
 
@@ -4209,7 +4310,7 @@ linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_sessio
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_step5c_app_rs_and_app_c"] }
 
 [capability.cells.swift]
-hostless = { status = "works" }
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::recent_provider_retains_newest_sample"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
@@ -4219,7 +4320,7 @@ linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotl
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
-hostless = { status = "works" }
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::recent_provider_retains_newest_sample"] }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }

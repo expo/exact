@@ -24,6 +24,9 @@ impl Window {
         };
         Window {
             pitch: guess.pitch,
+            height_field: self
+                .height_field
+                .filter(|&field| other.height_field == Some(field)),
             estimate: guess.estimate,
             measured: guess.measured,
             short: self.short && other.short,
@@ -130,6 +133,11 @@ fn admit_fills(
         .iter()
         .map(|(_, region)| admit(plan, id, node, region))
         .collect::<Option<Vec<_>>>()?;
+    // Lowering shares a list only for calls whose sections have the same space between them.
+    let sections = |w: &Window| (w.section_spacing, w.section_gap.is_some());
+    if own.windows(2).any(|w| sections(&w[0]) != sections(&w[1])) {
+        return None;
+    }
     let window = own.iter().copied().reduce(|all, own| all.over(&own))?;
     if window.short {
         return None;

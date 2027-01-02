@@ -346,6 +346,8 @@ nearby = ["providers"]
 # Open the app at login, and follow that setting.
 login-item = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
+# Transitions, animations, transforms and gestures in the program of an app with packages.
+package-motion = ["providers"]
 providers = ["desktop", "provider-images", "dep:exact-fs", "dep:qrcodegen"]
 provider-images = ["services", "exact-linux-api/providers"]
 # Run an app's native modules for a window on any system (LLP 1271.008).
@@ -380,7 +382,9 @@ transfers = ["rustix/process", "dep:tempfile", "dep:scraper", "commands", "exact
 reader = ["desktop", "web-links", "exact-linux-api/reader", "exact-core-engine/document-reader", "dep:tempfile", "dep:libloading"]
 # Canvases that the app's own Rust types draw, from the library that the build puts beside the
 # app (LLP 1009). It adds no dependency, so the lock files of the provider SDK stay as they are.
-surfaces = ["desktop", "exact-linux-api/surfaces"]
+surfaces = ["desktop", "exact-linux-api/surfaces", "motion-answer"]
+# `loadModel` and `unloadModel` for the games among those canvases. It links a client for the downloads.
+surface-models = ["surfaces", "world-models", "http-tls", "exact-linux-api/surface-models"]
 # The videos of the app's own files and of web addresses, which GStreamer decodes (LLP 1042).
 videos = ["desktop", "exact-core-engine/gtk-video", "exact-engine-origin?/gtk-video", "exact-linux-api/videos", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 # What each turn asks of a player of declared sounds, for a host that brings its own (LLP 1096 D13).

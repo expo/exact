@@ -1,4 +1,6 @@
 mod actor;
+mod gated;
+mod guide;
 mod notebook;
 mod packages;
 mod presenter;
@@ -6,6 +8,7 @@ mod programs;
 mod ranges;
 mod refresh;
 mod reminders;
+mod scroll_boxes;
 mod sounds;
 mod videos;
 
@@ -1254,7 +1257,7 @@ fn seeded_only_a_package_with_a_photo_recommends_its_decoders() {
 #[test]
 fn seeded_the_debian_package_has_the_rust_providers() {
     let made = tempfile::tempdir().unwrap();
-    let library = "exact_module_meter.so";
+    let library = exact_linux_api::app_code::FILE;
     let worker = exact_linux_api::live::FILE;
     for file in ["app", "app.exact", library, worker] {
         std::fs::write(made.path().join(file), file).unwrap();
@@ -1265,7 +1268,10 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         dev: false,
         world: None,
         surfaces: None,
-        app_code: None,
+        app_code: Some(exact_linux_api::app_code::AppCode::new(
+            false,
+            vec!["local/meter.read".into()],
+        )),
         streams: String::new(),
         data_actor: Vec::new(),
         drag_reads: String::new(),
@@ -1299,4 +1305,74 @@ fn seeded_the_debian_package_has_the_rust_providers() {
     let mut lines = list.lines();
     let worker = lines.find(|line| line.ends_with(&format!("/example.meter/{worker}")));
     assert!(worker.unwrap().starts_with("-rwxr-xr-x"), "{list}");
+}
+
+#[test]
+fn desktop_bundles_only_the_sources_of_its_platform() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |name, text: &str| std::fs::write(root.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.gate","name":"Gate"}}"#,
+    );
+    let app = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    main:
+      if page.platform == "ios":
+        Phone()
+      text "hi"
+component Phone:
+  resource label = phone() as shape string
+  view:
+    text label
+"#;
+    write("app.contract", app);
+    let phone = "export function phone() { return 'phone only'; }";
+    write("app.ts", phone);
+    let build = || super::compile(root, false, None);
+    let (linux, plan, _) = build().unwrap();
+    assert!(linux.payload.is_none());
+    assert!(!exact_core_plan::has_app_sources(&plan));
+    let windows = super::super::windows::compile(root, false).unwrap();
+    assert!(windows.app.module.is_empty());
+    if let Err(error) = exact_js_ts_build::Tools::resolve() {
+        eprintln!("Skipping mixed bundle checks without TypeScript tools: {error:?}");
+        return;
+    }
+    write(
+        "app.contract",
+        &app.replace(
+            "  resource page",
+            "  resource title = shared() as shape string\n  resource page",
+        )
+        .replace("text \"hi\"", "text title"),
+    );
+    let both = format!("{phone}\nexport function shared() {{ return 'everywhere'; }}");
+    write("app.ts", &both);
+    let (linux, plan, _) = build().unwrap();
+    assert_eq!(exact_core_plan::app_sources(&plan), ["shared"]);
+    let Some(super::api::Payload::Script(module)) = linux.payload else {
+        panic!("missing Linux script")
+    };
+    let windows = super::super::windows::compile(root, false).unwrap();
+    let contract::PortCompiled::Ordinary(phone_plan, _) =
+        contract::compile_path_ported_for_target(&root.join("app.contract"), "ios").unwrap()
+    else {
+        panic!("unexpected collection")
+    };
+    assert!(exact_core_plan::app_sources(&phone_plan).contains(&"phone".to_owned()));
+    for bytes in [module, windows.app.module] {
+        use super::api::script::IbexAppCarrier;
+        IbexAppCarrier::verify_plan_exports(&plan, &bytes).unwrap();
+        let error = IbexAppCarrier::verify_plan_exports(&phone_plan, &bytes).unwrap_err();
+        assert!(error.contains("phone"), "{error}");
+    }
+    write(
+        "app.ts",
+        &format!("{both}\nexport function stray() {{ return 1; }}"),
+    );
+    assert!(build().err().unwrap().contains("stray"));
 }

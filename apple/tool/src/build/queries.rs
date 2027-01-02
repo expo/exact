@@ -13,7 +13,9 @@ pub const IOS_STANDALONE: &str = "Live queries from rust.module.package need a s
 /// A drawing-only crate (`export_draw!` without `export!`) beside compiled app code draws its
 /// canvas without answering data queries.
 pub fn package<'a>(app: &Path, manifest: &'a contract::Manifest) -> Option<&'a str> {
-    if app_code::file(app).is_some() && app_code::drawing_only_module(app) {
+    if app_code::file(app, exact_library_build::Host::Ios).is_some()
+        && app_code::drawing_only_module(app)
+    {
         return None;
     }
     let package = manifest.json.pointer("/rust/module/package")?.as_str()?;
@@ -183,7 +185,7 @@ mod tests {
         file("logic/Cargo.toml", "[package]\nname = \"keeps-logic\"\n[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\nkeeps-data = { path = \"../data\" }\nexact-logic-abi = { path = \"../../sdk/logic/abi\" }\n");
         file(
             "logic/src/lib.rs",
-            "exact_logic_abi::export!(keeps_data::Account, keeps_data::Account);",
+            "exact_logic_abi::export!(keeps_data::Account, keeps_data::Account);\nexact_logic_abi::export_draw!(keeps_data::Account);",
         );
         file("data/Cargo.toml", "[package]\nname = \"keeps-data\"\n[dependencies]\nexact-data-seam = { path = \"../../sdk/data/seam\" }\n");
         let _plan = contract::compile_path(&app.join("app.contract")).unwrap();
@@ -238,7 +240,7 @@ class AppWorker {
   class Wake {}
   let wake = Wake()
   let raw = 0
-  @MainActor init?(owner: SessionView, plan: UnsafeBufferPointer<UInt8>, ibc: Data) {
+  @MainActor init?(owner: SessionView, app: UnsafeMutableRawPointer?, plan: UnsafeBufferPointer<UInt8>, ibc: Data) {
     if owner.session == 1 { return nil }
   }
   @MainActor func scheduleStreamFrame(_ flush: @escaping @MainActor () -> Bool) {}

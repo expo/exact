@@ -59,10 +59,10 @@ exact-scene = { path = "../../scene" }
 [target.'cfg(any(target_os = "android", exact_app_library))'.dependencies]
 libc = { version = "0.2", default-features = false }
 
-[target.'cfg(all(exact_app_library, not(exact_app_http)))'.dependencies]
+[target.'cfg(all(exact_app_library, any(not(exact_app_http), exact_no_library_http)))'.dependencies]
 exact-library-session = { path = "../../app-library/session" }
 
-[target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
+[target.'cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["http"] }
 
 [target.'cfg(exact_actor_sockets)'.dependencies]
@@ -131,6 +131,7 @@ exact-svg-parse = { path = "../../svg-parse" }
 [target.'cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))'.dependencies]
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-engine-origin = { path = "../../engine/origin" }
+exact-origin-home = { path = "../../engine/origin-home" }
 exact-origin-start = { path = "../../engine/origin-start" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
@@ -372,6 +373,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_actor_sockets)',
   'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
+  'cfg(exact_no_library_http)',
   'cfg(exact_app_upload)',
   'cfg(exact_app_download)',
   'cfg(exact_event_streams)',

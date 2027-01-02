@@ -84,8 +84,7 @@ impl Parser<'_> {
             self.bump();
             loop {
                 let refreshed = self.ident()?;
-                self.not_of_a_store(&refreshed.0, "refreshes")?;
-                refreshes.push(refreshed);
+                refreshes.push(self.refreshed_resource(refreshed)?);
                 if !self.eat_punct(",") {
                     break;
                 }
@@ -532,7 +531,7 @@ impl Parser<'_> {
         let no = self.expr()?;
         let span = condition.span();
         self.built(depth.max(self.last), span)?;
-        let mut next = Expr::Ternary(Box::new(condition), Box::new(yes), Box::new(no), span);
+        let mut next = Expr::choice(condition, yes, no, span);
         self.record_expression(start, &mut next);
         self.finish(mark, crate::cst::SyntaxKind::TernaryExpr);
         self.newline()?;

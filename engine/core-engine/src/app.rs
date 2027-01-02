@@ -1013,6 +1013,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         current == 0 || current == saved
     }
 
+    /// A local collection seals HTTP headers without opening an account partition.
+    #[cfg(not(exact_core_product))]
+    pub fn use_local_header_seal(&mut self) {
+        #[cfg(exact_restoration_state)]
+        if self.plan.has_restoration_state() {
+            self.kept
+                .get_or_insert_with(Default::default)
+                .local_header_seal = true;
+        }
+    }
+
     /// What a window record must match besides its epoch. `None` while no account is known.
     #[cfg(exact_restoration_state)]
     fn window_scope(&self) -> Result<Option<String>, String> {
@@ -1028,7 +1039,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         });
         if let Some(key) = account {
             exact_plan_observe::quote_json(key, &mut scope);
-        } else if session.account_seal().is_some()
+        } else if (session.account_seal().is_some()
+            && !self
+                .kept
+                .as_ref()
+                .is_some_and(|store| store.local_header_seal))
             || (self.plan.sources.iter())
                 .any(|r| exact_plan::is_account_source(self.plan.str(r.name)))
         {
@@ -1060,8 +1075,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Err("window state does not apply to this launch".into());
         }
         if let Some(scope) = self.window_scope()? {
-            let values = record.strip_prefix(&scope);
-            let writes = values.and_then(|text| self.read_window_values(text));
+            let writes = self.read_window_values(&scope, record);
             return Ok((writes.ok_or("invalid window state or stale schema")?, None));
         }
         Ok((Vec::new(), Some(record)))
@@ -1110,7 +1124,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let scope = self.window_scope().ok().flatten();
             let restored = waiting
                 .zip(scope)
-                .and_then(|(record, scope)| self.read_window_values(record.strip_prefix(&scope)?));
+                .and_then(|(record, scope)| self.read_window_values(&scope, &record));
             // A state that the record leaves out must not keep the value from before the sign-in.
             for (id, value) in restored.into_iter().flatten() {
                 writes.retain(|(slot, _)| *slot != id);
@@ -1144,25 +1158,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(text)
     }
 
+    /// The values of a record with the routes and account of `scope`. If its root states differ,
+    /// each value returns to the state that still has its name and accepts it.
     #[cfg(exact_restoration_state)]
-    fn read_window_values(&self, text: &str) -> Option<WindowWrites> {
-        let mut lines = text.split_terminator('\n');
-        let mut writes = Vec::new();
-        for row in &self.plan.restoration_state {
-            let slot = self.plan.slot(row.slot);
-            let line = lines.next()?;
-            if line.is_empty() {
-                continue;
-            }
-            let value = line
-                .strip_prefix(self.plan.str(slot.name))?
-                .strip_prefix('=')?;
-            writes.push((
-                row.slot,
-                exact_plan_observe::restore(&self.plan, slot.ty, value.as_bytes())?,
-            ));
+    fn read_window_values(&self, scope: &str, record: &str) -> Option<WindowWrites> {
+        let (saved, text) = record.split_once('\n')?;
+        let (routes, rest) = saved.split_once(' ')?;
+        let (schema, account) = rest.split_once(' ')?;
+        let (expected_routes, rest) = scope.strip_suffix('\n')?.split_once(' ')?;
+        let (expected_schema, expected_account) = rest.split_once(' ')?;
+        if routes != expected_routes
+            || account != expected_account
+            || schema.len() != expected_schema.len()
+            || !schema.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
         }
-        lines.next().is_none().then_some(writes)
+        let states = self.plan.restoration_state.iter();
+        let slots: Vec<_> = states.map(|row| row.slot).collect();
+        let same_states = schema == expected_schema;
+        exact_plan_observe::restore_window_values(&self.plan, &slots, text, same_states)
     }
 
     #[cfg(exact_restoration_state)]
@@ -1225,8 +1240,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let text = format!("EXWS1 {} {record}", self.window.seen_auth_epoch);
             if text.len() > exact_plan::WINDOW_STATE_LIMIT {
                 #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
-                eprintln!("Exact could not save the window because its state exceeds 16 KiB.");
-                return None;
+                eprintln!("Exact omitted the window state because it exceeds 16 KiB.");
+                return self.route_snapshot();
             }
             let mut bytes = text.into_bytes();
             bytes.push(0);

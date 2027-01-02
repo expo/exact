@@ -15,6 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Language-neutral description of an app's Contract interface for one compiled library.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppIr {
+    pub process_programs: Option<Vec<String>>,
+    pub app_id: Option<String>,
+    pub screenshot_reads: Option<String>,
     /// Declared string-vocabulary enums in Contract declaration order.
     pub string_enums: Vec<StringEnumIr>,
     /// Declared Contract records reachable on any host, in deterministic Contract-name order.
@@ -167,14 +170,14 @@ pub struct SourceParamIr {
     pub kind: SourceParamKind,
 }
 
-/// Mode of a Contract stream handler detected in `app.rs` (`Stream<T>` vs `EveryStream<T>`).
+/// Delivery mode of a typed stream (`Stream<T>` vs `EveryStream<T>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamMode {
     Latest,
     Every,
 }
 
-/// Stream metadata for an exported source whose Rust method takes a trailing `Stream<T, Mode>`.
+/// A sender carries the Contract result type unless it sends bytes encoded as a string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamSourceIr {
     pub mode: StreamMode,
@@ -196,8 +199,9 @@ pub struct SourceIr {
     pub ret: Option<TypeRef>,
     /// Present when the return type is a list of flat Contract records (`Table<R>`).
     pub ret_table: Option<TableIr>,
-    /// Present when the Rust handler accepts a trailing `Stream<T>` / `EveryStream<T>`.
+    /// Present when the handler accepts a trailing `Stream<T>` / `EveryStream<T>`.
     pub stream: Option<StreamSourceIr>,
+    pub provider: Option<crate::codegen::ProviderSource>,
     pub scalar_count: usize,
     pub table_count: usize,
 }
@@ -240,6 +244,7 @@ pub enum DirectReturnIr {
 /// One exported synchronous direct function (`exact:app`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectFnIr {
+    pub export: String,
     pub name: String,
     pub digest: String,
     pub params: Vec<DirectParamIr>,
@@ -255,6 +260,31 @@ pub struct PackageIr {
     pub source: String,
     pub params: Vec<TypeRef>,
     pub ret: TypeRef,
+}
+
+fn local_name(name: &str) -> &str {
+    if name.starts_with("local/") || name.starts_with("@exact/") {
+        return name.rsplit_once('.').map_or(name, |(_, method)| method);
+    }
+    name
+}
+
+impl SourceIr {
+    /// Low-level bindings open their own streams. The carrier takes the policy
+    /// from the declaration, even when the library calls a different opener.
+    pub(crate) fn stream_policy(&self) -> String {
+        use crate::codegen::ProviderSource;
+        match self.provider {
+            Some(ProviderSource::Latest) => "latest".into(),
+            Some(ProviderSource::Lossless(n)) => format!("every/{n}"),
+            Some(ProviderSource::Recent(n)) => format!("recent/{n}"),
+            _ => String::new(),
+        }
+    }
+
+    pub fn method(&self) -> &str {
+        local_name(&self.name)
+    }
 }
 
 fn is_binding_name(name: &str) -> bool {
@@ -285,12 +315,20 @@ pub fn build(
     let whole = &plans.whole;
     let dispatch = plans.dispatch_plan();
 
-    // 1. Collect every record & tagged enum reachable from authored shapes and any source.
+    // An app can use all its own shapes. A reusable provider only sees the
+    // types of its operations, so an unrelated screen cannot shadow a row type.
+    let exported_set: BTreeSet<&str> = decl.sources.iter().map(String::as_str).collect();
+    let provider = !exported_set.is_empty()
+        && exported_set
+            .iter()
+            .all(|name| plans.provider_sources.contains_key(*name));
     let mut reachable: BTreeMap<String, TypesId> = BTreeMap::new();
     for (i, row) in whole.types.iter().enumerate() {
         let name = whole.str(row.name);
-        if row.kind == TypeKind::Record
+        if !provider
+            && row.kind == TypeKind::Record
             && is_binding_name(name)
+            && name == local_name(name)
             && !plans.call_records.contains(name)
         {
             reach_contract(whole, TypesId(i as u32), &mut reachable)?;
@@ -298,7 +336,10 @@ pub fn build(
     }
     for row in &whole.sources {
         let name = whole.str(row.name);
-        if !is_app_source(whole, name) {
+        if !is_app_source(whole, name)
+            || (provider || plans.provider_sources.contains_key(name))
+                && !exported_set.contains(name)
+        {
             continue;
         }
         reach_contract(whole, row.ty, &mut reachable)?;
@@ -409,7 +450,6 @@ pub fn build(
     }
 
     // 4. Sources (active in dispatch plan, inactive in whole plan, and extra exported names).
-    let exported_set: BTreeSet<&str> = decl.sources.iter().map(String::as_str).collect();
     let active_map: BTreeMap<&str, &SourcesRow> = dispatch
         .sources
         .iter()
@@ -424,8 +464,11 @@ pub fn build(
         .collect();
 
     let mut source_names: BTreeSet<&str> = BTreeSet::new();
-    source_names.extend(active_map.keys().copied());
-    source_names.extend(whole_map.keys().copied());
+    if !provider {
+        source_names.extend(active_map.keys().copied());
+        source_names.extend(whole_map.keys().copied());
+        source_names.retain(|name| !plans.provider_sources.contains_key(*name));
+    }
     source_names.extend(exported_set.iter().copied());
 
     let mut sources = Vec::with_capacity(source_names.len());
@@ -440,7 +483,7 @@ pub fn build(
                 true,
                 exported,
                 whole_map.contains_key(name),
-                decl.stream_sources.get(name).copied(),
+                decl.stream_sources.get(name).copied().flatten(),
             )?);
         } else if let Some(&row) = whole_map.get(name) {
             sources.push(build_source(
@@ -451,7 +494,7 @@ pub fn build(
                 false,
                 exported,
                 true,
-                decl.stream_sources.get(name).copied(),
+                decl.stream_sources.get(name).copied().flatten(),
             )?);
         } else {
             sources.push(SourceIr {
@@ -462,11 +505,16 @@ pub fn build(
                 params: Vec::new(),
                 ret: None,
                 ret_table: None,
-                stream: decl.stream_sources.get(name).copied(),
+                stream: decl.stream_sources.get(name).copied().flatten(),
+                provider: None,
                 scalar_count: 0,
                 table_count: 0,
             });
         }
+    }
+
+    for source in &mut sources {
+        source.provider = plans.provider_sources.get(&source.name).copied();
     }
 
     // 5. Direct functions.
@@ -527,8 +575,18 @@ pub fn build(
             DirectReturn::String => DirectReturnIr::String,
         };
         direct_functions.push(DirectFnIr {
+            export: match &decl.package {
+                Some(id) if func.name != exact_library_abi::IMAGE_DECODER => {
+                    exact_js_api::direct::module_function(id, &func.name)
+                }
+                _ => func.name.clone(),
+            },
             name: func.name.clone(),
-            digest: func.digest(),
+            digest: if func.name == exact_library_abi::IMAGE_DECODER {
+                exact_library_abi::IMAGE_DIGEST.to_owned()
+            } else {
+                func.digest()
+            },
             params,
             ret,
             fallible,
@@ -555,6 +613,17 @@ pub fn build(
     }
 
     Ok(AppIr {
+        app_id: exported_set
+            .iter()
+            .any(|name| name.starts_with("@exact/login-item."))
+            .then(|| plans.app_id.clone()),
+        screenshot_reads: exported_set
+            .contains("local/screenshots.saveScreenshot")
+            .then(|| plans.screenshot_reads.clone()),
+        process_programs: exported_set
+            .iter()
+            .any(|name| name.starts_with("local/process."))
+            .then(|| plans.process_programs.clone()),
         string_enums,
         records,
         tagged_enums,
@@ -613,7 +682,7 @@ impl<'a> TypeCtx<'a> {
             TypeKind::Option => TypeRef::Option(Box::new(self.type_ref(plan, elem()?)?)),
             TypeKind::List => TypeRef::List(Box::new(self.type_ref(plan, elem()?)?)),
             TypeKind::Record => {
-                let name = plan.str(row.name);
+                let name = local_name(plan.str(row.name));
                 if name.is_empty() {
                     return Err(format!("type {} is a record with no shape name", ty.0));
                 }
@@ -677,7 +746,7 @@ fn reach_contract(
             reach_contract(plan, row.elem.ok_or("a type with no element")?, out)
         }
         TypeKind::Record => {
-            let name = plan.str(row.name);
+            let name = local_name(plan.str(row.name));
             if name.is_empty() {
                 return Err(format!("type {} is a record with no shape name", ty.0));
             }
@@ -908,7 +977,14 @@ fn build_source(
         ret,
         ret_table,
         stream,
+        provider: None,
         scalar_count,
         table_count,
     })
+}
+
+impl DirectFnIr {
+    pub(crate) fn decoder(&self) -> bool {
+        self.digest == exact_library_abi::IMAGE_DIGEST
+    }
 }

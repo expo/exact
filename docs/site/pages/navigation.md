@@ -153,6 +153,32 @@ On these hosts the `header` is an ordinary box, so its title and buttons stand u
 - On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
 - A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. It also overlaps the bar if the header itself reads `var(--exact-safe-area-inset-top)`, which starts it at the top of the window. To show only the shared header, set `navigationBar="none"` on the screens.
 
+To keep a label above the current screen, put it before the `outlet` and give it a higher `z-index` so the page background cannot cover it. On iOS, open Detail and turn the phone. The label and the page move together below the Back button. Go back to Home and the label returns to the top of the safe area. Leave out any padding for the bar.
+
+```contract
+routes nav:
+  home "/" Home
+  detail "/detail" Detail
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow position="relative" display="flex" flex-direction="column":
+      text "Reading list" position="relative" z-index=1
+      outlet
+
+component Home:
+  view:
+    column:
+      link "Open Detail" href=path("detail")
+
+component Detail:
+  view:
+    column background-color="Canvas":
+      text "Chapter one"
+```
+
 ### Rename the title on iOS
 
 On iPhone and iPad, a person can rename a page from its title. In place of the heading, put a text field directly in the route's first `header`:
@@ -1620,7 +1646,8 @@ component App:
 - The `header` must be the navigation bar of a route in `routes`. If the compiler cannot confirm that, it refuses the role as `lower-route-bar` and says why, for example a second heading or a condition before the `header`.
 - The role changes no behaviour. Your `press` or command still closes the sheet, asks or saves.
 - Write the role as one of the three words. When it depends on state, put one button in each arm of an `if`, as above.
-- The web, Android, Linux and Windows have no words of their own for these buttons and refuse a role without a title. To keep one source, add `-exact-fallback-title="Done"`: those hosts show it as the button's title, and iOS and macOS ignore it. `button press=save -exact-button-role="confirm" -exact-fallback-title="Done"` is a checkmark on an iPhone and a button that says "Done" in a browser test. An `aria-label` does not become a visible title.
+- The web, Android, Linux and Windows require a title or `-exact-fallback-title`. Android, Linux and Windows show the fallback on an ordinary button. iOS and macOS ignore it.
+- On the web, `button press=save -exact-button-role="confirm" -exact-fallback-title="Done"` shows **Done** in the accent color. Cancel uses the same tint at regular weight. Close shows an × with the fallback title as its accessible name. An explicit title replaces the symbol. You can override the defaults with a class or inline styles.
 
 ## Test it
 

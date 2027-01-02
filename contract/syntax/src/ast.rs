@@ -250,7 +250,7 @@ impl File {
     pub fn unknown_component_message(&self, name: &str) -> String {
         if self.stores().iter().any(|c| c.name == name) {
             let name = self.store_name(name);
-            return format!("`{name}` is a store, which shows nothing. Write `store alias = {name}(…)` in the root or in a route's screen, and read its members in a component");
+            return format!("`{name}` is a store, which shows nothing. Write `store alias = {name}(…)` in a component, and read its members there or below it with `inject:`");
         }
         let names = self
             .components
@@ -1319,6 +1319,27 @@ impl Node {
     /// A singleton keyed region has no author-visible row variable. Expansion
     /// can append a fresh suffix to the binder when it renames a child's view.
     pub(crate) const USE_BINDER: &str = "@componentKey";
+
+    /// The `children` of the retained call at `span` in a region that always shows. Its arm owns
+    /// the state that they declare, so each place that mounts them starts that state afresh.
+    pub(crate) fn owning_fill(tag: u32, children: Vec<Node>, span: Span) -> Node {
+        Node::When {
+            tag,
+            cond: Expr::Bool(true, span),
+            then: children.into(),
+            otherwise: Nodes::new(),
+            span,
+        }
+    }
+
+    /// The `children` of the call at `span` as written, without the region that an expansion
+    /// puts around those that declare state.
+    pub fn fill_of(children: &[Node], span: Span) -> &[Node] {
+        match children {
+            [Node::When { then, span: at, .. }] if *at == span => then,
+            _ => children,
+        }
+    }
 
     /// Whether this region gives one component call an explicit identity.
     pub fn is_keyed_use(&self) -> bool {

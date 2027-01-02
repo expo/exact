@@ -1,5 +1,7 @@
 //! Pure top-level and property-access admission helpers for static web `app.ts` modules.
+use crate::diagnostic::Refused;
 use oxc_ast::{ast, AstKind};
+use oxc_span::GetSpan;
 use std::collections::BTreeSet;
 
 pub(super) fn iterator_sources(
@@ -443,6 +445,91 @@ pub(super) fn check_object_pattern_purity(
             if rhs_is_math && name == "random" {
                 return Err("app.ts cannot access `Math.random`".into());
             }
+        }
+    }
+    Ok(())
+}
+
+/// Check that all `app.ts` resource rows are supported by the browser ESM carrier.
+pub(crate) fn admit_resources(plan: &exact_plan::Plan, names: &[String]) -> Result<(), String> {
+    let wrapped = crate::plan::Plan::new(plan);
+    for row in &plan.resources {
+        let src = plan.str(row.source);
+        if !names.iter().any(|n| n == src) {
+            continue;
+        }
+        let member = crate::resource::sources::family_member(&wrapped, row)?;
+        crate::resource::sources::resource(&wrapped, &member)?;
+    }
+    Ok(())
+}
+
+/// Refuse an import that the page cannot link, at its place in the file `name`. With `client`, no
+/// module calls a package.
+pub(super) fn check_imports(
+    root: &std::path::Path,
+    client: bool,
+    program: &ast::Program<'_>,
+    name: &str,
+    source: &str,
+) -> Result<(), Refused> {
+    for stmt in &program.body {
+        // An empty list still evaluates the module.
+        let (literal, runtime) = match stmt {
+            ast::Statement::ImportDeclaration(import) => {
+                let runtime = import.specifiers.as_ref().is_none_or(|specs| {
+                    specs.is_empty()
+                        || specs.iter().any(|spec| match spec {
+                            ast::ImportDeclarationSpecifier::ImportSpecifier(spec) => {
+                                !spec.import_kind.is_type()
+                            }
+                            _ => true,
+                        })
+                });
+                (&import.source, runtime && !import.import_kind.is_type())
+            }
+            ast::Statement::ExportFromDeclaration(export) => {
+                let specs = &export.specifiers;
+                let runtime =
+                    specs.is_empty() || specs.iter().any(|spec| !spec.export_kind.is_type());
+                (&export.source, runtime && !export.export_kind.is_type())
+            }
+            ast::Statement::ExportAllDeclaration(export) => {
+                (&export.source, !export.export_kind.is_type())
+            }
+            ast::Statement::TSImportEqualsDeclaration(import) => {
+                let ast::TSModuleReference::ExternalModuleReference(module) =
+                    &import.module_reference
+                else {
+                    continue;
+                };
+                (&module.expression, !import.import_kind.is_type())
+            }
+            _ => continue,
+        };
+        if !runtime {
+            continue;
+        }
+        let specifier = literal.value.as_str().unwrap_or_default();
+        let span = stmt.span();
+        let at = (name, source, span.start as usize..span.end as usize);
+        if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
+            let hosts = exact_js_ts_build::package_hosts(root, specifier);
+            // A compiled entry is the web implementation that the declaration misses.
+            let lacks = hosts.1.as_ref().is_some_and(|why| {
+                !exact_library_build::supplies_missing(root, "web", specifier, why)
+            });
+            if client || lacks {
+                let bundling = client.then_some("dataActor");
+                return Err(Refused::package_import(bundling, specifier, hosts, at));
+            }
+        }
+        if matches!(stmt, ast::Statement::TSImportEqualsDeclaration(_)) {
+            let message = format!(
+                "TypeScript on the web needs a named import, as in `import {{ name }} from \"{specifier}\"`, in place of `{}`.",
+                span.source_text(source)
+            );
+            return Err(Refused::located(&message, at));
         }
     }
     Ok(())

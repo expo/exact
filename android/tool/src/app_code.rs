@@ -6,7 +6,7 @@
 use crate::Result;
 use exact_grants::PlainHttp;
 pub use exact_library_build::{
-    check_kotlin_tools, detect_all, detect_all_for, direct, Host, KotlinDevCompiler, Language,
+    check_kotlin_tools, detect_all_for, direct, Host, KotlinDevCompiler, Language,
 };
 use exact_library_build::{CrateType, Package};
 use exact_plan::Plan;
@@ -29,7 +29,7 @@ pub const JNI_EXPORTS: [&str; 2] = [
 pub const JNI_EXPORT_PREFIX: &str = "Java_exact_android_AppCodeNative_";
 
 pub fn present(app: &Path) -> bool {
-    exact_library_build::file(app).is_some()
+    exact_library_build::file(app, exact_library_build::Host::Android).is_some()
 }
 
 pub fn uses_any(app: &Path, plan: &Plan) -> bool {
@@ -39,11 +39,12 @@ pub fn uses_any(app: &Path, plan: &Plan) -> bool {
     if exact_core_plan::app_source_names(plan).any(|name| exported.iter().any(|own| own == name)) {
         return true;
     }
-    exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app)
+    exact_core_plan::has_app_sources(plan)
+        && exact_library_build::uses_direct(app, exact_library_build::Host::Android)
 }
 
 pub fn sources(app: &Path) -> Result<Vec<String>> {
-    exact_library_build::sources(app)
+    exact_library_build::sources(app, exact_library_build::Host::Android)
 }
 
 /// Collects extra Android manifest permissions, features, queries, and optional
@@ -125,6 +126,7 @@ fn has_rust_module_queries(app: &Path) -> Result<bool> {
 /// Checks compiled app code on Android (host support, host pack availability, grants, source
 /// ownership, and Kotlin toolchain).
 pub fn check_android(app: &Path, plan: &Plan, _has_collection: bool, has_pack: bool) -> Result<()> {
+    crate::app_code_aars::check_inputs(app, has_pack)?;
     let langs = detect_all_for(app, Host::Android)?;
     if langs.is_empty() {
         return Ok(());
@@ -142,12 +144,16 @@ pub fn check_android(app: &Path, plan: &Plan, _has_collection: bool, has_pack: b
     } else {
         serde_json::Value::Null
     };
-    exact_library_build::check_service_grants(app, &manifest_json, Some(Host::Android))?;
+    exact_library_build::check_service_grants(app, &manifest_json, Host::Android)?;
     let contract_sources = exact_core_plan::app_sources(plan);
-    let exported: Vec<String> = exact_library_build::check_all_sources(app, &contract_sources)?
-        .into_iter()
-        .flat_map(|(_, srcs)| srcs)
-        .collect();
+    let exported: Vec<String> = exact_library_build::check_all_sources(
+        app,
+        exact_library_build::Host::Android,
+        &contract_sources,
+    )?
+    .into_iter()
+    .flat_map(|(_, srcs)| srcs)
+    .collect();
     if langs.iter().any(|(l, _)| *l == Language::Kotlin) {
         check_kotlin_tools()?;
     }
@@ -166,11 +172,27 @@ pub fn check_android(app: &Path, plan: &Plan, _has_collection: bool, has_pack: b
     Ok(())
 }
 
+fn kotlin_folders(app: &Path, found: &[(Language, PathBuf)]) -> Vec<PathBuf> {
+    found
+        .iter()
+        .filter(|(lang, _)| *lang == Language::Kotlin)
+        .map(|(_, path)| exact_library_build::library_work(app, path).join("kotlin"))
+        .collect()
+}
+
+fn kotlin_folder(folders: &[PathBuf]) -> Option<PathBuf> {
+    match folders {
+        [] => None,
+        [one] => Some(one.clone()),
+        _ => Some(PathBuf::from("kotlin-libraries")),
+    }
+}
+
 /// Build-time summary of compiled app code for `android/hybrid/build.sh`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Info {
     pub has_app_code: bool,
-    pub is_kotlin: bool,
+    pub kotlin: Option<PathBuf>,
     pub needs_ts: bool,
     pub sends_http: bool,
     pub plain_http: bool,
@@ -180,9 +202,10 @@ pub struct Info {
 pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Result<Info> {
     let langs = detect_all_for(app, Host::Android)?;
     if langs.is_empty() {
+        crate::app_code_aars::check_inputs(app, has_pack)?;
         return Ok(Info {
             has_app_code: false,
-            is_kotlin: false,
+            kotlin: None,
             needs_ts: exact_core_plan::has_app_sources(plan),
             sends_http: false,
             plain_http: false,
@@ -194,19 +217,24 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
     let exported = sources(app)?;
     let has_app_code = exact_core_plan::app_source_names(plan)
         .any(|name| exported.iter().any(|own| own == name))
-        || (exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app));
+        || (exact_core_plan::has_app_sources(plan)
+            && exact_library_build::uses_direct(app, exact_library_build::Host::Android));
     let has_remaining =
         exact_core_plan::app_source_names(plan).any(|name| !exported.iter().any(|own| own == name));
     let needs_ts =
         has_remaining && (app.join("app.ts").is_file() || !has_rust_module_queries(app)?);
     let services = if has_app_code {
-        exact_library_build::services_need(app, &config)
+        exact_library_build::services_need(app, &config, exact_library_build::Host::Android)
     } else {
         exact_library_build::ServicesNeed::default()
     };
     Ok(Info {
         has_app_code,
-        is_kotlin: has_app_code && langs.iter().any(|(l, _)| *l == Language::Kotlin),
+        kotlin: if has_app_code {
+            kotlin_folder(&kotlin_folders(app, &langs))
+        } else {
+            None
+        },
         needs_ts,
         sends_http: has_app_code && exact_library_build::sends(&config),
         plain_http: has_app_code && exact_library_build::plain_http(&config)? != PlainHttp::NONE,
@@ -357,7 +385,7 @@ pub fn build_with_root_unstripped(
     let file_label = label.join(", ");
     let config = crate::hybrid_verify::app_config(app)?;
     let expected = sources(app)?;
-    let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
+    let symbols = exact_library_build::entry_symbols(&langs);
     let entry = exact_library_build::write_entry(work, &config, &symbols, &expected)?;
     let map = work.join("exports.map");
     exact_library_build::write_changed(
@@ -426,12 +454,16 @@ pub fn build_with_root_unstripped(
         plans: plans.as_ref(),
     }
     .build_all_with_lock(release, &lock)?;
+    let folders = kotlin_folders(app, &found);
+    if folders.len() > 1 {
+        crate::app_code_aars::combine(work, &kotlin_folder(&folders).unwrap(), &folders)?;
+    }
 
     let mut all_files = Vec::new();
     let mut all_flags = Vec::new();
     let mut link_inputs = Vec::with_capacity(built_all.len());
     let multi = built_all.len() > 1;
-    for (lang, built) in built_all {
+    for ((lang, built), symbol) in built_all.into_iter().zip(&symbols) {
         all_files.extend(built.files);
         all_flags.extend(built.link_flags);
         if multi {
@@ -439,20 +471,20 @@ pub fn build_with_root_unstripped(
                 lld.as_ref().filter(|p| p.is_file()),
                 objcopy.as_ref().filter(|p| p.is_file()),
             ) {
-                let reloc = work.join(format!("app_code_{}.o", lang.id()));
+                let reloc = work.join(format!("app_code_{symbol}.o"));
                 let mut ld = Command::new(lld_bin);
                 ld.arg("-r");
                 // Swift metadata (`swift5_*`) is retained by `swiftrt.o` at final link time.
                 if lang != Language::Swift {
                     ld.arg("--gc-sections");
                 }
-                ld.args(["-u", lang.entry_symbol()])
+                ld.args(["-u", symbol])
                     .arg(&built.library)
                     .arg("-o")
                     .arg(&reloc);
                 exact_library_build::run(ld, &format!("isolate {}", lang.file_name()))?;
                 let mut copy = Command::new(copy_bin);
-                copy.arg(format!("--keep-global-symbol={}", lang.entry_symbol()))
+                copy.arg(format!("--keep-global-symbol={}", symbol))
                     .arg(&reloc);
                 exact_library_build::run(copy, &format!("localize {}", lang.file_name()))?;
                 link_inputs.push(reloc);
@@ -584,6 +616,68 @@ mod tests {
 
     fn plan(contract: &str) -> Plan {
         contract::compile(contract).expect("contract compiles")
+    }
+
+    #[test]
+    fn a_module_supplies_the_apk_kotlin_jars() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let hand = root.join("modules/hand");
+        fs::create_dir_all(&hand).unwrap();
+        fs::write(
+            root.join("app.json"),
+            r#"{"app":{"name":"Hand","id":"dev.exact.hand"},"packages":["local/hand"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            hand.join("module.contract"),
+            "module:\n  read deal() -> string\n",
+        )
+        .unwrap();
+        fs::write(
+            hand.join("app.kt"),
+            "val exactApp = exactExport(::Hand, \"deal\")\n",
+        )
+        .unwrap();
+        let file = root.join("app.contract");
+        fs::write(&file, "use deal from \"local/hand\"\ncomponent App:\n  resource card = deal() as shape string\n  view:\n    text card\n").unwrap();
+        let plan = contract::compile_path(&file).unwrap();
+        let selected = info(root, &plan, false, false).unwrap();
+        assert_eq!(
+            selected.kotlin.as_deref(),
+            Some(Path::new("modules/local/hand/kotlin"))
+        );
+        fs::write(
+            root.join("app.kt"),
+            "val exactApp = exactExport(::Hand, \"player\")\n",
+        )
+        .unwrap();
+        assert_eq!(
+            info(root, &plan, false, false).unwrap().kotlin.as_deref(),
+            Some(Path::new("kotlin-libraries"))
+        );
+    }
+
+    #[test]
+    fn root_manifest_is_checked_without_compiled_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let p = plan("component App:\n  view:\n    text \"Hello\"\n");
+        let file = app.join("AndroidManifest.xml");
+        fs::write(&file, "<manifest><unknown/></manifest>").unwrap();
+        let error = check_android(app, &p, false, false).unwrap_err();
+        assert!(
+            error.contains("AndroidManifest.xml") && error.contains("unknown"),
+            "{error}"
+        );
+        fs::write(&file, "<manifest/>").unwrap();
+        check_android(app, &p, false, false).unwrap();
+        assert!(info(app, &p, false, true).is_err());
+        let error = check_android(app, &p, false, true).unwrap_err();
+        assert!(
+            error.contains("AndroidManifest.xml") && error.contains("--host-pack"),
+            "{error}"
+        );
     }
 
     #[test]

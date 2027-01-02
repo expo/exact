@@ -1,6 +1,8 @@
 //! The canvases that an app's own types draw, from the `surface.so` beside the app
 //! (LLP 1009, LLP 1231.000 D11).
 mod input;
+#[cfg(feature = "surface-models")]
+mod models;
 #[cfg(all(test, feature = "origin"))]
 mod tests;
 #[cfg(all(test, feature = "origin", feature = "context-menus"))]
@@ -26,8 +28,13 @@ use gtk4::{
 };
 use std::{
     cell::{Cell, LazyCell, OnceCell, RefCell},
+    path::{Path, PathBuf},
     rc::Rc,
-    sync::{mpsc::Sender, Arc},
+    sync::{
+        mpsc::{channel, Receiver, Sender},
+        Arc,
+    },
+    time::{Duration, Instant},
 };
 use thread::{Inbox, Input, Output, Said};
 
@@ -35,6 +42,7 @@ use thread::{Inbox, Input, Output, Said};
 struct Out {
     pub key: Key,
     pub name: Arc<str>,
+    pub folder: Option<PathBuf>,
     pub app: Sender<Action>,
     pub window: UnboundedSender<Shown>,
 }
@@ -42,11 +50,14 @@ impl Output for Out {
     fn name(&self) -> &str {
         &self.name
     }
+    fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
     fn say(&self, said: Said) {
         let (key, name) = (self.key, self.name.clone());
         let _ = self
             .app
-            .send(Action::Drawn(Box::new(Event { key, name, said })));
+            .send(Action::Drawn(Box::new(Event::Said { key, name, said })));
     }
 
     fn picture(&self, w: u32, h: u32, rgba: &[u8]) {
@@ -140,15 +151,29 @@ impl Packet {
 pub(super) enum Pass {
     Close(Key),
     Args(Key, Vec<u8>),
+    #[cfg(feature = "surface-models")]
+    Model(Key, thread::Model),
     /// A text of `postMessage` for the surface of this name.
     Text(String, String),
 }
 
 /// The canvases that the window has been told of, as the worker keeps them.
-#[derive(Default)]
-pub(super) struct Told(Vec<(Key, Vec<u8>)>);
+pub(super) struct Told {
+    canvases: Vec<(Key, Vec<u8>)>,
+    #[cfg(feature = "surface-models")]
+    models: models::Models,
+}
 
 impl Told {
+    /// The worker hears `_app`.
+    pub fn new(_app: &Sender<Action>) -> Self {
+        Self {
+            canvases: Vec::new(),
+            #[cfg(feature = "surface-models")]
+            models: models::Models::new(_app),
+        }
+    }
+
     /// Takes the canvases that a frame is about to show first. Their surfaces open with the
     /// arguments of the frame, and [`Told::turn`] passes later ones on.
     ///
@@ -160,8 +185,8 @@ impl Told {
             let (key, Some(packet)) = ((c.target.node, c.target.generation), &c.drawn) else {
                 continue;
             };
-            if self.0.iter().all(|(told, _)| *told != key) {
-                self.0.push((key, packet.args.clone()));
+            if self.canvases.iter().all(|(told, _)| *told != key) {
+                self.canvases.push((key, packet.args.clone()));
             }
         }
         frame(gone)
@@ -172,7 +197,7 @@ impl Told {
             let item = surface.view.snapshot.item(key.0);
             item.is_none_or(|item| item.node.generation != key.1)
         };
-        let gone = self.0.extract_if(.., gone);
+        let gone = self.canvases.extract_if(.., gone);
         gone.map(|(key, _)| Pass::Close(key)).collect()
     }
 
@@ -187,11 +212,11 @@ impl Told {
         host: &mut impl Backend,
         palette: Palette,
         flying: bool,
-    ) -> Option<Frame> {
+    ) -> Result<Option<Frame>, String> {
         let surface = host.surface();
         let mut drawn = self.retire(&surface);
         let mut waits = false;
-        for (key, told) in &mut self.0 {
+        for (key, told) in &mut self.canvases {
             match args(&surface, palette, *key) {
                 Some((new, coloured)) if new != *told => {
                     if flying && coloured {
@@ -208,7 +233,22 @@ impl Told {
             let messages = host.take_surface_messages().into_iter();
             drawn.extend(messages.map(|m| Pass::Text(m.target, m.text)));
         }
-        frame(drawn)
+        // While an earlier page flies, the engine can have a canvas that no page has shown.
+        #[cfg(feature = "surface-models")]
+        if !flying && !host.stale() {
+            drawn.extend(self.models.turn(host, &self.canvases)?);
+        }
+        Ok(frame(drawn))
+    }
+
+    /// Passes on what a surface tells the app.
+    #[cfg_attr(not(feature = "surface-models"), expect(unused_mut))]
+    pub fn hear(&mut self, host: &mut impl Backend, mut event: Box<Event>) -> Result<(), String> {
+        #[cfg(feature = "surface-models")]
+        if let Event::Model(answer) = &mut *event {
+            return self.models.answer(host, answer.take());
+        }
+        host.input(Action::Drawn(event))
     }
 }
 
@@ -220,10 +260,15 @@ fn frame(drawn: Vec<Pass>) -> Option<Frame> {
 }
 
 /// What a surface tells its app.
-pub(super) struct Event {
-    key: Key,
-    name: Arc<str>,
-    said: Said,
+pub(super) enum Event {
+    Said {
+        key: Key,
+        name: Arc<str>,
+        said: Said,
+    },
+    /// What a game did with a model. [`Told`] has the request.
+    #[cfg(feature = "surface-models")]
+    Model(models::Answer),
 }
 /// The engine of a window, which hears its surfaces.
 pub(super) trait Hears {
@@ -249,15 +294,20 @@ hears!(exact_engine_origin::Collecting);
 impl Event {
     /// Runs the action of `message=` or `error=`, or keeps the record that `exactSurface` reads.
     pub fn apply(self, engine: &mut impl Hears) -> Result<(), String> {
-        match self.said {
-            Said::Message(message) => engine.surface_event(self.key, false, &message.text),
+        let (key, name, said) = match self {
+            Self::Said { key, name, said } => (key, name, said),
+            #[cfg(feature = "surface-models")]
+            Self::Model(_) => return Ok(()),
+        };
+        match said {
+            Said::Message(message) => engine.surface_event(key, false, &message.text),
             Said::Failed(why) => {
-                eprintln!("exact: surface {}: {why}", self.name);
-                engine.surface_event(self.key, true, &why)
+                eprintln!("exact: surface {name}: {why}");
+                engine.surface_event(key, true, &why)
             }
             Said::Record(json) => {
-                let set = engine.surface_record(&self.name, &json);
-                thread::report_record(&self.name, set, std::io::stderr());
+                let set = engine.surface_record(&name, &json);
+                thread::report_record(&name, set, std::io::stderr());
                 Ok(())
             }
         }
@@ -279,6 +329,7 @@ struct Live {
     runs: bool,
     /// Closed once the surface has ended, which leaves its place to another.
     inbox: Arc<Inbox>,
+    ended: RefCell<Option<Ended>>,
     view: glib::WeakRef<View>,
     picture: RefCell<Option<gdk::Texture>>,
     description: RefCell<Option<String>>,
@@ -316,24 +367,57 @@ impl Live {
         }
     }
 }
+/// Disconnects when the thread of a surface has ended, and with it the save of a game.
+type Ended = Receiver<()>;
+
+/// How long a closing window, or the next surface of the same name, waits for that.
+const ENDS: Duration = Duration::from_secs(5);
+
+fn wait(ended: Vec<Ended>) {
+    let until = Instant::now() + ENDS;
+    for ended in ended {
+        let _ = ended.recv_timeout(until.saturating_duration_since(Instant::now()));
+    }
+}
+
+/// The surfaces whose canvas is gone, by name.
+pub(super) type Closing = Rc<RefCell<Vec<(Arc<str>, Ended)>>>;
+
 /// The surfaces of one window.
 #[derive(Default)]
 pub(super) struct App {
     surfaces: Option<surfaces::Surfaces>,
+    /// Where the games keep their saves.
+    folder: Option<PathBuf>,
     live: RefCell<Vec<Rc<Live>>>,
+    /// Those of the other windows of the launch too, because they share the saves.
+    closing: Closing,
 }
 impl Drop for App {
     fn drop(&mut self) {
+        let mut ended: Vec<_> = self.closing.take().into_iter().map(|(_, e)| e).collect();
         for live in self.live.get_mut() {
             live.inbox.close();
+            ended.extend(live.ended.take());
         }
+        wait(ended);
     }
 }
 impl App {
     pub fn new(app: &super::api::App) -> Self {
+        Self::beside(app, Closing::default())
+    }
+
+    pub fn beside(app: &super::api::App, closing: Closing) -> Self {
         Self {
             surfaces: app.surfaces.clone(),
+            folder: app.surfaces.as_ref().and_then(|_| {
+                let folder = super::data_dir(app);
+                let folder = folder.inspect_err(|why| eprintln!("exact: {why}"));
+                Some(folder.ok()?.join("games"))
+            }),
             live: RefCell::default(),
+            closing,
         }
     }
 
@@ -344,12 +428,21 @@ impl App {
                 Pass::Close(key) => live.retain(|live| {
                     if live.key == key {
                         live.inbox.close();
+                        let ended = live.ended.take();
+                        let ended = ended.map(|ended| (live.name.clone(), ended));
+                        self.closing.borrow_mut().extend(ended);
                     }
                     live.key != key
                 }),
                 Pass::Args(key, args) => {
                     if let Some(live) = live.iter().find(|live| live.key == key) {
                         live.inbox.push(Input::Args(args));
+                    }
+                }
+                #[cfg(feature = "surface-models")]
+                Pass::Model(key, model) => {
+                    if let Some(live) = live.iter().find(|live| live.key == key) {
+                        live.inbox.push(Input::Model(model));
                     }
                 }
                 Pass::Text(name, text) => {
@@ -381,6 +474,13 @@ impl App {
         view
     }
 
+    /// The surfaces of this name that may still write their save.
+    fn before(&self, name: &str) -> Vec<Ended> {
+        let mut closing = self.closing.borrow_mut();
+        let before = closing.extract_if(.., |(closed, _)| **closed == *name);
+        before.map(|(_, ended)| ended).collect()
+    }
+
     fn open(&self, key: Key, packet: &Packet, app: &Sender<Action>, runs: bool) -> Rc<Live> {
         let inbox = Arc::<Inbox>::default();
         let name: Arc<str> = packet.name.as_str().into();
@@ -388,9 +488,11 @@ impl App {
         let out = Out {
             key,
             name: name.clone(),
+            folder: self.folder.clone(),
             app: app.clone(),
             window,
         };
+        let mut ended = None;
         if !runs {
             inbox.close();
             out.say(Said::Failed(format!(
@@ -399,7 +501,13 @@ impl App {
         } else {
             inbox.push(Input::Args(packet.args.clone()));
             let (surfaces, inbox) = (self.surfaces.clone(), inbox.clone());
+            let before = self.before(&name);
+            let (ends, waits) = channel::<()>();
+            ended = Some(waits);
             std::thread::spawn(move || {
+                let _ends = ends;
+                // A game continues the save that the canvas before it writes at its end.
+                wait(before);
                 let file = std::env::current_exe().unwrap_or_default();
                 let file = file.with_file_name(surfaces::FILE);
                 let check = || {
@@ -415,6 +523,7 @@ impl App {
             name,
             runs,
             inbox,
+            ended: RefCell::new(ended),
             view: glib::WeakRef::new(),
             picture: RefCell::default(),
             description: RefCell::default(),

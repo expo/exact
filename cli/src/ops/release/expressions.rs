@@ -101,7 +101,7 @@ impl Build {
         };
         let plan = self.verify_plan(None, &bootstrap, &[], (name, &candidate))?;
         if let Some(installed) = &self.record.compiled_sources {
-            let current = exact_library_build::sources(cwd)?;
+            let current = exact_library_build::sources(cwd, exact_library_build::Host::Ios)?;
             for name in exact_core_plan::app_source_names(&plan) {
                 if current.iter().any(|f| f == name) && !installed.iter().any(|f| f == name) {
                     return Err(format!("The installed app lacks the compiled function `{name}`. Ship a new binary or remove the call."));
@@ -123,10 +123,24 @@ impl Build {
             None
         };
         self.check_script_links(None, script.as_deref())?;
-        self.record.check_sources(&plan, script.as_deref())?;
         let installed: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Restore delivery.json from the selected build ({e})."))?;
-        let needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
+        if let Some(bytes) = script.as_deref() {
+            exact_apple_tool::build::delivery::check_ios_secret_store(
+                bytes,
+                &installed.linked_capabilities,
+            )?;
+        }
+        self.record.check_sources(&plan, script.as_deref())?;
+        let mut needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
+        if exact_delivery::prepare::retain_picture_readers(&installed, &mut needs) {
+            exact_apple_tool::build::images::check_ios_source_pictures(
+                cwd,
+                &plan,
+                &self.bundle,
+                &installed,
+            )?;
+        }
         let missing: Vec<_> =
             exact_delivery::missing_capabilities(&needs, &installed.linked_capabilities)
                 .map_err(|what| format!("The update changes {what}. Restore the installed definitions or ship a new binary."))?
@@ -270,9 +284,6 @@ impl PlanCheck for Build {
         let links = self.check_script_links(route, script);
         let candidate = compared?;
         links?;
-        if self.record.reads_script && script.is_none() {
-            return Err("The selected build opens app.ibc of every update, also when no call is left, but the manifest omits it. Include the app.ibc of the earlier release.".into());
-        }
         self.record.check_sources(&candidate, script)
     }
 }
@@ -281,6 +292,9 @@ impl Build {
     fn check_script_links(&self, route: Option<&str>, script: Option<&[u8]>) -> Result<(), String> {
         if matches!(self.coverage.get(), Coverage::Unchecked) {
             return Ok(());
+        }
+        if self.record.reads_script && script.is_none() {
+            return Err("The selected build opens app.ibc even after the last scripted call is removed. Put the previous release’s app.ibc beside app.contract and include it in the update.".into());
         }
         if self.record.compiled_sources.is_none() && exact_apple_tool::build::app_direct(script) {
             let mut notes = self.notes.borrow_mut();

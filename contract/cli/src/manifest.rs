@@ -249,8 +249,6 @@ impl Manifest {
     /// Check the declaration in that case and before a standalone Contract build.
     #[cfg(feature = "ts-imports")]
     pub fn admit_release_sockets(module: &Path, mut lines: Vec<String>) -> Result<(), String> {
-        use exact_grants::{Grant, GrantSet};
-
         if lines.is_empty() {
             let source = std::fs::read_to_string(module)
                 .map_err(|e| format!("{}: {e}", module.display()))?;
@@ -260,6 +258,12 @@ impl Manifest {
             };
             lines = export.sockets;
         }
+        Self::require_secure_sockets(&lines)
+    }
+
+    /// Check socket grants from either the declaration or the compiled module.
+    pub fn require_secure_sockets(lines: &[String]) -> Result<(), String> {
+        use exact_grants::{Grant, GrantSet};
         let grants = GrantSet::parse(&lines.join("\n"))?;
         if grants.iter().any(|grant| match grant {
             Grant::WebSocket(origin) | Grant::WebSocketSubdomains(origin) => origin.scheme != "wss",
@@ -692,6 +696,31 @@ impl Manifest {
         }
         if let Err(message) = manifest.auth() {
             issues.add("manifest-value", "/auth", message);
+        }
+        if diagnostics.is_empty() && app_dir.join("data/Cargo.toml").is_file() {
+            let entries = ["logic/src/lib.rs", "data/src/lib.rs", "module.rs"].map(|file| {
+                let path = app_dir.join(file);
+                let exports = exact_library_build::code_config::data_exports(&path);
+                (path, exports)
+            });
+            const ALLOW_DRAWERS: bool = true;
+            let draws = entries.iter().any(|(_, e)| e.draws)
+                || manifest.json["host"]["linux"]["drawing"]["drawers"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+                || manifest.json["web_drawers"]
+                    .as_object()
+                    .is_some_and(|o| !o.is_empty());
+            if let Some((file, _)) = entries
+                .iter()
+                .find(|(_, e)| (e.queries || e.draws) && !(ALLOW_DRAWERS && draws))
+            {
+                crate::preflight::Issues::new(file, &mut diagnostics).add(
+                    "manifest-data-crate",
+                    "",
+                    "Move the data crate's queries to async methods in app.rs beside app.contract. Replace exact_logic_abi::export! with exact_app::export!(App: sourceName). See https://exact.expo.dev/docs/learn/rust-data",
+                );
+            }
         }
         (
             manifest,

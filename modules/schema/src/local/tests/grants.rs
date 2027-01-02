@@ -851,7 +851,7 @@ fn seeded_a_grant_writes_an_optional_text_only_if_the_app_gives_one() {
 }
 
 #[test]
-fn gallery_requires_a_press_and_only_add_access() {
+fn gallery_needs_only_add_access() {
     let app = App::new();
     for (path, source) in install::files("gallery").unwrap() {
         app.file(&format!("modules/gallery/{path}"), &source);
@@ -867,12 +867,12 @@ fn gallery_requires_a_press_and_only_add_access() {
             panic!("expected only saveImage")
         };
         assert_eq!(save.name, "saveImage");
-        // A press runs in Contract, where the app can pass a path but not raw bytes.
         assert_eq!(save.args.len(), 1);
         assert_eq!(save.args[0].name, "path");
         assert!(matches!(save.args[0].ty, TypeRef::String { .. }));
         assert!(matches!(save.result, TypeRef::String { .. }));
-        assert!(save.requires_user_activation && save.requires_foreground);
+        // The app can download the picture between the press and the save.
+        assert!(!save.requires_user_activation);
         release_for(&app.0, target, "camera", &["local/gallery"]).unwrap();
     }
     assert!(load(&app.0, "local/gallery", Target::Web).is_err());
@@ -1017,9 +1017,8 @@ fn push_registration_needs_an_ios_swift_provider_and_a_new_binary() {
         assert!(error.contains(PUSH_REQUIREMENT), "{host:?}: {error}");
     }
     fs::rename(app.0.join("modules/scanner/ios"), app.0.join("unused")).unwrap();
-    app.file("modules/scanner/rust/lib.rs", "");
     let error = release(Target::Ios).unwrap_err();
-    assert!(error.contains("Swift provider"), "{error}");
+    assert!(error.contains("ios implementation"), "{error}");
 }
 
 #[test]

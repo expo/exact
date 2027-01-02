@@ -726,25 +726,18 @@ pub(crate) fn render_kotlin_native_generated(
     plans: &ContractPlans,
     target: &str,
 ) -> Result<(String, String, crate::ir::AppIr), String> {
-    let kt_path = app.join(Language::Kotlin.file_name());
-    let text = fs::read_to_string(&kt_path).map_err(|e| format!("{}: {e}", kt_path.display()))?;
-    let mut decl = crate::direct_kotlin::parse_kotlin_export_header(&text)?;
+    let (decl, combined) = kotlin::kotlin_exports(app, target)?;
     let shapes = crate::direct::contract_shapes(app)?;
-    let cfg = kotlin_maven::load_kotlin_config(app, target)?;
-    let sources = kotlin::collect_kotlin_sources(app, &kt_path, &cfg)?;
-    let mut combined = text;
-    for extra in sources.iter().skip(1) {
-        if let Ok(s) = fs::read_to_string(extra) {
-            combined.push('\n');
-            combined.push_str(&s);
-        }
-    }
-    crate::direct_kotlin::detect_kotlin_stream_sources(&combined, &mut decl);
     let direct_surface = crate::direct_kotlin::inspect_kotlin_direct(&combined, &decl, &shapes)?;
+    let decl = decl.for_entry(&crate::entry_path(app, crate::Language::Kotlin));
     let app_ir = crate::ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_kotlin::render_kotlin_types(&app_ir, false);
     let entry_kt = codegen_kotlin_native::render_kotlin_native_entry_kt(&app_ir);
-    Ok((types_src, entry_kt, app_ir))
+    Ok((
+        crate::kotlin_scope::generated(app, types_src),
+        crate::kotlin_scope::generated(app, entry_kt),
+        app_ir,
+    ))
 }
 
 impl Package<'_> {
@@ -829,12 +822,13 @@ impl Package<'_> {
         for k in &deps.klibs {
             cmd.arg("-l").arg(k);
         }
+        let scoped = crate::kotlin_scope::sources(self.app, &out_dir, &all_sources)?;
         cmd.args(&cfg.flags)
             .arg("-o")
             .arg(&check_klib)
-            .args(&all_sources)
+            .args(&scoped.paths)
             .arg(&entry_kt);
-        run(cmd, "check app.kt (Kotlin/Native)")
+        run(cmd, "check app.kt (Kotlin/Native)").map_err(|e| scoped.diagnostic(e))
     }
 
     /// Compiles `app.kt` with Kotlin/Native 2.5.0 into either a static archive (`StaticLib`) or
@@ -843,8 +837,9 @@ impl Package<'_> {
         &self,
         release: bool,
         source: &Path,
+        symbol: &str,
     ) -> Result<Built, String> {
-        self.compile_native(release, source, None)
+        self.compile_native(release, source, None, symbol)
     }
 
     /// Compile an edit with the current package's target, deployment minimum and plans.
@@ -857,14 +852,16 @@ impl Package<'_> {
             false,
             &self.app.join(Language::Kotlin.file_name()),
             Some(compiler),
+            Language::Kotlin.entry_symbol(),
         )
     }
 
-    fn compile_native(
+    pub(super) fn compile_native(
         &self,
         release: bool,
         source: &Path,
         worker: Option<&mut KotlinNativeDevCompiler>,
+        symbol: &str,
     ) -> Result<Built, String> {
         let plans = self
             .plans
@@ -929,9 +926,10 @@ impl Package<'_> {
         let entry_c = out_dir.join("exact_kotlin_native_entry.c");
         write_changed(&entry_c, &entry_c_src)?;
 
-        // 1. Compile Kotlin/Native static library (`libexact_kn.a`) using static caches + IC in debug.
-        let kn_base = out_dir.join("exact_kn");
-        let kn_archive = out_dir.join("libexact_kn.a");
+        // 1. Compile the Kotlin/Native static library, using static caches + IC in debug. Its
+        // Objective-C classes take their prefix from this name, so each library has its own.
+        let kn_base = out_dir.join(symbol);
+        let kn_archive = out_dir.join(format!("lib{symbol}.a"));
         let mut cmd = Command::new(&tools.konanc);
         tools.configure_cmd(&mut cmd);
         cmd.args(["-target", kn_target, "-p", "static"]);
@@ -968,10 +966,11 @@ impl Package<'_> {
         for k in &deps.klibs {
             cmd.arg("-l").arg(k);
         }
+        let scoped = crate::kotlin_scope::sources(self.app, &out_dir, &all_sources)?;
         cmd.args(&cfg.flags)
             .arg("-o")
             .arg(&kn_base)
-            .args(&all_sources)
+            .args(&scoped.paths)
             .arg(&entry_kt);
         if let Some(worker) = worker {
             let args: Vec<_> = cmd
@@ -982,9 +981,10 @@ impl Package<'_> {
                 Some(jvm) => jvm,
                 slot => slot.insert(Worker::spawn(self.work, &tools)?),
             };
-            jvm.exec_in_worker(&args, self.work, &tools)?;
+            jvm.exec_in_worker(&args, self.work, &tools)
+                .map_err(|e| scoped.diagnostic(e))?;
         } else {
-            run(cmd, "compile app.kt (Kotlin/Native)")?;
+            run(cmd, "compile app.kt (Kotlin/Native)").map_err(|e| scoped.diagnostic(e))?;
         }
 
         // 2. Compile generated C11 ABI wrapper (`exact_kotlin_native_entry.o`).
@@ -994,6 +994,7 @@ impl Package<'_> {
         } else {
             crate::kotlin_native_desktop::desktop_kn_cc(self.target, &tools, self.env)?
         };
+        cc.arg(format!("-Dexact_library_kotlin={symbol}"));
         cc.args([
             "-std=c11",
             "-ffunction-sections",
@@ -1004,9 +1005,13 @@ impl Package<'_> {
             cc.arg("-fPIC");
         }
         cc.arg("-I")
-            .arg(self.root.join("app-library/abi/include"))
+            .arg(crate::c::msvc_path(
+                &self.root.join("app-library/abi/include"),
+            ))
             .arg("-I")
-            .arg(self.root.join("app-library/kotlin/shim"))
+            .arg(crate::c::msvc_path(
+                &self.root.join("app-library/kotlin/shim"),
+            ))
             .arg("-c")
             .arg(&entry_c)
             .arg("-o")
@@ -1291,7 +1296,7 @@ pub fn build_kotlin_native_cdylib(
         env: &[],
         plans: Some(plans),
     };
-    pkg.build_kotlin_native(release, &source)
+    pkg.build_kotlin_native(release, &source, Language::Kotlin.entry_symbol())
 }
 
 #[cfg(test)]

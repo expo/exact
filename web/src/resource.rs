@@ -237,7 +237,15 @@ impl<'a> NodeContext<'a> {
         let boundary = folded.is_none() && mode::has_pin(plan, node_id);
         let (mode, tuples) = match folded {
             Some(tuple) => (String::new(), [tuple].into()),
-            None => crate::mode::view_mode(plan, node_id, scope)?,
+            None => match mode::view_mode(plan, node_id, scope) {
+                Ok(value) => value,
+                Err(why) => {
+                    let binding = mode::style_binding(plan, &node, StyleId::Mode)
+                        .ok_or_else(|| why.clone())?;
+                    census.refuse(format!("binding:{}", binding.0), why);
+                    (String::new(), [0].into())
+                }
+            },
         };
         census.take(
             format!("node:{id}"),
@@ -382,7 +390,9 @@ impl<'a> NodeContext<'a> {
         let demand = &ink_reach[id];
         let has_color = mode::style(plan, &node, StyleId::TextColor)
             .is_some_and(|b| crate::projection::nodes::keep_style(tag, b.id, b.written));
-        let implied = demand.reads && !has_color;
+        // The page's sheet colors a header action that has no color of its own.
+        let reads = demand.reads && (has_color || !props::bar_action(plan, id));
+        let implied = reads && !has_color;
         let inherits = crate::projection::nodes::inherits_ink(plan, id, &node, tag);
         let fallback = if pressable || inherits {
             "unset"
@@ -399,7 +409,7 @@ impl<'a> NodeContext<'a> {
                 &reset
             });
         }
-        if demand.pin {
+        if reads && demand.pin {
             attrs.push(format!("'data-exact-ink':{}", quote(fallback)));
             base.push_str(&mode::boundary_ink(plan, &tuples, ink, fallback, census));
         } else if implied {
@@ -433,6 +443,14 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if tag == "dialog"
+            && crate::projection::styles::alert_inherits_scheme(plan, node_site) == Some(true)
+        {
+            attrs.push("'data-exact-inherit':''".into());
+        }
+        if tag == "button" && crate::press_keys::alert_default(plan, node_site) {
+            attrs.push("'data-exact-default':''".into());
+        }
         if plan.marked_scroller(node_site) {
             attrs.push("'data-exact-scroll':''".into());
         }
@@ -950,8 +968,8 @@ impl<'a> NodeContext<'a> {
             {
                 let (prefix, early) =
                     events::parameters(plan, &h, event, window.is_some(), read.as_deref())?;
-                let authored = props::idref::field::authored(plan);
-                capture = props::idref::field::read_authored(authored.clone(), &early);
+                let authored = || props::idref::field::authored(plan);
+                capture = props::idref::field::read_authored(authored, &early);
                 body = props::idref::field::read_authored(authored, &prefix) + &body;
             }
             if h.event == EventKind::Press {

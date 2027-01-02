@@ -72,7 +72,7 @@ fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
 /// installed font table and route settings. A plan names drawings, font stacks and routes by
 /// number, so another table can show the wrong shape, font or sheet (LLP 1172.014 E7).
 pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
-    ios_plan_needs(plan, images::page_pictures(plan).needed())
+    ios_plan_needs(plan, true)
 }
 
 fn ios_plan_needs(plan: &exact_plan::Plan, pictures: bool) -> std::collections::BTreeSet<String> {
@@ -100,7 +100,7 @@ fn ios_plan_needs(plan: &exact_plan::Plan, pictures: bool) -> std::collections::
         .chain(routes)
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
-        .chain(pictures.then(|| PICTURES.into()))
+        .chain(images::picture_readers(plan, pictures))
         .chain(selection::button_symbols(plan).then(|| BUTTON_SYMBOLS.into()))
         .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
@@ -163,7 +163,6 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
-const PICTURES: &str = "host.ios.v1.pictures";
 const BUTTON_SYMBOLS: &str = "host.ios.v1.button_symbols";
 const MENU_PICTURES: &str = "host.ios.v1.menu_pictures";
 const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
@@ -264,8 +263,13 @@ fn source_needs(
 ) -> Result<std::collections::BTreeSet<String>> {
     let mut needs = ios_needs(plan);
     if app_code {
-        let digest = super::app_code::delivery_digest(app_dir, plan, &manifest.json)
-            .map_err(Failure::check)?;
+        let digest = super::app_code::delivery_digest(
+            app_dir,
+            exact_library_build::Host::Ios,
+            plan,
+            &manifest.json,
+        )
+        .map_err(Failure::check)?;
         needs.extend(digest.map(|value| format!("{}{value}", exact_delivery::IOS_APP_CODE)));
     }
     let worlds = publication::worlds(&manifest.json)?;
@@ -308,11 +312,7 @@ pub fn check_ios_bytecode(
         }
         return Ok(());
     };
-    let grants = exact_js_ibex::secret_grants(bytes)
-        .map_err(|e| format!("Cannot verify app.ibc ({e:?}). Recompile the app's TypeScript."))?;
-    if !grants.is_empty() && !manifest.linked_capabilities.contains(SECRET_STORE) {
-        return Err(format!("app.ibc needs exact:secrets. Ship a binary with the Keychain store and copy {SECRET_STORE} from its delivery.json into the update."));
-    }
+    check_ios_secret_store(bytes, &manifest.linked_capabilities)?;
     if let Some(plan) = script_plan {
         check_exports(
             plan,
@@ -320,6 +320,19 @@ pub fn check_ios_bytecode(
             &[],
             manifest.linked_capabilities.contains(SECRET_STORE),
         )?;
+    }
+    Ok(())
+}
+
+/// Check the grants against the archived bootstrap or the signed update manifest.
+pub fn check_ios_secret_store(
+    bytes: &[u8],
+    capabilities: &std::collections::BTreeSet<String>,
+) -> std::result::Result<(), String> {
+    let grants = exact_js_ibex::secret_grants(bytes)
+        .map_err(|e| format!("Cannot verify app.ibc ({e:?}). Recompile the app's TypeScript."))?;
+    if !grants.is_empty() && !capabilities.contains(SECRET_STORE) {
+        return Err(format!("app.ibc needs exact:secrets. Ship a binary with the Keychain store and copy {SECRET_STORE} from its delivery.json into the update."));
     }
     Ok(())
 }
@@ -361,11 +374,7 @@ pub fn check_prepared_ios_update(
     {
         return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
     }
-    if !listed.contains(PICTURES) {
-        if let Some(name) = images::page_pictures(plan).supplied(manifest, prefix)? {
-            return Err(format!("The update brings {name} without listing {PICTURES}. Ship an iOS build with the release picture reader. {COPY}"));
-        }
-    }
+    images::check_pictures(plan, manifest, prefix).map_err(|why| format!("{why} {COPY}"))?;
     if needs.contains(WORLD_MODELS) && !listed.contains(WORLD_MODELS) {
         return Err(format!("The update uses loadModel or unloadModel. Ship a binary with game model support. {COPY}"));
     }
@@ -601,11 +610,8 @@ fn blob(bytes: &[u8]) -> exact_delivery::Blob {
 /// The catalogue of a plan that draws nothing.
 pub const NO_VECTORS: [u8; 4] = [0; 4];
 
-/// Writes `delivery.json` and the digests of the assets the app launches from
-/// (`delivery-assets.json`): `hello.plan` (or an origin product's `origin.plan`), the
-/// `vectors.bin` in `bundle`, plus `app.ibc` when the app bundles an `ibex3` carrier and
-/// `launch.exls` when the plan has launch rows. The numbers of a plan point into these files, so
-/// a release brings its own.
+/// A release brings the files its plan indexes by number, including the
+/// vector catalogue, bytecode and launch rows.
 pub(super) fn write_bundle(
     bundle: &Path,
     canonical: Option<&[u8]>,
@@ -618,7 +624,7 @@ pub(super) fn write_bundle(
         Some(origin) => (origin_product::RESOURCE, origin.envelope.as_slice(), None),
         None => ("hello.plan", plan, exls),
     };
-    record(bundle, canonical, name, plan, ibc, exls)
+    record(bundle, canonical, name, plan, ibc, exls, None)
 }
 
 pub fn record(
@@ -628,6 +634,7 @@ pub fn record(
     plan: &[u8],
     ibc: Option<&[u8]>,
     exls: Option<&[u8]>,
+    pictures: Option<&exact_plan::Plan>,
 ) -> Result<()> {
     let_or_return!(Some(canonical) = canonical => Ok(()));
     fs::write(bundle.join("delivery.json"), canonical)?;
@@ -636,11 +643,16 @@ pub fn record(
         fs::write(&vectors, NO_VECTORS)?;
     }
     let vectors = blob(&fs::read(&vectors)?);
-    let mut map = BTreeMap::from([(name, blob(plan)), (exact_delivery::VECTORS, vectors)]);
+    let mut map = BTreeMap::new();
+    map.insert(name.to_owned(), blob(plan));
+    map.insert(exact_delivery::VECTORS.into(), vectors);
     for (name, bytes) in [("app.ibc", ibc), ("launch.exls", exls)] {
         if let Some(bytes) = bytes {
-            map.insert(name, blob(bytes));
+            map.insert(name.into(), blob(bytes));
         }
+    }
+    if let Some(plan) = pictures {
+        images::record_pictures(bundle, plan, &mut map)?;
     }
     let assets =
         serde_json::to_vec(&map).map_err(|e| format!("serialize delivery-assets.json: {e}"))?;

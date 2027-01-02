@@ -227,6 +227,7 @@ impl Selected {
             }
             BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
             BuildAction::LinkInteractive(_)
+            | BuildAction::LinkPhone { .. }
             | BuildAction::LinkPath { core: true, .. }
             | BuildAction::LinkPathWithDsym { .. }
             | BuildAction::SignPath { .. }
@@ -331,6 +332,8 @@ impl Selected {
             "canOpenURL and openURL(url, id) require a UIKit archive with URL results. Build with core.".into());
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.show_picker =>
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
+        reject_if!(standalone && self.own == Some(Own::Seed) && self.config.list_marks =>
+            "The core-seed archive lacks fixed views beside virtualized rows. Build with core.".into());
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
         self.config.uikit.route_motion = exact_core_plan::page_motion::has_page_motion(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
@@ -341,8 +344,7 @@ impl Selected {
                 || self.config.uikit.checkbox
                 || exact_core_plan::needs_popup(plan)
                 || super::button_metrics::sized(plan));
-        self.config.uikit.remote_tab_icons =
-            per_app && exact_core_link::native_tabs(plan, true).remote_icons;
+        self.config.uikit.remote_tab_icons = per_app && super::images::remote_tab_icons(plan);
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
@@ -419,10 +421,8 @@ impl Selected {
             && !(per_app && (self.config.show_picker || self.config.url_results))
             && !(standalone && self.config.geometry_observers)
             && !(standalone
-                && (self.config.list_selection
-                    || self.config.list_pins
-                    || self.config.list_strip
-                    || self.config.list_marks))
+                && (self.config.list_selection || self.config.list_pins || self.config.list_strip))
+            && !(per_app && self.config.list_marks)
             && !screen
             && !self.config.uikit.scene_capture
             && !self.background_tasks
@@ -540,7 +540,7 @@ impl Selected {
             }
         }
         let app_host = !resident && !origin && !has_canvas;
-        reject_if!(!app_host && !(origin && self.packages.only_call_providers(plan)) && self.uses_local_provider(plan) =>
+        reject_if!(!app_host && !(origin && self.packages.collection_providers(plan)) && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = !resident && uikit;
         self.config.list_strip = exact_core_plan::lists::uses_strip(plan);

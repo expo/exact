@@ -453,6 +453,10 @@ The first window to draw starts the health timer and update checks once
 per launch, even if the primary window is closed. The `mac_push` test serves a damaged
 file for a signed update, relaunches and then serves the intact file.
 
+The publisher records the local pictures the plan can display from the
+staged app, after exclusions and SVG rendering. Windows and native menus
+read them through the delegate that opened the plan (LLP 1172.014).
+
 A standalone Mac app with `delivery.json` can call `relaunch()`. Its signed
 capability selects the command. The delegate checks its update store.
 Only a staged release requests termination. The host asks the document
@@ -656,7 +660,7 @@ release window and a virtualized list on the worker.
    - **Single-line editing.** Plain, secure and toolbar search fields share an AppKit editor. Keep undo and redo with each plain or search field across focus changes. A secure field drops them when the person leaves, so a deleted password does not return. Drop the old ranges if the field gets a different editor or the app replaces its draft, also while the field is not focused. Echoing the current text leaves history intact. AppKit does not tell a field about undo and redo, so the field's undo manager publishes the draft after each. One undo covers typing from one visit only. Shift-Command-V pastes plain text into the focused editable field outside composition. An app's own menu item with that shortcut keeps it, also in a sheet, whose fields hear a shortcut before the menu bar.
    - **Single-line padding.** Keep AppKit’s own plain, secure and token cells. A bordered cell already asks for its drawing rectangle when installing the shared editor. A bare cell takes the editing frame directly. Apply padding once in either case. Check the editor clip against the drawing rectangle before and after layout on keyboard focus and first click. Change the left inset from 26 to 10 points and back during an edit. Preserve the editor and selection. Exercise the recipient handoff in `list_fields_on_appkit` and `list_fields_on_main`.
    - **Field alignment.** Check alignment through a preview, a change in recipient padding and the handoff of a password editor. Keep the draft, selection and marked range on a style change. The next draft can reuse the recipient field with natural alignment.
-   - **Field values.** The field exercises check the bytes submitted and restored for canonically equivalent Unicode text in a subject, note, password and recipient list (LLP 1253.000 D3 and D4).
+   - **Field values.** An AppKit text area converts a bridged draft to contiguous UTF-8 once for comparison, delivery and the echo from the app. Keep the original if conversion would lose data. The field exercises check the bytes submitted and restored for canonically equivalent Unicode text in a subject, note, password and recipient list (LLP 1253.000 D3 and D4).
    - **Paste.** Admit `paste` on a text area or single-line text field. Report a paste before AppKit inserts anything, as the DOM does. Regular files on the pasteboard, or a PNG or TIFF picture, reach the handler as `Picked` records for copies under `app:/tmp/picked/`, and AppKit inserts nothing. An office app puts a picture beside the text it copies, so a picture counts only when the pasteboard has no text of its own. A browser's image address counts as part of the image when parsing the readable string with Foundation produces the pasteboard URL. Ignore case only in the hexadecimal digits of percent escapes. For example, `café.png` matches both `caf%C3%A9.png` and `caf%c3%a9.png`. The event carries the plain string AppKit reads from the pasteboard, which it also derives from RTF, even where a Markdown editor inserts Markdown for the same content. Without a plain string, a Markdown editor reports the Markdown it inserts from Markdown or HTML. Enable Paste from the advertised file and picture types. Read the contents when the user chooses Paste. Copy on a serial queue off the main thread, so a large file cannot hold up typing. Register the copies with the session before the event, so the handler can pass a path to a module. One editor's pastes reach the handler in order, so text pasted during a copy reports after the files, when it is already in the field. If any file is missing or a copy fails, beep and report nothing. Delete the copies when the session refuses the event. A worker accepts an event before its handler runs, so a handler that fails there leaves the copies for the system to clear. A single-line field with a handler brings its own field editor, because the window's shared editor also serves fields without one. Refuse the handler on password, search and recipient inputs, which have editors of their own, and in an Origin app, whose server cannot read the copies. A release app with no handler links none of this. `cargo test -p exact-macos --test appkit_hardware paste:: -- --include-ignored` checks admission, both editors, a private pasteboard with each kind of content, the order of quick pastes, a missing file, a failed handler and undo.
    - **HTML in a paste.** On macOS and iOS, decode `public.html` as UTF-8 unless a byte order mark selects little-endian or big-endian UTF-16. Omit the UTF-16 mark from `e.html`. Leave `e.html` as `none` for Paste and Match Style, an invalid encoding or a fragment over 1 MiB on the pasteboard or in UTF-8. This leaves the editor's own insertion unchanged.
    - **Paste into a list.** A bound list with `paste=` accepts first responder even when empty. A click below the rows of a bound list, or anywhere in an empty one that has `paste=`, focuses it, because AppKit gives that click to the clip view and moves no focus. Edit > Paste delivers `ClipboardEvent.text` and, for a copy from the same session, the requested `items` (LLP 1172.008.000 §3.7). An editor in a row keeps the standard editing commands. The list paste window checks both responders and replacement of the pasteboard contents.
@@ -676,7 +680,7 @@ release window and a virtualized list on the worker.
    - A probe requires `--exact-probe <report.json>`. An optional `--exact-snapshot-png <image.png>` uses a distinct path. Check the paths before running the script. Replace the PNG atomically, then replace the report atomically so readers can use the new report as the completion signal. A capture or write failure leaves the previous report intact. Print a diagnostic and keep interactive sessions open. With `--exact-exit-after-probe`, remove the control socket and exit with status 1. Metal pixel availability remains a separate field under LLP 1258.000 D3. At launch, refuse an argument that starts with `--exact-` and names no flag. Print the flag with the longest common prefix and exit with status 1. `seeded_probe_failures_do_not_claim_a_capture` checks invalid destinations, a misspelled flag and a successful capture.
    - If a context action leaves a menu without a choice, wait for the first one in a later scene. A loading text or a separator is not a choice. Cancel the wait on another click, a key, loss of key status or replacement of the request or its owner. A button that opens or toggles another menu supplies a submenu, also when that menu is authored inside this one. A row that toggles its own menu stays a choice. Before dispatch, check the leaf and each invoker against the current scene. The deferred menu exercises cover both session owners, including a disabled invoker and a lost key window.
    - A loaded module can present a context menu or selection popup (LLP 1172.008.003 D5). Preserve AppKit tracking on refusal. Match an option by its original item so equal titles can carry different values.
-   - A scripted `contextmenu` step counts when the host accepts the request. A listener on the target or an ancestor can handle the event without opening a menu. Record a refused request in `script.missed` and continue. The packaged mailbox checks both cases and a menu on a parent row.
+   - A scripted `contextmenu` step counts when the host accepts the request. A listener on the target or an ancestor can handle the event without opening a menu. Record a refused request in `script.missed` and continue. When the uniform renderer draws the target without a view, mount its view to locate the click. The packaged mailbox checks both cases and a menu on a parent row with each renderer.
    - A scripted `drag:<testId>:<dx>,<dy>` presses the middle of an element, moves in twelve steps at 60 Hz and releases. Send the events to the window while it is the key window. AppKit gives the views of any other window no press, so there pass them to the page's pointer input, to the tracking methods of a slider's cell, or to the view. Never move the pointer of the person at the Mac. Record the step in `script.missed` if the revision of the scene is the same afterwards, except over a game canvas, which draws outside the scene. `seeded_probe_drags_an_element_and_reports_a_drag_without_effect` checks a pan, pointer events, a slider, a reordered list and each refusal.
    - A scripted or requested `resize` stops at the window's minimum, which `setContentSize` ignores. The script records the step as missed. `seeded_workspace_table_headers` checks that a saved workspace frame below the minimum reopens at the minimum.
    - A scripted `focus` step counts when the host accepts the focus request, including for a field that already owns its editor. Record a refused request in `script.missed` and continue, so a later success cannot hide it. `seeded_probe_waits_only_for_the_named_mount` focuses an enabled field twice, then a disabled field and a text label.
@@ -1005,9 +1009,16 @@ of an `if`. In a header that is not the navigation bar, the buttons are
 drawn on the page, and one without a title would be empty. So the role
 needs the same proof as `requires="navigation-bar"`, in an app that
 declares `routes`. Other hosts have no system words for a toolbar button.
-There the button is an ordinary one with its own title, or with the
-words of `-exact-fallback-title`. A role with neither is refused by
-name. The fallback is an attribute of its own because a title would
+Android, Linux and Windows show an ordinary button with its own title
+or the words of `-exact-fallback-title`. Web pages with header actions
+give them borderless buttons with zero-specificity defaults. Confirm
+and Cancel use the accent at weights 600 and 400. Close shows an × in
+the secondary label color with the fallback title as its accessible
+name. An explicit title replaces the symbol. The minimum height is
+44 CSS pixels for a coarse pointer and 36 otherwise. These defaults
+leave the color scheme to the page, and an author's own disabled look
+replaces the dimming. A role with
+neither title is refused by name. The fallback is an attribute of its own because a title would
 replace UIKit’s symbol. It never reaches the Apple plan, and an
 `aria-label` never becomes a visible title.
 
@@ -1325,11 +1336,15 @@ origin includes the page’s top margin and any top clearance it uses.
 Before the first sheet sample, leave out the document origin. Add the
 nonnegative part of the bottom inset unless the route takes that edge
 (LLP 1123 D4). A covering page uses the full pane.
-Round once to the backing grid. Stop fitting the height if AppKit or
-the user has chosen another height. Keep the height while another
-page occupies the sheet.
+Round each resolved detent up to a whole window point on opening and
+on each fit. AppKit can give a half-point request a whole-point height
+even on a 2× display. Stop fitting if AppKit or the user chooses a
+different height from the rounded request. Keep the height while
+another page occupies the sheet.
 
-In `mail::dialog::route_heights` exercise both engine placements. Give a
+In `mail::dialog::route_heights` exercise both engine placements. Open
+with 284.25 points of content, grow to 500.5 and shrink to 240. Require
+sheet heights of 285, 501 and 240 points. Give a
 240-point form 9 points of clearance above and 17 below. Take only
 the bottom edge and return it. Require sheet heights of 266, 249 and
 266 points. Preserve the left and top insets throughout. Add a 22-point
@@ -1923,7 +1938,11 @@ a stationary row preserves its hover target. When any enclosing
 scene scroll view is live, a revision leaves hover
 and cursor alone under a resting pointer. A moving row can
 still send a leave before reuse. Pointer motion updates the
-target immediately. Scroll settlement checks it again. Select this
+target immediately. Scroll settlement checks it again. AppKit asks
+for the cursor at each step of such a scroll. Answer the first time,
+which ends the hover of a row that moved away. Then turn the cursor
+rectangles of the window off until the scroll settles or the pointer
+moves. Select this
 deferral with the scroll host. A window without scene scroll views
 updates the pointer immediately, including over a local web reader.
 
@@ -2612,10 +2631,10 @@ the latest value through the same collection view (LLP 1279.000).
 An account collection shares its compiled libraries across windows.
 Number calls at the origin because window engines can issue the same
 ticket. Keep the original door capability for delivery under its login.
-An account view has no worker to receive a display callback. When
-a compiled source opens a stream, cancel it and answer the call once
-with a failure that names the source. A library can also export
-single-value sources, so decide on the open event for each call.
+The account view schedules its own display callback on the same pacer
+as a local collection. Flush only that window’s buffered samples.
+Pass each open, sample and end through the account door under the
+original login lease (LLP 1172.009.001 §3).
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,
