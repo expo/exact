@@ -315,12 +315,86 @@ fn query_independent(plan: &Plan) -> bool {
 pub(crate) const DEFAULT_LIMIT: usize = 512;
 pub(crate) const MAX_LIMIT: usize = 4096;
 
+type Document = (String, String);
+type Head = exact_plan_kernel_helpers::head::Head;
+
+/// Addresses of one client route that mount the same body. The route table
+/// and all publication steps after projection still see every address.
+#[derive(Default)]
+pub(crate) struct Variants {
+    by_body: std::collections::BTreeMap<String, Vec<(Document, Head)>>,
+    pub(crate) shared: BTreeSet<String>,
+}
+
+fn shareable(plan: &Plan) -> bool {
+    use exact_plan::{BindingKind, Opcode, RegionKind};
+    let Some(router) = plan.router else {
+        return false;
+    };
+    let reads = |code| active::access(plan, code, Opcode::LoadSlot).contains(&router.0);
+    // A when can choose a different set of sites. A list or match can
+    // also bind different values at the same site.
+    plan.facts.route_options.client_shell
+        && plan.resources.is_empty()
+        && plan.mutations.is_empty()
+        && plan.route_guards.is_empty()
+        && plan
+            .component_uses
+            .iter()
+            .all(|site| site.args.iter().all(|a| !reads(plan.arg(a).expr)))
+        && plan
+            .regions
+            .iter()
+            .all(|r| r.kind == RegionKind::When || !reads(r.subject) && !reads(r.key))
+        && plan.nodes.iter().all(|node| {
+            crate::plan::bindings(plan, &node).all(|b| {
+                // Compare navigation keys at boot. URL-valued metadata still
+                // goes through the ordinary per-site validation and asset census.
+                b.kind == BindingKind::Prop
+                    && (b.id == PropId::NavigationKey as u16
+                        || node.node_type == NodeType::Head as u8
+                            && matches!(
+                                PropId::from_wire(b.id),
+                                Some(
+                                    PropId::HeadTitle
+                                        | PropId::HeadDescription
+                                        | PropId::HeadRobots
+                                        | PropId::HeadStatus
+                                )
+                            ))
+                    || !reads(b.expr)
+            })
+        })
+}
+
+impl Variants {
+    pub(crate) fn documents<'a>(
+        &'a self,
+        body: &'a Document,
+    ) -> impl Iterator<Item = (&'a Document, Option<&'a Head>)> {
+        let others = self.by_body.get(&body.1).into_iter().flatten();
+        std::iter::once((body, None)).chain(others.map(|(doc, head)| (doc, Some(head))))
+    }
+
+    pub(crate) fn representatives<'a>(
+        &self,
+        mut docs: std::borrow::Cow<'a, [Document]>,
+    ) -> std::borrow::Cow<'a, [Document]> {
+        if !self.shared.is_empty() {
+            docs.to_mut()
+                .retain(|(_, file)| !self.shared.contains(file));
+        }
+        docs
+    }
+}
+
 pub(crate) fn populate_cold_urls(
     plan: &Plan,
     manifest: &serde_json::Value,
     routes: &mut Vec<(String, String)>,
     shells: &BTreeSet<String>,
     table: &mut Vec<u8>,
+    variants: &mut Variants,
 ) -> Result<(), (exact_diag::Id, String, &'static str)> {
     let limit = parse_closure_limit(manifest.get("web_closure_limit")).map_err(|why| {
         (
@@ -330,7 +404,7 @@ pub(crate) fn populate_cold_urls(
         )
     })?;
     let mut known = KnownUrls::with_limit(plan, routes, shells, limit);
-    cold_documents(plan, routes, table, &mut known).map_err(|why| {
+    cold_documents(plan, routes, table, &mut known, variants).map_err(|why| {
         (
             crate::diagnostic::STATIC,
             why,
@@ -470,6 +544,7 @@ pub(crate) fn cold_documents(
     documents: &mut Vec<(String, String)>,
     table: &mut Vec<u8>,
     known: &mut KnownUrls,
+    variants: &mut Variants,
 ) -> Result<(), String> {
     if !enabled(plan) {
         return Ok(());
@@ -478,9 +553,47 @@ pub(crate) fn cold_documents(
     let mut rows: Vec<serde_json::Value> = serde_json::from_slice(table)
         .map_err(|e| format!("Read the route table before publishing heads: {e}"))?;
     let path_heads = query_independent(plan);
+    let share = shareable(plan);
+    let mut bodies = std::collections::BTreeMap::new();
+    let first_link = documents.len();
     let mut at = 0;
     while at < documents.len() {
         let runner = plan.boot(&documents[at].0).map_err(|d| d.message)?;
+        let (url, file) = &documents[at];
+        if share && at >= first_link {
+            if let Some(route) = plan.route_pattern(url) {
+                // Include covered panes too. Only visible links extend the closure.
+                let mut sites = Vec::new();
+                for id in runner.visible_views(|_, _| true) {
+                    let site = runner
+                        .view_site(id)
+                        .ok_or("A cold document lost its site")?;
+                    let node = runner
+                        .view_node(id)
+                        .ok_or("A cold document lost its node")?;
+                    let key = node.props.str(PropId::NavigationKey);
+                    let path = crate::component_factories::qualified_path(
+                        plan,
+                        runner.view_occurrences(id),
+                    );
+                    if plan.node(site).arm.is_some() || !path.is_empty() || key.is_some() {
+                        sites.push((site.0, path, key.map(str::to_owned)));
+                    }
+                }
+                let key = (route, url.contains('?'), sites);
+                let body = bodies.entry(key).or_insert_with(|| file.clone());
+                if body != file {
+                    variants.shared.insert(file.clone());
+                    variants
+                        .by_body
+                        .entry(body.clone())
+                        .or_default()
+                        .push((documents[at].clone(), runner.head()));
+                    at += 1;
+                    continue;
+                }
+            }
+        }
         let mut targets = std::collections::BTreeSet::new();
         for id in runner.visible_views(|_, _| false) {
             let node = runner

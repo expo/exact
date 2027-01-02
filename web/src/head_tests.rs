@@ -486,3 +486,111 @@ fn mounted_pages_ignore_a_local_preview_without_an_origin() {
     let result = crate::build_embed(&request, &Default::default());
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
 }
+
+#[test]
+fn gallery_projects_one_body_per_preview_and_one_for_missing_stories() {
+    use std::fmt::Write;
+    for links in [5, 191] {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        fs::write(app.join("app.json"), r#"{"name":"Gallery","app":{"id":"test.gallery","name":"Gallery"},"web_routes":{"client_shell":true}}"#).unwrap();
+        let mut source = String::from(
+            r#"routes nav:
+  home "/" render=client
+  editor "/cdd/:id" render=client
+component App:
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      head title=`Gallery ${top(nav).params.id}`
+"#,
+        );
+        for id in 0..links {
+            writeln!(source, "      link \"{id}\" href=\"/cdd/{id}\"").unwrap();
+        }
+        for id in 0..5 {
+            let guard = if id == 0 { "if" } else { "elif" };
+            writeln!(
+                source,
+                "      {guard} top(nav).params.id == \"{id}\":\n        text \"Preview {id}\""
+            )
+            .unwrap();
+        }
+        source.push_str("      else:\n        text \"Missing\"\n");
+        fs::write(app.join("app.contract"), source).unwrap();
+        let options = crate::tests::options(app, &app.join("site"));
+        let mut census = Census::default();
+        let site = crate::prepare_recorded(&options, &mut census).unwrap();
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&site.files["routes.json"]).unwrap();
+        let bodies = census.findings.projected();
+        eprintln!("{links} links, {bodies} bodies");
+        for id in 0..links {
+            let url = format!("/cdd/{id}");
+            let row = rows.iter().find(|r| r["url"] == url).unwrap();
+            let html = std::str::from_utf8(&site.files[row["document"].as_str().unwrap()]).unwrap();
+            assert!(html.contains(&format!("<title>Gallery {id}</title>")));
+            let body = if id < 5 {
+                format!("Preview {id}")
+            } else {
+                "Missing".into()
+            };
+            assert!(html.contains(&format!(">{body}<")));
+        }
+        assert_eq!(bodies, if links == 5 { 6 } else { 7 });
+    }
+}
+
+#[test]
+fn shell_variants_keep_query_metadata_and_address_dependent_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(app.join("app.json"), r#"{"name":"Gallery","app":{"id":"test.gallery","name":"Gallery"},"web_routes":{"client_shell":true}}"#).unwrap();
+    let source = r#"routes nav:
+  home "/" render=client
+  editor "/cdd/:id" ?q: string = "" render=client
+component App:
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      head title=top(nav).url description=top(nav).params.id
+      link "One" href="/cdd/1?q=a"
+      link "Two" href="/cdd/2?q=b"
+      if top(nav).name == "editor":
+        head status=404
+        text "Missing"
+"#;
+    let mut options = crate::tests::options(app, &app.join("site"));
+    options.development = true;
+    for dynamic in [false, true] {
+        let body = if dynamic {
+            "top(nav).url"
+        } else {
+            "\"Missing\""
+        };
+        fs::write(
+            app.join("app.contract"),
+            source.replace("\"Missing\"", body),
+        )
+        .unwrap();
+        let mut census = Census::default();
+        let site = crate::prepare_recorded(&options, &mut census).unwrap();
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&site.files["routes.json"]).unwrap();
+        for url in ["/cdd/1?q=a", "/cdd/2?q=b"] {
+            let row = rows.iter().find(|r| r["url"] == url).unwrap();
+            assert_eq!(row["status"], 404);
+            let html = std::str::from_utf8(&site.files[row["document"].as_str().unwrap()]).unwrap();
+            assert!(html.contains(&format!("<title>{url}</title>")));
+            let text = if dynamic { url } else { "Missing" };
+            assert!(html
+                .split_once("<body")
+                .unwrap()
+                .1
+                .contains(&format!(">{text}<")));
+        }
+        assert_eq!(census.findings.projected(), if dynamic { 3 } else { 2 });
+    }
+}
