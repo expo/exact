@@ -197,9 +197,11 @@ internal fun SceneState.runLineInks(
     return inks.takeIf { it.values.any { ink -> ink != null } }
 }
 
-/** Invalidate cached paragraph spans and recorded drawings when just an outer line changes. */
+/** Drop the layouts and recordings that show the lines around [box], after one of them changed or [box] moved. */
 internal fun SceneState.invalidateUnderlines(box: SceneNode) {
-    if (!box.underlined || box.children.isEmpty()) return
+    if (!box.underlined) return
+    box.renderDirty = true
+    box.cachedLayout = null
     val pending = ArrayDeque<SceneNode>()
     pending.add(box)
     var remaining = nodes.size

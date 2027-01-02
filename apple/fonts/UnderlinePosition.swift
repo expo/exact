@@ -66,6 +66,18 @@ func includeUnderlinedText(_ changed: inout Set<UInt32>, _ scene: Snapshot) {
   }
 }
 
+#if !canImport(UIKit)
+  // A text that only moved keeps its drawing, unless the line of a box around it changed too.
+  func includeUnderlinedText(
+    _ changed: inout Set<UInt32>, moved: inout Set<UInt32>, _ scene: Snapshot
+  ) {
+    var drawn = changed.subtracting(moved)
+    includeUnderlinedText(&drawn, scene)
+    moved.subtract(drawn)
+    changed.formUnion(drawn)
+  }
+#endif
+
 // A run can continue the line of its parent or start one over it. An out-of-flow
 // box starts a new chain even when its parent also underlines.
 @MainActor func readUnderlines(
@@ -151,12 +163,24 @@ func drawGlyphUnderlines(
   ctx.saveGState()
   defer { ctx.restoreGState() }
   ctx.translateBy(x: 0, y: baseline)
-  glyphs.withUnsafeBufferPointer { buffer in
-    for line in lines {
-      ctx.setFillColor(line.ink?.cgColor ?? own)
-      drawStripe(ctx, font, line, buffer.baseAddress! + part.lowerBound, points, width: width)
+  func draw() {
+    glyphs.withUnsafeBufferPointer { buffer in
+      for line in lines {
+        ctx.setFillColor(line.ink?.cgColor ?? own)
+        drawStripe(ctx, font, line, buffer.baseAddress! + part.lowerBound, points, width: width)
+      }
     }
   }
+  #if canImport(UIKit)
+    draw()
+  #else
+    // A picture of a window is drawn in the appearance of the system. The label colour needs the text's.
+    let current = NSAppearance.currentDrawing()
+    let drawing =
+      macAppearanceIsDark(current) == dark
+      ? current : NSAppearance(named: dark ? .darkAqua : .aqua)!
+    drawing.performAsCurrentDrawingAppearance(draw)
+  #endif
   return true
 }
 
@@ -387,8 +411,12 @@ private func includeEdge(
 
   @MainActor func drawWithUnderlineEdges(
     _ view: SceneTextView, _ line: CTLine, _ baseline: CGFloat, _ ctx: CGContext,
-    _ scale: CGFloat, _ space: CGColorSpace, _ draw: (CGContext) -> Void
+    _ scale: CGFloat, _ space: CGColorSpace, _ paint: (CGContext) -> Void
   ) {
+    let drawing = macViewAppearance(view)
+    func draw(_ ctx: CGContext) {
+      drawing.performAsCurrentDrawingAppearance { paint(ctx) }
+    }
     draw(ctx)
     let clip = ctx.boundingBoxOfClipPath
     var strips = [CGRect]()

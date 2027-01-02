@@ -185,6 +185,84 @@ object TextLineInkTest {
         same(emptyList<OuterLine>(), scene.lineInksOf(label, BLACK, 1f) { error("out of flow") }?.around, "absolute text")
     }
 
+    /** A text that moves below another box takes that box's underline, in the text and in the group that holds it. */
+    private fun moved() {
+        fun apply(node: SceneNode, mask: Int, row: ByteBuffer.() -> Unit) {
+            val bytes = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+            bytes.putLong(1).putInt(0).put(0)
+            repeat(3) { bytes.putInt(0) } // roots, removed, renewed
+            bytes.putInt(1).putInt(node.id).put(mask.toByte()).row()
+            repeat(4) { bytes.putInt(0) } // gestures, removed gestures, styles, reorders
+            scene.applyDelta(bytes.array().copyOf(bytes.position()))
+        }
+        val boxes = listOf(GREEN, RED).mapIndexed { at, ink ->
+            text(51 + at, "", 0, LineInks(ink, 0, 4f)).apply { kind = KIND_BOX; generation = 1 }
+        }
+        val group = text(53, "", 0, LineInks(0, 0, 4f)).apply { kind = KIND_BOX; generation = 1; parentId = 51 }
+        val label = text(54, "on sale", 0, LineInks(BLUE, 0, 10f, again = true)).apply { parentId = 53 }
+        boxes[0].children = intArrayOf(53)
+        group.children = intArrayOf(54)
+        fun bands() = drawn { primitives().drawTextFast(it, label, 50f, BLACK, scene) }
+            .filter { ".." in it }.map { it.substringBefore(' ') }.distinct()
+        same(listOf("green", "blue"), bands(), "before the move")
+        fun move(node: SceneNode, parent: Int) {
+            node.renderDirty = false
+            apply(node, MASK_GEOM) {
+                putInt(1).put(node.kind.toByte()).put(0).putInt(node.flags).putInt(parent)
+                repeat(4) { putFloat(0f) }
+                put(0)
+            }
+        }
+        move(group, 52)
+        same(listOf("red", "blue"), bands(), "the group moves")
+        same(true, group.renderDirty, "the recording of the group")
+        move(label, 51)
+        same(listOf("green", "blue"), bands(), "the text moves")
+        move(label, 53)
+        same(listOf("red", "blue"), bands(), "the text moves back")
+        // The box loses its line, and the group starts one of its own. The row of the text stays as it was.
+        group.lineInks = LineInks(BLACK, 0, 4f, again = true)
+        label.cachedLayout = null
+        same(listOf("red", "black", "blue"), bands(), "three lines")
+        label.renderDirty = false
+        fun style(node: SceneNode, flags: Int, alignment: Int) = apply(node, MASK_TEXT_STYLE) {
+            putInt(BLACK).putFloat(0f).putShort(0).putFloat(0f).put(alignment.toByte()).put(flags.toByte())
+            putFloat(1f).put(0).putShort(0)
+            if (alignment and 0x10 != 0) putInt(BLACK).putInt(0).putFloat(4f)
+        }
+        style(boxes[1], 16, 0)
+        style(group, 16, 0x10)
+        same(listOf("black", "blue"), bands(), "the outermost line leaves")
+        same(true, label.renderDirty, "the recording of the text")
+    }
+
+    /** The runs of a Markdown text show the line of the box around them once. */
+    private fun markdown() {
+        val box = text(61, "", 4, LineInks(GREEN, 0, 4f)).apply { kind = KIND_BOX }
+        for (styles in listOf(listOf(7), listOf(3, 4))) {
+            for (own in listOf(false, true)) {
+                val label = text(62, "on sale", 4, if (own) LineInks(0, 0, again = true) else null)
+                label.parentId = box.id
+                val wire = ByteBuffer.allocate(styles.size * 28).order(ByteOrder.LITTLE_ENDIAN)
+                for (length in styles) {
+                    wire.putInt(length).putFloat(16f).putInt(400).putInt(0).putInt(0).putInt(0).putInt(1)
+                }
+                scene.setAtoms(label, java.util.Base64.getEncoder().encodeToString(wire.array()), false)
+                val painter = primitives()
+                val layout = painter.obtainLayout(label, 200f, BLACK, scene, BLACK) {
+                    if (styles.size == 1) label.text
+                    else android.text.SpannableStringBuilder().also { painter.appendAtoms(it, label, label, BLACK, 0, 200f) }
+                }
+                val lines = drawn { layout.drawInked(it) }.filter { ".." in it }
+                val expected = styles.scan(0) { at, length -> at + 10 * length }.zipWithNext { a, b -> "$a..$b" }
+                same(
+                    expected.map { "green $it at 20" } + if (own) expected.map { "black $it at 18" } else emptyList(),
+                    lines, "Markdown in ${styles.size} styles, own line $own",
+                )
+            }
+        }
+    }
+
     private fun label() {
         val label = text(5, "sale", 8, LineInks(GREEN, 0))
         val node = drawn { primitives().drawTextFast(it, label, 400f, BLACK, scene) }
@@ -254,6 +332,8 @@ object TextLineInkTest {
         paragraph()
         nested()
         boxes()
+        markdown()
+        moved()
         highlighted()
         label()
         wrapped()
