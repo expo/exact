@@ -89,7 +89,10 @@ fn lines_in(
     };
     let refused = |_| CoreFault::MalformedStyle;
     drop(shaper);
-    let mut shaper = LateShaper(Rc::new(RefCell::new(Some(own.clone()))));
+    let mut shaper = LateShaper(Rc::new(RefCell::new(Some(super::Attached {
+        shaper: own.clone(),
+        line_feed: None,
+    }))));
     let prepared = Prepared::new(&items, &styles, settings, &mut shaper).map_err(refused)?;
     let mut lines = prepared.layout(&mut shaper, None);
     let trim = styles[0].properties.as_ref().map(|it| it.trim);

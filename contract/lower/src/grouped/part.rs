@@ -1,9 +1,9 @@
 //! One part of a grouped row: its icon, title, value or accessory.
 
 use super::{
-    accessory, attr, cell, count, field_kind, grown_field, grows, hidden, m, mv, n, one_line, s,
-    sized, stack_of_lines, stacks, switch, symbol, text_field, title_face, with, ClassRows, Field,
-    LABEL, SECONDARY, TERTIARY,
+    accessory, attr, cell, count, field_kind, grown_field, grows, hidden, leading_symbol, m, mv, n,
+    one_line, s, sized, stack_of_lines, stacks, switch, symbol, text_field, title_face, with,
+    ClassRows, Field, LABEL, SECONDARY, TERTIARY,
 };
 use contract_syntax::{Attr, Expr, Node};
 
@@ -140,7 +140,7 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
         }
         // The leading symbol: at the row's inset, in UIKit's cell and the
         // Mac's form alike, its text after it. Its tint is the platform's too.
-        ("image", Some(name)) if i == 0 && accessory(name).is_none() => with(
+        ("image", _) if i == 0 && leading_symbol(class.cx, child) => with(
             child,
             vec![
                 m("width", "symbol-width", at),

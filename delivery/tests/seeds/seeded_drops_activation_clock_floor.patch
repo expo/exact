@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -720,9 +720,6 @@
+@@ -738,9 +738,6 @@
              self.release_policy(),
          )
          .map_err(Error::Trust)?;
