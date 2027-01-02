@@ -63,10 +63,10 @@ pub fn compile_message(text: &str) -> Result<Message<'_>, String> {
         let (inner, after) = inner
             .and_then(|inner| inner.split_once('}'))
             .ok_or("write `.input {$name :number}`")?;
-        let declared = inner.split_once(':').and_then(|(name, function)| {
-            ordinal = match function.split_whitespace().collect::<Vec<_>>()[..] {
-                ["number"] => false,
-                ["number", "select=ordinal"] => true,
+        let declared = inner.split_once(":number").and_then(|(name, options)| {
+            ordinal = match options.trim() {
+                "" => false,
+                "select=ordinal" if options.starts_with(char::is_whitespace) => true,
                 _ => return None,
             };
             name.trim().strip_prefix('$').filter(|name| is_name(name))
@@ -404,6 +404,29 @@ mod tests {
         assert_eq!(compile_message(&lines.replace('\n', " ")).unwrap(), message);
         let select = compile_message(".match $role admin {{Hello {name}}} * {{Hi}}").unwrap();
         assert_eq!(select.placeholders(), ["role", "name"]);
+    }
+
+    #[test]
+    fn ordinal_selection_requires_the_number_option() {
+        let message =
+            |function: &str| format!(".input {{$n :{function}}} .match $n * {{{{rank}}}}");
+        assert!(matches!(
+            compile_message(&message("number  select=ordinal")),
+            Ok(Message::Match {
+                number: true,
+                ordinal: true,
+                ..
+            })
+        ));
+        for function in [
+            "numberselect=ordinal",
+            "number select=cardinal",
+            "number select=ordinal extra",
+            " number",
+            " number select=ordinal",
+        ] {
+            assert!(compile_message(&message(function)).is_err(), "{function}");
+        }
     }
 
     #[test]

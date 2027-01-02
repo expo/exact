@@ -122,8 +122,10 @@ test('a count picks its plural form in the language of the reader', async () => 
 }, 60000);
 
 test('every language has the plural categories of Intl.PluralRules', async () => {
+  // Bun supplies the expected forms. Spanish and Afrikaans need CLDR 49.
+  // The native locale test covers Bulgarian because Bun also selects `many` for 7.
   const tags = ('en ja hi hy si ln tzm da is fil lv lag ksh he se shi ro hr fr es pt-PT gd sl dsb cs pl ru lt br '
-    + 'mt ga gv kw ar cy sv be uk tk kk it ka sq mk mr ca az gu bn or ne hu').split(' ');
+    + 'mt ga gv kw ar cy sv be uk tk kk it ka sq mk mr ca az gu bn or ne hu af blo').split(' ');
   const forms = ['zero', 'one', 'two', 'few', 'many', 'other'].map(form => `${form} {{${form}}}`).join(' ');
   const message = (input, rest) => `.input {$count :number${input}} .match $count ${forms} * {{${rest}}}`;
   const due = message('', '*'), place = message(' select=ordinal', '*');
