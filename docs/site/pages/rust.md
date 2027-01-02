@@ -690,7 +690,7 @@ std::thread::spawn(move || {
 });
 ```
 
-Requests naming a source owned by another library or by `app.ts` are ignored.
+A resource with an argument, such as the `resource page = chapter(id)` of a screen in a stack, runs again with the argument of each screen that shows it. Requests naming a source owned by another library or by `app.ts` are ignored.
 
 ## Report a failure
 
