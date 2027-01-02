@@ -236,16 +236,21 @@ fn assert_growing_box_is_fresh(child: Node, at: usize, widths: &[f32]) {
 pub const OFFERED: i32 = 1_000_000;
 
 /// Words that tell what they answered at the only width they were asked for, as an app's do. An
-/// edit that finds the same answer there lays nothing out.
+/// edit that finds the same answer there lays nothing out. Once asked for their natural size, which
+/// another number of words changes too, they tell nothing.
 pub struct Offered {
     words: i32,
+    measured_freely: std::cell::Cell<bool>,
     widths: std::cell::RefCell<std::collections::BTreeSet<LayoutUnit>>,
 }
 
 impl Offered {
     pub fn new(words: i32) -> Self {
-        let widths = Default::default();
-        Self { words, widths }
+        Self {
+            words,
+            measured_freely: Default::default(),
+            widths: Default::default(),
+        }
     }
 }
 
@@ -261,9 +266,9 @@ impl MeasureLeaf for Offered {
             self.measure([at, None])?;
         }
         let widths = self.widths.borrow();
-        let only = widths
-            .first()
-            .filter(|&&width| widths.len() == 1 && width >= units(40));
+        let only = widths.first().filter(|&&width| {
+            widths.len() == 1 && width >= units(40) && !self.measured_freely.get()
+        });
         let height = |width| {
             Words(self.words)
                 .measure([Some(width), None])
@@ -273,9 +278,27 @@ impl MeasureLeaf for Offered {
             .transpose()
     }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
-        self.widths.borrow_mut().extend(known[0]);
+        match known[0] {
+            Some(width) => _ = self.widths.borrow_mut().insert(width),
+            None => self.measured_freely.set(true),
+        }
         Words(self.words).measure(known)
     }
+}
+
+/// Words that were asked for their natural width as well: an edit changes that width, whatever the
+/// words answer at the other one.
+#[test]
+fn a_text_as_wide_as_its_words_narrows_with_them() {
+    let mut words = style(Display::Block);
+    words.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+    words.min_size[1] = px(32.);
+    let row = |inside| node(flex(FlexDirection::Row), vec![inside]);
+    let root = node(
+        sized(px(300.), LengthValue::Auto),
+        vec![row(row(text(words, OFFERED + 4)))],
+    );
+    assert_fresh(root, &[Edit::Text(3, OFFERED + 1)]);
 }
 
 /// The source of so many [`Plain`] words.

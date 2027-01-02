@@ -367,6 +367,7 @@ pub use exact_core_data::host_facts;
 pub use exact_core_data::kept;
 pub use exact_core_data::terminal_surface;
 pub use exact_core_data::viewport as viewport_data;
+pub use exact_core_data::RequestDeadline;
 pub use links::{
     bound_clips, keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan,
     KeptLinks, LaunchRoute, PlanInput, PlanRef, Product, RegionOccurrence, RegionOccurrences,

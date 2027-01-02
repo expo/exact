@@ -444,6 +444,11 @@ component App:
 "#,
     )
     .unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.words","name":"Words"}}"#,
+    )
+    .unwrap();
     let app = compile_presented_app(dir.path(), None, true).unwrap();
     let selected = app.select(&mut MacosAppConfig::defaults_for("Words"), true);
     assert!(selected.origin && selected.account.is_none() && selected.share);

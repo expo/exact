@@ -25,6 +25,9 @@ pub struct Fragment {
     pub border: LayoutSides,
     pub bfc_block_offset: Option<LayoutUnit>,
     pub self_collapsing: bool,
+    /// The general solver only measured the box here. A layout in the same space can have other
+    /// values, and other layouts of the boxes inside.
+    pub measured: bool,
     /// A leading-margin measurement ends at the first break in collapse.
     /// Its strut carries both signs up to that break.
     pub end_margin_strut: MarginStrut,
@@ -955,6 +958,13 @@ impl FragmentArena {
         }
         *refs += 1;
         Ok(id)
+    }
+    /// Whether neither `id` nor a box that it places is a mere measure.
+    pub(crate) fn is_laid_out(&self, id: FragmentId) -> bool {
+        self.with(id, |f| {
+            let mut children = f.children.iter();
+            !f.measured && children.all(|c| self.with(c.fragment, |f| !f.measured))
+        })
     }
     /// Reads two fragments under a single arena borrow.
     #[inline]
