@@ -203,31 +203,22 @@ pub(super) fn keys(
             .any(|row| row.role == role)
     };
     let choice = matches!(written, "listbox" | "tree");
+    let owns_keys = choice && !has(attrs, "aria-activedescendant");
     let virtualized =
         (attrs.iter()).any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)));
-    let on_web = choice
-        && host == Some("web")
-        && (written == "listbox" || !virtualized)
-        && !has(attrs, "aria-activedescendant");
+    let on_web = owns_keys && host == Some("web");
     let member = if written == "tree" {
         "treeitem"
     } else {
         "option"
     };
-    let on_native = choice
-        && matches!(
-            host,
-            Some("macos" | "ios" | "linux" | "windows" | "android")
-        )
-        && !has(attrs, "aria-activedescendant");
     let takes = match host {
         Some("linux") => Takes::PressBox,
-        _ if on_native => Takes::Press,
+        Some("macos" | "ios" | "windows" | "android") => Takes::Press,
         _ => Takes::Any,
     };
-    let roots = on_native
-        && virtualized
-        && !(written == "listbox" && matches!(host, Some("linux" | "windows")));
+    let on_native = owns_keys && takes != Takes::Any;
+    let roots = virtualized && !(written == "listbox" && matches!(host, Some("linux" | "windows")));
     if (on_web || on_native) && may_hold(children, member, takes, roots) {
         return None;
     }
@@ -246,6 +237,8 @@ pub(super) fn keys(
             "This `role=\"{written}\"` has no focusable `{member}` on {}. Make each item a button with that role, or give a box the role and a `press` action.",
             host.unwrap()
         )
+    } else if on_web && roots {
+        format!("Give the root of each virtualized `{written}` row the role `{member}` so the keys can reach it outside the window.")
     } else if on_web {
         format!(
             "this `role=\"{written}\"` holds no `role=\"{member}\"`, so the arrows do nothing. Give each item the role `{member}`"

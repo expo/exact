@@ -48,8 +48,8 @@ impl Window {
     /// The window of the list `id` once the groups with supplied keys are known. [`all_windows`]
     /// can be read earlier.
     pub(super) fn keyed(mut self, plan: &Plan, id: NodesId) -> Self {
-        self.options &= plan.facts.tab_keys.supplies(id.0);
-        self.pins |= self.options;
+        self.choice = self.choice.filter(|_| plan.facts.tab_keys.supplies(id.0));
+        self.pins |= self.choice.is_some();
         self
     }
 

@@ -65,6 +65,7 @@ function navigate(e,p,n,i){
                 if(!e.repeat)n.click();
                 return;
             }
+            /*rows{*/if(p._options)return;/*}else{*//*}rows*/
             const parent=k=>{
                 const group=items[k].parentElement.closest('[role=group],[role=treeitem]');
                 if(group?.role==='treeitem')return group;

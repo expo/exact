@@ -281,12 +281,12 @@ fn a_web_list_or_tree_without_items_is_told_which_role_they_need() {
 }
 
 #[test]
-fn only_a_virtualized_tree_on_the_web_needs_app_keys_for_focusable_row_roots() {
+fn lists_and_trees_supply_keys_for_focusable_row_roots() {
     for host in ["web", "linux", "windows", "macos", "ios", "android"] {
         for (group, item) in [("listbox", "option"), ("tree", "treeitem")] {
-            for virtualized in [true, false] {
+            for (virtualized, wrapper) in [(true, ""), (false, ""), (true, "box\n      ")] {
                 let src = source(&format!(
-                    "list virtualized={virtualized} role=\"{group}\" height=96\n  for i in range(200) key=i\n    button i.toString() role=\"{item}\""
+                    "list virtualized={virtualized} role=\"{group}\" height=96\n  for i in range(200) key=i\n    {wrapper}button i.toString() role=\"{item}\""
                 ));
                 let report = contract::CompileSession::new().check_path_source_for_target(
                     std::path::Path::new("app.contract"),
@@ -295,8 +295,9 @@ fn only_a_virtualized_tree_on_the_web_needs_app_keys_for_focusable_row_roots() {
                 );
                 assert!(report.ok, "{:?}", report.diagnostics);
                 let warned = (report.diagnostics.iter()).any(|d| d.error.id == "lower-role-keys");
-                let expected = host == "web" && virtualized && group == "tree";
-                assert_eq!(warned, expected, "{group} on {host}");
+                let nested = !wrapper.is_empty();
+                let reaches = group == "listbox" && matches!(host, "linux" | "windows");
+                assert_eq!(warned, nested && !reaches, "{src} on {host}");
             }
         }
     }

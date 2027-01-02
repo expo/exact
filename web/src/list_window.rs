@@ -28,8 +28,8 @@ pub(crate) enum Widget {
 #[derive(Clone, Copy)]
 pub(crate) struct Window {
     pub widget: Option<Widget>,
-    /// The keys of a listbox reach options outside the window.
-    options: bool,
+    /// The role to look for at the root of an unmounted row.
+    choice: Option<&'static str>,
     pub pitch: f64,
     pub section_spacing: Option<(f64, f64)>,
     /// Set where a section label chooses the margin next to it.
@@ -131,6 +131,9 @@ impl Window {
         };
         if let Some(local) = crate::local_collection::row(plan, self.row_root) {
             fields.push_str(&local);
+        }
+        if let Some(role) = self.choice {
+            fields.push_str(&format!(",windowChoice:'{role}'"));
         }
         match self.widget {
             Some(Widget::Set) => fields.push_str(",windowWidget:'set'"),
@@ -610,7 +613,11 @@ fn admit(
         Some("listbox" | "menu" | "tree" | "tablist" | "radiogroup" | "feed") => Some(Widget::Set),
         _ => None,
     };
-    let options = role.as_deref() == Some("listbox");
+    let choice = match role.as_deref() {
+        Some("listbox") => Some("option"),
+        Some("tree") => Some("treeitem"),
+        _ => None,
+    };
     let images = lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image));
     let covered = document && crate::page_scroll::selected(plan) && crate::routes::layered(plan);
     // Measured heights serve the return to a visit. An app that restores no scroll box keeps none.
@@ -621,7 +628,7 @@ fn admit(
         && crate::output::has_overlay(plan);
     Some(Window {
         widget,
-        options,
+        choice,
         pitch,
         section_spacing,
         section_gap,
@@ -1049,11 +1056,11 @@ pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     Some(window.keyed(plan, id))
 }
 
-/// Whether the keys of this listbox reach options outside its window.
+/// Whether the keys can reach choices outside this window.
 pub(crate) fn reaches_options(plan: &Plan, id: NodesId) -> bool {
     windows(plan)
         .get(&(id.0 as usize))
-        .is_some_and(|window| window.options)
+        .is_some_and(|window| window.choice.is_some())
 }
 
 /// Whether the HTML of a virtualized list lacks rows that only a script can add. `live` markup
@@ -1354,7 +1361,7 @@ macro_rules! window_flags {
 window_flags! {
     window,
     widgets => window.widget.is_some(),
-    options => window.options,
+    options => window.choice.is_some(),
     sections => window.section_spacing.is_some(),
     pub section_gaps => window.section_gap.is_some(),
     section_headers => window.section_gap.is_some_and(|gap|gap.following.is_some()),

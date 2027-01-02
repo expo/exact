@@ -51,7 +51,7 @@ pub(crate) struct Script {
     pub(crate) widgets: bool,
     pub(crate) grid: bool,
     pub(crate) listbox: bool,
-    /// The options of a virtualized listbox can all be outside its window.
+    /// A listbox or tree can have all its choices outside the window.
     pub(crate) rows: bool,
     pub(crate) tree: bool,
     /// Only the page can tell whether a field controls a listbox or a tree.
@@ -336,7 +336,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
         }
     }
-    // A field keeps focus while it drives its popup. A virtual tree can omit ancestors.
+    // A field keeps focus while it drives its popup.
     let mut popups = false;
     if lists.values().any(choices) {
         let mut controlled = BTreeMap::<String, Vec<Option<ArmsId>>>::new();
@@ -348,11 +348,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 controlled.entry(name.into()).or_default().push(node.arm);
             }
         }
-        let virtualized = |site| {
-            props::binding(plan, site, PropId::Virtualized)
-                .and_then(|b| expr::constant(plan, b.expr, &expr::Scope::default()))
-                .is_some_and(|value| value.as_bool() == Some(true))
-        };
         for (&id, roles) in &lists {
             if !choices(roles) {
                 continue;
@@ -367,10 +362,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let mut around = plan.arm_path(plan.node(NodesId(id)).arm);
             let beside = fields.iter().any(|arm| arm.is_none())
                 || around.any(|(arm, _)| fields.contains(&&Some(arm)));
-            if roles.contains("tree") && virtualized(site)
-                || props::has_prop(plan, site, PropId::AccessibilityActiveDescendant)
-                || beside
-            {
+            if props::has_prop(plan, site, PropId::AccessibilityActiveDescendant) || beside {
                 keyed.insert(id);
             } else {
                 popups |= !fields.is_empty()
@@ -877,10 +869,10 @@ fn install(script: Script, fragment: bool) -> String {
         for (part, selected) in [
             ("panels", selected == Keys::Panels),
             ("local", script.own_groups),
+            ("rows", script.rows),
             ("tree", script.tree),
             // Inside the next one.
             ("claim", fragment || script.own_groups),
-            ("rows", script.rows),
             ("choices", script.tree || script.listbox),
             ("returns", script.returns),
             ("popups", script.popups),

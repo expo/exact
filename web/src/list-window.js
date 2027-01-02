@@ -46,13 +46,14 @@ function windowRows(node,row){
     /*}else{*//*}images*/const observer=new ResizeObserver(/*measured{*/entries=>{if(state.resize/*either-extent{*/?./*}else{*//*}either-extent*/(entries)&&state.rows===state.next)windowBand(node,state,/*landing{*/undefined,/*}else{*//*}landing*/true);queue();}/*}else{*/queue/*}measured*/);
     /*either-extent{*/if(row.windowEstimate)/*}else{*//*}either-extent*//*measured{*/measuredWindowExtent(state,observer,/*direct-width{*//*}else{*//*either-port{*/port===node?port:rail/*}else{*//*document-port{*/rail/*}else{*/port/*}document-port*//*}either-port*/,/*}direct-width*/signal,scrollTarget);/*}else{*//*}measured*/
     /*baked{*//*staged{*/if(node._bakedSlots)delete node._bakedSlots;else /*}else{*//*}staged*/windowAdopt(state,rows);/*}else{*//*}baked*/
-    /*options{*/if(node.role==='listbox')node._options={
+    /*options{*/const choice=row.windowChoice;
+    if(choice)node._options={
       get length(){return state.next.length;},
       indexOf(n){return Number(n.closest('[data-window-pos]')?.dataset.windowPos||0)-1;},
       item(i,prefix){
         let row=state.next[i];
         /*list.preview*/
-        if(row.attrs?.role!=='option'||String(row.attrs['aria-disabled'])==='true'||
+        if(row.attrs?.role!==choice||String(row.attrs['aria-disabled'])==='true'||
           ['disabled','hidden','inert'].some(name=>row.attrs[name]!=null))return;
         if(prefix){
           const text=r=>r.text??r.children?.map(text).join('')??'';
