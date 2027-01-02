@@ -99,7 +99,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux. For Win
 
 ## Give a full-screen stack a height
 
-Screens with `position="absolute" inset=0` add nothing to the height of `main`. If nothing else gives `main` a height, it is zero points tall, and so is a list with `flex=1` in one of its screens. On iOS the window is then blank, without even the title. `exact check` does not report this. Give `main` `height="100%"` so that the list fills the window below the header and scrolls.
+Screens with `position="absolute" inset=0` add nothing to the height of `main`. If nothing else gives `main` a height, it is zero points tall, and so is a list with `flex=1` in one of its screens. On iOS the window is then blank, without even the title. Give `main` `height="100%"` so that the list fills the window below the header and scrolls.
 
 ```contract
 routes nav:
@@ -128,7 +128,7 @@ test "the list has a positive height":
   expect layout "books" height >= 1
 ```
 
-To see the test fail, remove `height="100%"` from `main` and run it again. The list measures zero points tall. The test computes the layout without a device, so it does not show whether the title appears in the iOS navigation bar.
+To see the test fail, remove `height="100%"` from `main` and run it again. The list measures zero points tall. For this standalone app, `exact check ios` also warns about the height of `main`. The test computes the layout without a device, so it does not show whether the title appears in the iOS navigation bar.
 
 ## What a header becomes
 
