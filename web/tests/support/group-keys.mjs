@@ -109,15 +109,23 @@ export function registerGroupKeys(published, publishPage) {
       for (const [keys, label, text] of JSON.parse(desktop('items.json'))) {
         // On a Mac, WebKit gives Tab to text fields alone and Option-Tab to every control.
         const tab = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
-        const press = () => page.keyboard.press(keys.replace('shift', 'Shift').replace('Tab', tab));
-        await press();
-        // A virtualized list whose options are all off keeps the focus itself, unless it is off too.
-        for (const name of keys === 'Tab' ? ['Closed', 'Paths'] : ['Paths', 'Closed']) {
-          if (await page.evaluate(name => document.activeElement.ariaLabel === name, name)) await press();
-        }
+        await page.keyboard.press(keys.replace('shift', 'Shift').replace('Tab', tab));
         await page.waitForFunction(label => document.activeElement.textContent === label, label, {timeout: 5000})
           .catch(async () => { throw Error(`${keys}: not ${label} but ${await page.evaluate(() => document.activeElement.outerHTML.slice(0, 200))}`); });
         if (text) await page.getByText(text, {exact: true}).waitFor();
+      }
+    }, [], {}, engine);
+  }
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) {
+    published(`${engine} keys move in a tree of flat rows`, 'flat-' + engine, desktop('flat.contract'), '/', async page => {
+      const named = name => page.getByRole('treeitem', {name, exact: true});
+      await page.getByRole('button', {name: 'Before'}).focus();
+      for (const [key, label, shows, goes] of JSON.parse(desktop('flat.json'))) {
+        await page.keyboard.press(engine === 'webkit' && process.platform === 'darwin' && key === 'Tab' ? 'Alt+Tab' : key);
+        if (shows) await named(shows).waitFor();
+        if (goes) await named(goes).waitFor({state: 'detached'});
+        expect(await page.evaluate(() => document.activeElement.textContent), key).toBe(label);
       }
     }, [], {}, engine);
   }

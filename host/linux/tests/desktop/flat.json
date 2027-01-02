@@ -1,0 +1,22 @@
+[
+  ["Tab", "Work"],
+  ["ArrowLeft", "Work"],
+  ["ArrowRight", "Work", "Plans"],
+  ["ArrowRight", "Plans"],
+  ["ArrowRight", "Draft"],
+  ["ArrowRight", "Draft"],
+  ["ArrowLeft", "Plans"],
+  ["ArrowLeft", "Plans", "", "Draft"],
+  ["ArrowDown", "Bills"],
+  ["ArrowLeft", "Work"],
+  ["ArrowLeft", "Work", "", "Plans"],
+  ["ArrowDown", "Empty"],
+  ["ArrowRight", "Empty"],
+  ["End", "Readme"],
+  ["ArrowLeft", "Readme"],
+  ["p", "Photos"],
+  ["ArrowLeft", "Home"],
+  ["ArrowRight", "Photos"],
+  ["Home", "Work"],
+  ["Tab", "After"]
+]

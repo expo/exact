@@ -196,6 +196,9 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
     let task = glib::spawn_future_local(async move {
         // Tab and activation can move focus. Only a press GTK saw needs its release.
         let mut replayed = HashSet::new();
+        // The moves of the focus that the last keys of a group made. A key that arrived between
+        // them is for the item where they ended.
+        let mut led = 0..=0;
         while let Some(heard) = events.next().await {
             let (code, event) = match heard {
                 Heard::Release(event, stroke) => {
@@ -223,7 +226,11 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                         target().filter(|at| takes && at.0 == visit)
                     };
                     let grouped = takes(owner.0);
-                    let Some(at) = grouped.or_else(|| target().filter(|at| *at == owner)) else {
+                    let follows = |at: &Owner| {
+                        *at == owner
+                            || at.0 == owner.0 && at.2 == *led.end() && led.contains(&owner.2)
+                    };
+                    let Some(at) = grouped.or_else(|| target().filter(follows)) else {
                         continue;
                     };
                     let (reply, answer) = oneshot::channel();
@@ -246,6 +253,12 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                     };
                     if inside.press(&window, key.keyval(), event.modifier_state(), repeat) {
                         inside.landed().await;
+                        let first = *if led.contains(&at.2) {
+                            led.start()
+                        } else {
+                            &at.2
+                        };
+                        led = target().map_or(0..=0, |now| first..=now.2);
                         continue;
                     }
                     (code, event)

@@ -187,17 +187,19 @@ fn keys_move_in_listboxes_and_trees() {
     );
 }
 
+fn in_view(shown: &Painted, focus: u32, name: &str) {
+    let mut controls = shown.controls.iter().filter(|c| c.node == focus);
+    let c = controls.next().unwrap();
+    assert_eq!(c.rect.intersect(c.clip), c.rect, "{name} is out of view");
+}
+
 /// The keys reach a row by its place or its name before the list mounts it.
 #[test]
 fn keys_reach_the_rows_that_are_not_mounted() {
     run_steps(
         include_str!("../../../linux/tests/desktop/rows.contract"),
         include_str!("../../../linux/tests/desktop/rows.json"),
-        |shown, focus, name| {
-            let mut controls = shown.controls.iter().filter(|c| c.node == focus);
-            let c = controls.next().unwrap();
-            assert_eq!(c.rect.intersect(c.clip), c.rect, "{name} is out of view");
-        },
+        in_view,
     );
 }
 
@@ -209,6 +211,24 @@ fn keys_pass_over_the_items_that_are_off() {
         include_str!("../../../linux/tests/desktop/items.contract"),
         include_str!("../../../linux/tests/desktop/items.json"),
         |_, _, _| {},
+    );
+}
+
+#[test]
+fn keys_move_in_a_tree_of_flat_rows() {
+    run_steps(
+        include_str!("../../../linux/tests/desktop/flat.contract"),
+        include_str!("../../../linux/tests/desktop/flat.json"),
+        |_, _, _| {},
+    );
+}
+
+#[test]
+fn keys_reach_the_rows_of_every_list_in_a_group() {
+    run_steps(
+        include_str!("../../../linux/tests/desktop/lists.contract"),
+        include_str!("../../../linux/tests/desktop/lists.json"),
+        in_view,
     );
 }
 

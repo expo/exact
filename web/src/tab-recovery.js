@@ -65,10 +65,18 @@ function navigate(e,p,n,i){
                 if(!e.repeat)n.click();
                 return;
             }
+            /*levels{*/const level=k=>{
+                const own=+items[k].ariaLevel,up=!own&&parent(k);
+                return own||(up?level(items.indexOf(up))+1:1);
+            };/*}else{*//*}levels*/
             const parent=k=>{
                 const group=items[k].parentElement.closest('[role=group],[role=treeitem]');
                 if(group?.role==='treeitem')return group;
-                if(!group||!p.contains(group))return;
+                if(!group||!p.contains(group))/*levels{*/{
+                    const own=+items[k].ariaLevel;
+                    if(own>1)while(k--)if(level(k)<own)return items[k];
+                    return;
+                }/*}else{*/return;/*}levels*/
                 do k--;while(k>=0&&!(items[k].compareDocumentPosition(group)&4));
                 const up=items[k];
                 return up&&(up.ariaExpanded==='true'||up===group.previousElementSibling)?up:
@@ -196,7 +204,7 @@ function update(p){
     if(lost)focused=null;
     if(take)stop?.focus();
     /*choices{*//*rows{*/if(choice(p)){
-        const index=!stop&&p._options&&eligible(p)?0:-1;
+        const index=!stop&&p._options?.some&&eligible(p)?0:-1;
         if(p.getAttribute('tabindex')!=index)p.tabIndex=index;
     }/*}else{*/if(choice(p)&&p.getAttribute('tabindex')!=='-1')p.tabIndex=-1;/*}rows*//*}else{*//*}choices*/
     /*menus{*/if(p===opened){
@@ -214,7 +222,10 @@ root.addEventListener('focusin',e=>/*menus{*/{
     /*}else{*//*}menus*/
     /*grid{*/moved(group(focused=e.target),focused)||/*}else{*//*}grid*/update(group(focused=e.target))
 /*menus{*/}/*}else{*//*}menus*/);
-/*rows{*/root.addEventListener('focusin',({target:p})=>{
+/*rows{*/root.addEventListener('keydown',({key})=>{
+    if(key==='Tab')for(const p of root.querySelectorAll('[role=listbox]'))if(p._options&&!state.get(p)?.stop)update(p);
+},true);
+root.addEventListener('focusin',({target:p})=>{
     const rows=p._options,held=state.get(p);
     if(!rows||!held||held.stop||p.tabIndex||!p.matches(':focus-visible'))return;
     for(let i=0;i<rows.length;i++){

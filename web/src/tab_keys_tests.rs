@@ -806,6 +806,7 @@ component Item:
         menu_ends: true,
         widgets: false,
         tree: false,
+        levels: false,
         listbox: false,
         rows: false,
         popups: false,

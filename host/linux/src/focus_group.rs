@@ -53,6 +53,8 @@ struct Item {
     name: String,
     state: u32,
     branch: Option<u32>,
+    /// Its `aria-level`, in a tree whose rows stand side by side.
+    level: Option<u32>,
     /// `aria-disabled` or `aria-hidden` takes it from the keys, here or on an element around it.
     off: bool,
     row_root: bool,
@@ -88,7 +90,8 @@ impl From<Choice> for Move {
 impl Choices {
     /// None leaves the keys to the app: another element has the group in its `aria-controls`, the
     /// group has `aria-activedescendant`, or Tab reaches none of its items. The caller looks for
-    /// actions that hear the keys. `rows` are those of [`exact_core_engine::CoreEngine::group_rows`].
+    /// actions that hear the keys. `rows` are those of [`exact_core_engine::CoreEngine::group_rows`],
+    /// and `level` is [`exact_core_engine::CoreEngine::level`].
     pub fn read(
         scene: &Snapshot,
         companion: &TerminalCompanion,
@@ -96,6 +99,7 @@ impl Choices {
         rtl: bool,
         window: bool,
         rows: Option<GroupRows>,
+        level: impl Fn(u32) -> Option<u32>,
     ) -> Option<Self> {
         let role = scene.role(owner)?;
         let member = item_role(role)?;
@@ -112,8 +116,10 @@ impl Choices {
         }
         let mut items = Vec::new();
         let mut reached = false;
-        // Where the items outside the virtualized list stand until the walk has passed it.
-        let mut outside = RowPlace::Before;
+        // How many of the virtualized lists the walk has passed.
+        let mut passed = 0;
+        // The last item at each level around the next one.
+        let mut above: Vec<(u32, u32)> = Vec::new();
         let mut stack = vec![(owner, turned_off(scene, owner), None)];
         while let Some((node, around, held)) = stack.pop() {
             let Some(item) = scene.item(node) else {
@@ -125,9 +131,8 @@ impl Choices {
             }
             let state = scene.row::<Authored>(node).map_or(0, |(row, _)| row.state);
             let off = around || state & (state::HIDDEN | state::ARIADISABLED) != 0;
-            let own = rows.as_ref().and_then(|rows| rows.mounted.get(&node));
-            let held = own.map(|&row| RowPlace::Row(row)).or(held);
-            let place = held.unwrap_or(outside);
+            let held = rows.as_ref().and_then(|rows| rows.row(node)).or(held);
+            let place = held.unwrap_or(RowPlace::Outside(passed));
             if role == member {
                 let meta = companion.node(node);
                 let kind = Kind::of(item.node.kind);
@@ -138,11 +143,25 @@ impl Choices {
                 let index = meta.and_then(|m| m.tab_index);
                 reached |= (button || meta.is_some_and(|m| m.has_press || m.href.is_some()))
                     && index.is_none_or(|index| index >= 0);
+                let mut branch = choices::branch(scene, owner, node);
+                let mut own = None;
+                if role == Role::Treeitem {
+                    own = level(node).filter(|_| branch.is_none());
+                    let inside = |&&(_, item): &&(u32, u32)| Some(item) == branch;
+                    let around = above.iter().find(inside).map(|(level, _)| level + 1);
+                    let depth = level(node).or(around).unwrap_or(1);
+                    while above.last().is_some_and(|(level, _)| *level >= depth) {
+                        above.pop();
+                    }
+                    branch = branch.or(above.last().map(|(_, item)| *item));
+                    above.push((depth, node));
+                }
                 items.push(Item {
                     at: (node, item.node.generation),
                     name: scene.name(node).unwrap_or_default(),
                     state,
-                    branch: choices::branch(scene, owner, node),
+                    branch,
+                    level: own,
                     row_root: window
                         && scene.parent(node).is_some_and(|row| {
                             scene.parent(row) == Some(owner)
@@ -153,9 +172,8 @@ impl Choices {
                 });
             }
             stack.extend(item.children.iter().rev().map(|&child| (child, off, held)));
-            if rows.as_ref().is_some_and(|rows| rows.list == node) {
-                outside = RowPlace::After;
-            }
+            let next = rows.as_ref().and_then(|rows| rows.0.get(passed));
+            passed += usize::from(next.is_some_and(|rows| rows.list == node));
         }
         let keys = Keys {
             tree: role == Role::Tree,
@@ -168,6 +186,13 @@ impl Choices {
     /// Whether rows that are not mounted can have items.
     pub fn more(&self) -> bool {
         self.rows.is_some()
+    }
+
+    /// The virtualized lists that hold such rows.
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    pub fn lists(&self) -> impl Iterator<Item = u32> + '_ {
+        let lists = self.rows.iter().flat_map(|rows| &rows.0);
+        lists.map(|list| list.list)
     }
 
     /// The mounted items, with those that the keys pass over.
@@ -281,42 +306,49 @@ impl Choices {
     /// Where an arrow, Home or End goes, if a row that is not mounted can be on the way to what
     /// `choice` found among the mounted ones.
     fn beyond(&self, focused: u32, key: &str, choice: &Choice) -> Option<Reach> {
-        let rows = self.rows.as_ref()?;
+        let lists = &self.rows.as_ref()?.0;
         let &Choice::Focus(next) = choice else {
             return None;
         };
-        let forward = match key {
+        let (forward, reach) = match key {
             "Home" => return Some(Reach::First),
             "End" => return Some(Reach::Last),
-            "ArrowDown" => true,
-            "ArrowUp" => false,
-            // In a tree they go to a parent or a child.
-            _ if self.keys.tree => return None,
-            _ => (key == "ArrowRight") != self.keys.rtl,
+            "ArrowDown" => (true, Reach::Next),
+            "ArrowUp" => (false, Reach::Previous),
+            // To a child or to the parent. The rows of a branch in a `group` are mounted with it.
+            _ if self.keys.tree => {
+                let item = self.item(focused)?;
+                let level = item.level?;
+                match (key == "ArrowRight") != self.keys.rtl {
+                    true if item.state & state::EXPANDED != 0 => (true, Reach::LowerLevel),
+                    false if level > 1 => (false, Reach::UpperLevel),
+                    _ => return None,
+                }
+            }
+            _ if (key == "ArrowRight") != self.keys.rtl => (true, Reach::Next),
+            _ => (false, Reach::Previous),
         };
-        // Counted from 1, so that the items around the list stand before and after its rows.
-        let end = rows.count + 1;
-        let place = |stop: u32| {
-            Some(match self.item(stop)?.place {
-                RowPlace::Before => 0,
-                RowPlace::Row(row) => row + 1,
-                RowPlace::After => end,
-            })
+        // The items before, between and after the lists have a place beside the rows.
+        let first = |at: usize| lists[..at].iter().map(|list| list.count + 1).sum::<usize>();
+        let place = |place| match place {
+            RowPlace::Outside(before) => first(before),
+            RowPlace::Row(list, row) => first(list) + 1 + row,
         };
-        let from = place(focused)?;
+        let from = place(self.item(focused)?.place);
         let to = match (next == focused, forward) {
-            (true, true) => end,
+            (true, true) => first(lists.len()),
             (true, false) => 0,
-            (false, _) => place(next)?,
+            (false, _) => place(self.item(next)?.place),
         };
         let between = from.min(to) + 1..from.max(to);
-        let held = rows.mounted.values();
-        let held = held.filter(|&&row| between.contains(&(row + 1))).count();
-        (held < between.len()).then_some(if forward {
-            Reach::Next
-        } else {
-            Reach::Previous
-        })
+        let missing = lists.iter().enumerate().any(|(at, list)| {
+            let rows = first(at) + 1;
+            let wanted = between.start.max(rows)..between.end.min(rows + list.count);
+            let held = list.mounted.values();
+            let held = held.filter(|&&row| wanted.contains(&(rows + row))).count();
+            held < wanted.len()
+        });
+        missing.then_some(reach)
     }
 
     fn item(&self, id: u32) -> Option<&Item> {
@@ -551,22 +583,24 @@ impl<T> Group<T> {
 
 #[test]
 fn only_typing_follows_a_list_seek() {
+    use exact_core_engine::ListRows;
     let at = (1, 1);
     let choices = Choices {
         keys: Keys::default(),
-        rows: Some(GroupRows {
+        rows: Some(GroupRows(vec![ListRows {
             list: 10,
             mounted: [(2, 0)].into(),
             count: 500,
-        }),
+        }])),
         items: vec![Item {
             at,
             name: "Town 0".into(),
             state: 0,
             branch: None,
+            level: None,
             off: false,
             row_root: true,
-            place: RowPlace::Row(0),
+            place: RowPlace::Row(0, 0),
         }],
     };
     let mut typed = Typed::default();
@@ -586,6 +620,6 @@ fn only_typing_follows_a_list_seek() {
     else {
         panic!("lost the row of the first key")
     };
-    assert_eq!(stops[0].place, RowPlace::Row(0));
+    assert_eq!(stops[0].place, RowPlace::Row(0, 0));
     assert_eq!(reach, Reach::Typed("za".into()));
 }

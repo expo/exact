@@ -97,6 +97,8 @@ impl Facts {
 /// A group on display.
 pub(super) struct Shown {
     owner: Target,
+    /// The scrollers of a listbox or a tree: itself, and the lists with rows that are not mounted.
+    scrollers: Vec<Widget>,
     keys: GroupKeys,
     items: Option<Arc<Choices>>,
     rtl: bool,
@@ -241,8 +243,19 @@ impl Groups {
             let before = before.map(|at| old.swap_remove(at));
             let last = before.as_ref().and_then(|g| g.last);
             let behind = !native.widget.is_sensitive();
+            let scrollers = items.iter().flat_map(|items| {
+                let inside = items
+                    .lists()
+                    .filter_map(|list| widgets.keys().find(|t| t.node == list));
+                std::iter::once(&owner).chain(inside).filter_map(|t| {
+                    let widget = native::front(&widgets.get(t)?.widget);
+                    widget.is::<gtk4::ScrolledWindow>().then(|| widget.clone())
+                })
+            });
+            let scrollers: Vec<_> = scrollers.collect();
             let mut next = Shown {
                 owner,
+                scrollers: scrollers.clone(),
                 keys,
                 items: items.clone(),
                 rtl,
@@ -268,6 +281,7 @@ impl Groups {
             shown.push(match before.filter(|_| behind) {
                 Some(before) => Shown {
                     owner,
+                    scrollers,
                     keys,
                     items,
                     rtl,
@@ -432,11 +446,16 @@ impl Groups {
         true
     }
 
-    /// The groups where Tab has to ask the engine for an item.
-    pub(super) fn elsewhere(&self) -> Vec<Target> {
+    /// The lists where Tab has to ask the engine for an item, and their groups.
+    pub(super) fn elsewhere(&self) -> Vec<(u32, Target)> {
         let (shown, empty) = (self.shown.borrow(), self.empty.borrow());
         let groups = shown.iter().filter(|g| !empty.contains(&node(g.owner)));
-        groups.filter(|g| g.elsewhere()).map(|g| g.owner).collect()
+        let groups = groups.filter(|g| g.elsewhere());
+        let lists = groups.flat_map(|g| {
+            let lists = g.items.iter().flat_map(|items| items.lists());
+            lists.map(|list| (list, g.owner))
+        });
+        lists.collect()
     }
 
     pub(super) fn enter(&self, owner: Target, back: bool) {
@@ -463,8 +482,8 @@ impl Groups {
         self.going_on.set(false);
     }
 
-    /// The members that Tab passes over, and the one of each group where it stops, also when its
-    /// own `tabindex` is negative.
+    /// The members and the scrollers that Tab passes over, and the member of each group where it
+    /// stops, also when its own `tabindex` is negative.
     pub(super) fn passed(&self, window: &Window) -> (Vec<Widget>, Vec<Widget>) {
         let focus = GtkWindowExt::focus(window);
         let (mut passed, mut entries) = (Vec::new(), Vec::new());
@@ -477,6 +496,9 @@ impl Groups {
                 .enumerate()
                 .filter(|(i, _)| Some(*i) != stop);
             passed.extend(others.map(|(_, w)| w).chain(&group.hidden).cloned());
+            let stop = stop.map(|i| &group.stops[i]);
+            let holds = |w: &&Widget| stop.is_some_and(|stop| stop.is_ancestor(*w));
+            passed.extend(group.scrollers.iter().filter(|w| !holds(w)).cloned());
         }
         (passed, entries)
     }

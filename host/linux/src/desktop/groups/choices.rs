@@ -41,6 +41,20 @@ pub fn item_steps() -> Vec<Vec<String>> {
     serde_json::from_str(include_str!("../../../tests/desktop/items.json")).unwrap()
 }
 
+/// A tree whose rows stand side by side, and say with `aria-level` which one they are under.
+pub const FLAT: &str = include_str!("../../../tests/desktop/flat.contract");
+
+pub fn flat_steps() -> Vec<Vec<String>> {
+    serde_json::from_str(include_str!("../../../tests/desktop/flat.json")).unwrap()
+}
+
+/// Such a tree with rows that are not mounted, and groups with several virtualized lists.
+pub const LISTS: &str = include_str!("../../../tests/desktop/lists.contract");
+
+pub fn list_steps() -> Vec<Vec<String>> {
+    serde_json::from_str(include_str!("../../../tests/desktop/lists.json")).unwrap()
+}
+
 /// The names that xdotool gives the keys.
 pub fn keys(step: &[String]) -> Vec<&str> {
     if step[0] == " " {

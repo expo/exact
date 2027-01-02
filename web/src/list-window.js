@@ -50,11 +50,30 @@ function windowRows(node,row){
     /*options{*/if(node.role==='listbox')node._options={
       get length(){return state.next.length;},
       indexOf(n){return Number(n.closest('[data-window-pos]')?.dataset.windowPos||0)-1;},
-      item(i,prefix){
+      // Only a mounted row can tell that a style hides it.
+      get some(){
+        const held=!!node.closest('fieldset:disabled');
+        if(state.optionsOf!==state.next||state.optionsHeld!==held){
+          state.optionsOf=state.next;
+          state.optionsHeld=held;
+          state.someOption=false;
+          for(let i=0;i<state.next.length&&!state.someOption;i++){
+            const row=this.row(i);
+            state.someOption=!!row&&!(held&&row.tag==='button');
+          }
+        }
+        return state.someOption;
+      },
+      row(i){
         let row=state.next[i];
         /*list.preview*/
         if(row.attrs?.role!=='option'||String(row.attrs['aria-disabled'])==='true'||
           ['disabled','hidden','inert'].some(name=>row.attrs[name]!=null))return;
+        return row;
+      },
+      item(i,prefix){
+        const row=this.row(i);
+        if(!row)return;
         if(prefix){
           const text=r=>r.text??r.children?.map(text).join('')??'';
           if(!String(row.attrs['aria-label']||text(row)).trim().toLocaleLowerCase().startsWith(prefix))return;

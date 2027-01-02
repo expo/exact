@@ -18,6 +18,8 @@ paths = [
     "cli",
     "engine/core-engine/tests/contract/choice-keys.json",
     "engine/core-engine/tests/contract/nested_press.contract",
+    "host/linux/tests/desktop/flat.contract",
+    "host/linux/tests/desktop/flat.json",
     "host/linux/tests/desktop/items.contract",
     "host/linux/tests/desktop/items.json",
     "web/src",

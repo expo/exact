@@ -1257,6 +1257,27 @@ component App:
       button "Readme" role="treeitem" aria-selected=(selected == "Readme") press=pick("Readme")
 ```
 
+On Linux, Windows and the web, the rows of a tree can also stand side by side, with their depth in `aria-level`. The parent of a row is the nearest row before it with a lower level. In this example, press Right on Work to open it and again to go to Plans. Left goes back to Work, and Left again closes it.
+
+```contract
+component App:
+  state opened = false
+  state note = ""
+  action toggle:
+    opened = !opened
+  action open(name: string):
+    note = name
+  view:
+    column:
+      column role="tree" aria-label="Files":
+        button "Work" role="treeitem" aria-level=1 aria-expanded=opened press=toggle
+        if opened:
+          button "Plans" role="treeitem" aria-level=2 padding-left=16 press=open("Plans")
+          button "Bills" role="treeitem" aria-level=2 padding-left=16 press=open("Bills")
+        button "Readme" role="treeitem" aria-level=1 press=open("Readme")
+      text note
+```
+
 On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
 
 For a native listbox, put `role="listbox"` on a `list` with `virtualized=true`. Give the loop one root element, a focusable button or pressable box with `role="option"`. For a tree, use `role="tree"` and `role="treeitem"`. On Android, a choice nested inside another box participates only while mounted.
@@ -1265,7 +1286,7 @@ With this row structure, Home and End reach the first and last available choices
 
 For choices at the row root, typing starts at the next row and wraps once. The next letter of a longer prefix checks the current match first. The search by row index checks at most 4,096 rows per letter and stops at the first match. Use `aria-label`, a plain title or a single unconditional text child. Give conditional or compound titles an explicit label. The search skips a name it cannot read without mounting the row.
 
-On macOS, iPad, Linux and Windows, arrows, Home, End and typing can also reach nested items outside the window. For example, put options inside a column with `role="group"`, or put a `list` with `role="group"` inside a tree. Use one virtualized list in the group. In a list with sections, the keys reach only the mounted items. Put the item at the same depth in every row: when some rows have it at the root and others inside a column, End can miss the nested ones. The search for nested items can check the whole list. It also handles a second letter that arrives before the window shows the first match.
+On macOS, iPad, Linux and Windows, arrows, Home, End and typing can also reach nested items outside the window. For example, put options inside a column with `role="group"`, or put a `list` with `role="group"` inside a tree. On Linux and Windows, a group can hold several virtualized lists, one after the other, and the keys go on from one to the next. On macOS and iPad, use one. In a list with sections, the keys reach only the mounted items. Put the item at the same depth in every row: when some rows have it at the root and others inside a column, End can miss the nested ones. The search for nested items can check the whole list. It also handles a second letter that arrives before the window shows the first match.
 
 ```contract
 component App:
@@ -1282,7 +1303,7 @@ component App:
 
 On macOS or iPad, press End to focus Town 999. Up skips the disabled rows and focuses Zurich. Typing Z from Town 999 reaches Zurich too. Press Space to select it.
 
-On the web, Linux and Windows, Tab also enters a virtualized list whose mounted rows are all disabled. It goes to the first available item and shows it.
+On the web, Linux and Windows, Tab also enters a virtualized list whose mounted rows are all disabled. It goes to the first available item and shows it. If no item of the list is available, Tab goes past the list.
 
 Use `aria-disabled` for a choice that a person can still click to learn why it is unavailable. The keys skip it, and the action checks the state:
 
@@ -1318,7 +1339,7 @@ component App:
 
 For a menu, use `role="menu"` on the list and `role="menuitem"` on each row’s button. On iOS, that `button` must be the root of the row: `exact check` refuses a menu item inside a column or on another element. On macOS and iPad, type the start of a menu item’s name to focus it. On the web, letters move no focus in a menu.
 
-Write the keys yourself for virtualized trees on the web and for a flat tree that uses `aria-level` to describe its branches. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
+Write the keys yourself for a virtualized tree on the web. On macOS, iPad and Android, also write Left and Right for a tree that describes its branches only with `aria-level`. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 
 ## Toolbars and grids
 

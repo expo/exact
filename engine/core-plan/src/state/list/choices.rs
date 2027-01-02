@@ -7,11 +7,15 @@ use exact_core::scene_delta::{has_role_token, Field, StringProperty};
 use exact_core::style_ir::StylePropId as P;
 use exact_plan::EventKind;
 
-/// An item that takes the focus.
+/// An item of a row.
 #[derive(Debug, PartialEq)]
 pub struct RowItem {
-    /// Its place among the items of the row, with those that do not take the focus.
+    /// Its place among the items of the row.
     pub at: usize,
+    /// Whether it does not take the focus.
+    pub off: bool,
+    /// Its `aria-level`.
+    pub level: Option<u32>,
     /// Whether another item of the row holds it, as a branch holds its children.
     pub nested: bool,
     pub label: String,
@@ -40,13 +44,19 @@ pub const BOUNDARIES: [&str; 8] = [
 struct Reader<'a> {
     plan: &'a Plan,
     role: &'a str,
-    count: usize,
     found: Vec<RowItem>,
 }
 
 fn string(node: &Node<Value>, wanted: Field) -> Option<&str> {
     let mut fields = node.fields.iter();
     fields.find_map(|(field, value)| value.as_ref()?.as_str().filter(|_| *field == wanted))
+}
+
+fn level(node: &Node<Value>) -> Option<u32> {
+    let mut fields = node.fields.iter();
+    let value =
+        fields.find_map(|(field, value)| value.as_ref().filter(|_| *field == Field::Heading));
+    value?.as_number().map(|level| level as u32)
 }
 
 fn on(node: &Node<Value>, flags: &[PropId]) -> bool {
@@ -146,16 +156,18 @@ impl Reader<'_> {
         let visible = visibility(node).unwrap_or(visible);
         let item = self.member(role);
         if item {
-            if !off && visible && self.focusable(node) {
-                let mut name = Name::default();
+            let off = off || !visible || !self.focusable(node);
+            let mut name = Name::default();
+            if !off {
                 self.name(node, false, &mut name);
-                self.found.push(RowItem {
-                    at: self.count,
-                    nested,
-                    label: name.text,
-                });
             }
-            self.count += 1;
+            self.found.push(RowItem {
+                at: self.found.len(),
+                off,
+                level: level(node),
+                nested,
+                label: name.text,
+            });
         }
         // The relationship that `exact_scene::choices::branch` reads from mounted items.
         let (mut branch, mut open) = (false, false);
@@ -186,14 +198,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (!list.sections.grouped()).then_some((rows, list.len()))
     }
 
-    /// The items of a row, mounted or not, that take the focus. Menu items include checkboxes and radio items.
+    /// The items of a row, mounted or not. Menu items include checkboxes and radio items.
     pub fn row_items(&self, id: SlotId, row: usize, role: &str) -> Option<Vec<RowItem>> {
         let list = self.list(id)?;
         list.get_row(row)?;
         let mut reader = Reader {
             plan: &self.plan,
             role,
-            count: 0,
             found: Vec::new(),
         };
         reader.read(&self.evaluate_row(list, row)?.node, false, true, false);

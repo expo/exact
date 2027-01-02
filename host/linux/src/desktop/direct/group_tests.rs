@@ -118,7 +118,25 @@ fn keys_reach_the_rows_that_are_not_mounted_on_wayland() {
     let source = hidden
         .replace(slider, button)
         .replace(r#"dialog aria-label="Notes":"#, notes);
-    let mut window = Window::open(&source, 1);
+    reach(&source, choices::row_steps());
+}
+
+#[test]
+fn keys_move_in_a_tree_of_flat_rows_on_wayland() {
+    use crate::desktop::groups::choices;
+    reach(choices::FLAT, choices::flat_steps());
+}
+
+#[test]
+fn keys_reach_the_rows_of_every_list_in_a_group_on_wayland() {
+    use crate::desktop::groups::choices;
+    reach(choices::LISTS, choices::list_steps());
+}
+
+/// Runs the steps of a page. Each item in focus shows whole.
+fn reach(source: &str, steps: Vec<Vec<String>>) {
+    use crate::desktop::groups::choices;
+    let mut window = Window::open(source, 1);
     window.host.window_focus(true);
     window.host.focus(window.find("Before"));
     let focused = |window: &Window| {
@@ -129,11 +147,19 @@ fn keys_reach_the_rows_that_are_not_mounted_on_wayland() {
         let c = controls.find(|c| c.target == target).unwrap();
         if c.name.is_empty() { &c.title } else { &c.name }.clone()
     };
-    for step in choices::row_steps() {
+    for step in steps {
         for key in choices::keys(&step) {
             window.key(key);
         }
-        while focused(&window) != step[1] {
+        let shows = |window: &Window, text: &String| {
+            !text.is_empty() && window.host.frame.controls.iter().any(|c| c.title == *text)
+        };
+        while focused(&window) != step[1]
+            || step
+                .get(2)
+                .is_some_and(|text| !text.is_empty() && !shows(&window, text))
+            || step.get(3).is_some_and(|text| shows(&window, text))
+        {
             window.next();
         }
         let Some(Hit::Control(target)) = window.host.focused else {

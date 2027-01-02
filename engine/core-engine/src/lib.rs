@@ -145,7 +145,7 @@ mod feeds;
 mod group_rows;
 mod input;
 #[cfg(any(feature = "choice-rows", exact_choice_keys))]
-pub use group_rows::{GroupRows, Reach, RowPlace, Stop};
+pub use group_rows::{GroupRows, ListRows, Reach, RowPlace, Stop};
 #[cfg(feature = "intersections")]
 mod intersections;
 mod journal;

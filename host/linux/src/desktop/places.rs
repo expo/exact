@@ -361,7 +361,7 @@ impl Groups {
         let elsewhere = self.elsewhere();
         let enter = |spot: &Spot| {
             let mut groups = elsewhere.iter().filter(|_| spot.widget.is_mapped());
-            let Some(&group) = groups.find(|&&group| node(group) == spot.at) else {
+            let Some(&(_, group)) = groups.find(|(list, _)| *list == spot.at.0) else {
                 return false;
             };
             self.enter(group, back);

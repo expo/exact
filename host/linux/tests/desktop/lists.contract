@@ -1,0 +1,30 @@
+component App:
+  state picked = ""
+  action pick(name: string):
+    picked = name
+  derive files = range(400).map(n => n == 150 ? "Empty" : n == 200 ? "Locked" : n == 245 ? "Quay" : n % 50 == 0 ? `Folder ${n}` : `Note ${n}`)
+  view:
+    scroll width="100%" height="100%":
+      column width=300:
+        button "Before"
+        list role="tree" aria-label="Files" virtualized=true height=72 estimated-item-height=24:
+          for name, n in files key=n:
+            button name role="treeitem" height=24 aria-level=(n % 50 == 0 ? 1 : 2) aria-expanded=(n % 50 == 0) disabled=(n % 50 > 0 && n % 50 < 41 && n != 245 || n > 150 && n <= 200) press=pick(name)
+        column role="listbox" aria-label="Places":
+          button "Top" role="option" press=pick("Top")
+          list virtualized=true height=72 estimated-item-height=24:
+            for n in range(300) key=n:
+              button (n == 200 ? "Zurich" : `City ${n}`) role="option" height=24 disabled=(n < 60) press=pick("City")
+          button "Middle" role="option" press=pick("Middle")
+          list virtualized=true height=72 estimated-item-height=24:
+            for n in range(300) key=n:
+              button `Lake ${n}` role="option" height=24 disabled=(n < 60) press=pick("Lake")
+          button "Bottom" role="option" press=pick("Bottom")
+        column role="listbox" aria-label="Waters":
+          list virtualized=true height=72 estimated-item-height=24:
+            for n in range(200) key=n:
+              button `Sea ${n}` role="option" height=24 disabled=(n < 60) press=pick("Sea")
+          list virtualized=true height=72 estimated-item-height=24:
+            for n in range(200) key=n:
+              button `Isle ${n}` role="option" height=24 disabled=(n < 60 || n > 120) press=pick("Isle")
+        button "After"

@@ -1,0 +1,24 @@
+component App:
+  state work = false
+  state plans = true
+  action open(name: string):
+    if name == "Work":
+      work = !work
+    if name == "Plans":
+      plans = !plans
+  view:
+    column width=320:
+      button "Before"
+      column role="tree" aria-label="Files":
+        button "Work" role="treeitem" aria-level=1 aria-expanded=work press=open("Work")
+        if work:
+          button "Old" role="treeitem" aria-level=2 disabled=true press=open("Old")
+          button "Plans" role="treeitem" aria-level=2 aria-expanded=plans press=open("Plans")
+          if plans:
+            button "Draft" role="treeitem" aria-level=3 press=open("Draft")
+          button "Bills" role="treeitem" aria-level=2 press=open("Bills")
+        button "Empty" role="treeitem" aria-level=1 aria-expanded=true press=open("Empty")
+        button "Home" role="treeitem" aria-expanded=true press=open("Home")
+        button "Photos" role="treeitem" aria-level=2 press=open("Photos")
+        button "Readme" role="treeitem" aria-level=1 press=open("Readme")
+      button "After"

@@ -988,7 +988,7 @@ fn a_key_from_a_row_that_left_reaches_its_neighbour_in_that_row() {
     ] {
         let stop = |name| Stop {
             node: named(&host, name).unwrap(),
-            place: RowPlace::Row(0),
+            place: RowPlace::Row(0, 0),
             named: false,
         };
         let stops = ["Folder 0", "Note 0"].map(stop);
@@ -1050,7 +1050,7 @@ fn a_key_after_the_list_lost_rows_reaches_a_row_that_it_has() {
         named: false,
     };
     let towns = host.find("towns").unwrap();
-    let other = stop(&host, "other", RowPlace::After);
+    let other = stop(&host, "other", RowPlace::Outside(1));
     let (last, _) = host
         .engine
         .reach_item(towns, other.node, &[other], &Reach::Previous)
@@ -1059,8 +1059,8 @@ fn a_key_after_the_list_lost_rows_reaches_a_row_that_it_has() {
     assert_eq!(host.find("town-299"), Some(last));
     // The window still has the frame with the last of the 300 rows.
     let stops = [
-        stop(&host, "town-298", RowPlace::Row(298)),
-        stop(&host, "town-299", RowPlace::Row(299)),
+        stop(&host, "town-298", RowPlace::Row(0, 298)),
+        stop(&host, "town-299", RowPlace::Row(0, 299)),
         other,
     ];
     let fewer = host.find("fewer").unwrap();

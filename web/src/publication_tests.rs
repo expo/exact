@@ -44,6 +44,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         menu_ends: false,
         widgets: false,
         tree: false,
+        levels: false,
         listbox: false,
         rows: false,
         popups: false,

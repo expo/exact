@@ -9,20 +9,31 @@ use exact_scene::choices::starts;
 #[cfg(not(exact_core_no_std))]
 use std::collections::HashMap;
 
-/// The one virtualized list in a keyboard group.
-pub struct GroupRows {
+/// The virtualized lists in a keyboard group, in reading order.
+pub struct GroupRows(pub Vec<ListRows>);
+
+pub struct ListRows {
     pub list: u32,
     /// The element around each mounted row, and its index.
     pub mounted: HashMap<u32, usize>,
     pub count: usize,
 }
 
-/// Where an item stands to the rows of the virtualized list.
+/// Where an item stands to the rows of the virtualized lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowPlace {
-    Before,
-    Row(usize),
-    After,
+    /// How many of the lists come before it.
+    Outside(usize),
+    /// The list, and the row in it.
+    Row(usize, usize),
+}
+
+impl GroupRows {
+    /// The place of the element around a mounted row.
+    pub fn row(&self, node: u32) -> Option<RowPlace> {
+        let mut lists = self.0.iter().enumerate();
+        lists.find_map(|(at, list)| Some(RowPlace::Row(at, *list.mounted.get(&node)?)))
+    }
 }
 
 /// An item that takes the focus, as the host shows it.
@@ -42,6 +53,10 @@ pub enum Reach {
     Next,
     /// The first item after the focused branch that no other item holds.
     Child,
+    /// The first item under the focused one in a tree whose items have an `aria-level`.
+    LowerLevel,
+    /// The item that the focused one is under in such a tree.
+    UpperLevel,
     Previous,
     /// The next item whose label starts with what a person typed. A single letter starts after the
     /// focused item.
@@ -53,11 +68,19 @@ pub enum Reach {
 enum Spot {
     /// A mounted item, by its place in the stops of the host.
     Stop(usize),
-    /// A half-open range without mounted stops. Seeking the last item
+    /// A half-open range of rows of a list without mounted stops. Seeking the last item
     /// of a long menu needs only the last row of this range.
-    Rows(usize, usize),
-    /// One of the items of such a row, if the row had the focus.
-    Item(usize, usize),
+    Rows(usize, usize, usize),
+    /// One of the items of such a row that take the focus, if the row had the focus.
+    Item(usize, usize, usize),
+}
+
+/// What a search does at an item.
+enum Found {
+    Passes,
+    Takes,
+    /// No item further on can be the one.
+    Ends,
 }
 
 /// Whether the keys of a listbox or a tree reach a list in it.
@@ -106,9 +129,9 @@ fn item_at(
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// The only virtualized list among the items of a group, or the group itself. None if the group
-    /// is off, or stands in something that is.
-    fn group_list(&self, group: u32) -> Option<SlotId> {
+    /// The virtualized lists among the items of a group, or the group itself, in reading order.
+    /// None if one holds another. A list that is off, or stands in something that is, has no items.
+    fn group_lists(&self, group: u32) -> Option<Vec<SlotId>> {
         if const { SELECT & exact_core_plan::WINDOWS == 0 } {
             return None;
         }
@@ -134,33 +157,74 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             });
             around == Some(group) && !off
         };
-        let mut lists = session.virtualized_list_slots().into_iter().filter(inside);
-        lists.next().filter(|_| lists.next().is_none())
+        let lists = session.virtualized_list_slots().into_iter().filter(inside);
+        let mut lists: Vec<_> = lists.collect();
+        if lists.len() > 1 {
+            let nested = |&list: &SlotId| {
+                let around =
+                    reader.ancestor(list, |id| id == group || id != list && lists.contains(&id));
+                around != Some(group)
+            };
+            if lists.iter().any(nested) {
+                return None;
+            }
+            // The place of each element around the list among the children of its parent.
+            let path = |&list: &SlotId| {
+                let mut path = Vec::new();
+                let mut child = list;
+                reader.ancestor(list, |id| {
+                    if id != child {
+                        let mut children = Vec::new();
+                        let children = reader.append_children(id, &mut children);
+                        path.push(children.iter().position(|&at| at == child));
+                        child = id;
+                    }
+                    id == group
+                });
+                path.reverse();
+                path
+            };
+            lists.sort_by_cached_key(path);
+        }
+        // A list with sections mounts a part of a row, so its items stand outside the others.
+        lists.retain(|&list| session.list_rows_mounted(list).is_some());
+        (!lists.is_empty()).then_some(lists)
     }
 
     /// None if the keys of the group need only its mounted items.
     pub fn group_rows(&self, group: u32) -> Option<GroupRows> {
         let rows = self.indexed_group(group)?;
-        (rows.mounted.len() != rows.count).then_some(rows)
+        let more = |list: &ListRows| list.mounted.len() != list.count;
+        rows.0.iter().any(more).then_some(rows)
     }
 
     fn indexed_group(&self, group: u32) -> Option<GroupRows> {
-        let list = self.group_list(group)?;
+        let lists = self.group_lists(group)?;
         let session = self.session.as_ref()?;
-        let (rows, count) = session.list_rows_mounted(list)?;
         let reader = session.reader();
-        let mounted = rows
-            .into_iter()
-            .filter_map(|(slot, row)| Some((reader.number(slot)?, row)));
-        Some(GroupRows {
-            list: reader.number(list)?,
-            mounted: mounted.collect(),
-            count,
-        })
+        let lists = lists.into_iter().map(|list| {
+            let (rows, count) = session.list_rows_mounted(list)?;
+            let mounted = rows
+                .into_iter()
+                .filter_map(|(slot, row)| Some((reader.number(slot)?, row)));
+            Some(ListRows {
+                list: reader.number(list)?,
+                mounted: mounted.collect(),
+                count,
+            })
+        });
+        lists.collect::<Option<_>>().map(GroupRows)
     }
 
-    /// The item that a key reaches, and its list. The row is mounted then. `stops` are in
-    /// reading order. `focused` is no stop when Tab enters the group. None keeps the focus.
+    /// The `aria-level` of an element.
+    pub fn level(&self, node: u32) -> Option<u32> {
+        let (session, node) = self.mounted_node(node)?;
+        session.reader().get(node)?.properties.heading_level()
+    }
+
+    /// The item that a key reaches, and the list that holds it or is beside it. Its row is mounted
+    /// then. `stops` are in reading order. `focused` is no stop when Tab enters the group. None
+    /// keeps the focus.
     pub fn reach_item(
         &mut self,
         group: u32,
@@ -168,18 +232,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         stops: &[Stop],
         reach: &Reach,
     ) -> Option<(u32, u32)> {
-        let list = self.group_list(group)?;
+        let lists = self.group_lists(group)?;
         let session = self.session.as_ref()?;
-        let (rows, count) = session.list_rows_mounted(list)?;
         let reader = session.reader();
-        let number = reader.number(list)?;
-        let rows: HashMap<_, _> = rows.into_iter().collect();
-        // The list can have moved since the host read its stops.
-        let mounted = |stop: &Stop, row| {
-            let id = self.view.numbers.resolve(&reader, stop.node);
-            let held = id.and_then(|id| reader.ancestor(id, |id| rows.contains_key(&id)));
-            held.is_some_and(|held| rows[&held] == row)
-        };
         let (_, group) = self.mounted_node(group)?;
         let owner = reader.get(group)?.properties;
         let (role, wraps) = if owner.has_role_token("menu") {
@@ -192,41 +247,63 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             ("option", false)
         };
         let from = stops.iter().position(|stop| stop.node == focused);
-        let first = stops
-            .iter()
-            .take_while(|stop| stop.place == RowPlace::Before)
-            .count();
-        let mut order: Vec<_> = (0..first).map(Spot::Stop).collect();
-        let mut next = first;
-        let mut row = 0;
-        while row < count {
-            let end = match stops.get(next).map(|stop| stop.place) {
-                Some(RowPlace::Row(at)) => at.min(count),
-                _ => count,
-            };
-            if row < end {
-                order.push(Spot::Rows(row, end));
-                row = end;
-                continue;
+        let mut order = Vec::new();
+        let mut counts = Vec::new();
+        let mut next = 0;
+        let outside = |order: &mut Vec<_>, next: &mut usize, at| {
+            while (stops.get(*next)).is_some_and(|stop| stop.place == RowPlace::Outside(at)) {
+                order.push(Spot::Stop(*next));
+                *next += 1;
             }
-            let start = next;
-            while stops
-                .get(next)
-                .is_some_and(|stop| stop.place == RowPlace::Row(row))
-            {
+        };
+        for (at, &list) in lists.iter().enumerate() {
+            outside(&mut order, &mut next, at);
+            let (rows, count) = session.list_rows_mounted(list)?;
+            counts.push(count);
+            let rows: HashMap<_, _> = rows.into_iter().collect();
+            // The list can have moved since the host read its stops.
+            let mounted = |stop: &Stop, row| {
+                let id = self.view.numbers.resolve(&reader, stop.node);
+                let held = id.and_then(|id| reader.ancestor(id, |id| rows.contains_key(&id)));
+                held.is_some_and(|held| rows[&held] == row)
+            };
+            let mut row = 0;
+            while row < count {
+                let end = match stops.get(next).map(|stop| stop.place) {
+                    Some(RowPlace::Row(of, held)) if of == at => held.min(count),
+                    _ => count,
+                };
+                if row < end {
+                    order.push(Spot::Rows(at, row, end));
+                    row = end;
+                    continue;
+                }
+                let start = next;
+                while stops
+                    .get(next)
+                    .is_some_and(|stop| stop.place == RowPlace::Row(at, row))
+                {
+                    next += 1;
+                }
+                if start < next && stops[start..next].iter().all(|stop| mounted(stop, row)) {
+                    order.extend((start..next).map(Spot::Stop));
+                } else if from.is_some_and(|from| (start..next).contains(&from)) {
+                    let items = session.row_items(list, row, role)?;
+                    let items = items.iter().filter(|item| !item.off).count();
+                    order.extend((0..items).map(|item| Spot::Item(at, row, item)));
+                } else {
+                    order.push(Spot::Rows(at, row, row + 1));
+                }
+                row += 1;
+            }
+            // The list can have lost the last rows of that frame.
+            let lost = |stop: &Stop| matches!(stop.place, RowPlace::Row(of, _) if of == at);
+            while stops.get(next).is_some_and(lost) {
+                order.push(Spot::Stop(next));
                 next += 1;
             }
-            if start < next && stops[start..next].iter().all(|stop| mounted(stop, row)) {
-                order.extend((start..next).map(Spot::Stop));
-            } else if from.is_some_and(|from| (start..next).contains(&from)) {
-                let items = session.row_items(list, row, role)?;
-                order.extend((0..items.len()).map(|item| Spot::Item(row, item)));
-            } else {
-                order.push(Spot::Rows(row, row + 1));
-            }
-            row += 1;
         }
-        order.extend((next..stops.len()).map(Spot::Stop));
+        outside(&mut order, &mut next, lists.len());
         let at = from.and_then(|from| {
             let before = stops[..from].iter().rev();
             let nth = before
@@ -235,9 +312,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             order.iter().position(|spot| match *spot {
                 Spot::Stop(i) => i == from,
                 Spot::Rows(..) => false,
-                Spot::Item(_, item) => item == nth,
+                Spot::Item(_, _, item) => item == nth,
             })
         });
+        // An item without a level is at the first one.
+        let level = |node| self.level(node).unwrap_or(1);
+        let own = match reach {
+            Reach::LowerLevel | Reach::UpperLevel => level(focused),
+            _ => 0,
+        };
         let (backward, typed) = match reach {
             Reach::First => (false, ""),
             Reach::Last => (true, ""),
@@ -249,11 +332,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 order.rotate_left(at?);
                 (true, "")
             }
-            Reach::Next | Reach::Child => {
+            Reach::Next | Reach::Child | Reach::LowerLevel => {
                 order.drain(..=at?);
                 (false, "")
             }
-            Reach::Previous => {
+            Reach::Previous | Reach::UpperLevel => {
                 order.truncate(at?);
                 (true, "")
             }
@@ -263,30 +346,51 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 (false, text.as_str())
             }
         };
-        let fits = |item: &exact_core_plan::RowItem| {
-            starts(&item.label, typed) && !(item.nested && matches!(reach, Reach::Child))
+        let judge = |off: bool, level: u32, fits: bool| match reach {
+            Reach::UpperLevel if level >= own => Found::Passes,
+            Reach::UpperLevel if off => Found::Ends,
+            Reach::LowerLevel if level <= own => Found::Ends,
+            _ if off || !fits => Found::Passes,
+            _ => Found::Takes,
+        };
+        let read = |item: &exact_core_plan::RowItem| {
+            let inner = if item.nested { u32::MAX } else { 1 };
+            let fits =
+                starts(&item.label, typed) && !(item.nested && matches!(reach, Reach::Child));
+            judge(item.off, item.level.unwrap_or(inner), fits)
         };
         enum Destination {
-            Mounted(u32),
-            InRow(usize, usize),
+            Mounted(u32, usize),
+            InRow(usize, usize, usize),
         }
+        // `Some(None)` ends the search.
         let find = |spot: Spot| match spot {
             Spot::Stop(i) => {
-                // The list can have lost the last rows of that frame.
-                let lost = matches!(stops[i].place, RowPlace::Row(row) if row >= count);
-                (!lost && (typed.is_empty() || stops[i].named))
-                    .then_some(Destination::Mounted(stops[i].node))
+                let stop = &stops[i];
+                let (list, lost) = match stop.place {
+                    RowPlace::Row(list, row) => (list, row >= counts[list]),
+                    RowPlace::Outside(before) => (before.min(lists.len() - 1), false),
+                };
+                let level = if own > 0 { level(stop.node) } else { 0 };
+                match judge(lost, level, typed.is_empty() || stop.named) {
+                    Found::Passes => None,
+                    Found::Takes => Some(Some(Destination::Mounted(stop.node, list))),
+                    Found::Ends => Some(None),
+                }
             }
-            Spot::Rows(start, end) => {
+            Spot::Rows(at, start, end) => {
                 let in_row = |row| {
-                    let items = session.row_items(list, row, role)?;
-                    let mut items = items.iter().filter(|item| fits(item));
-                    let item = if backward {
-                        items.next_back()
+                    let items = session.row_items(lists[at], row, role)?;
+                    let found = |item: &exact_core_plan::RowItem| match read(item) {
+                        Found::Passes => None,
+                        Found::Takes => Some(Some(Destination::InRow(at, row, item.at))),
+                        Found::Ends => Some(None),
+                    };
+                    if backward {
+                        items.iter().rev().find_map(found)
                     } else {
-                        items.next()
-                    }?;
-                    Some(Destination::InRow(row, item.at))
+                        items.iter().find_map(found)
+                    }
                 };
                 if backward {
                     (start..end).rev().find_map(in_row)
@@ -294,21 +398,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     (start..end).find_map(in_row)
                 }
             }
-            Spot::Item(row, item) => {
-                let items = session.row_items(list, row, role)?;
-                let item = items.get(item).filter(|item| fits(item))?;
-                Some(Destination::InRow(row, item.at))
+            Spot::Item(at, row, item) => {
+                let items = session.row_items(lists[at], row, role)?;
+                let item = items.iter().filter(|item| !item.off).nth(item)?;
+                match read(item) {
+                    Found::Passes => None,
+                    Found::Takes => Some(Some(Destination::InRow(at, row, item.at))),
+                    Found::Ends => Some(None),
+                }
             }
         };
         let destination = if backward {
             order.into_iter().rev().find_map(find)
         } else {
             order.into_iter().find_map(find)
-        }?;
-        let (row, mut item) = match destination {
-            Destination::Mounted(node) => return Some((node, number)),
-            Destination::InRow(row, item) => (row, item),
+        }??;
+        let (list, row, mut item) = match destination {
+            Destination::Mounted(node, list) => return Some((node, reader.number(lists[list])?)),
+            Destination::InRow(list, row, item) => (lists[list], row, item),
         };
+        let number = reader.number(list)?;
         let session = self.session.as_mut()?;
         let row = session.reveal_position(list, row).ok()??;
         self.view.forget_frames();
@@ -346,8 +455,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let scene = self.view.scene.snapshot();
         let owner = scene.role(group)?;
         let mut stops = Vec::new();
-        let mut stack = vec![(group, RowPlace::Before)];
-        let mut after = false;
+        let mut stack = vec![(group, RowPlace::Outside(0))];
+        let mut passed = 0;
         while let Some((node, place)) = stack.pop() {
             let item = scene.item(node)?;
             let role = scene.role(node)?;
@@ -375,13 +484,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             {
                 continue;
             }
-            after |= node == rows.list;
-            let place = if let Some(&at) = rows.mounted.get(&node) {
-                RowPlace::Row(at)
-            } else if after && place == RowPlace::Before {
-                RowPlace::After
-            } else {
-                place
+            passed += usize::from(rows.0.get(passed).is_some_and(|rows| rows.list == node));
+            let place = match place {
+                RowPlace::Outside(_) => rows.row(node).unwrap_or(RowPlace::Outside(passed)),
+                row => row,
             };
             let member = match owner {
                 Role::Tree => role == Role::Treeitem,
@@ -415,14 +521,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let child = |id| exact_scene::choices::branch(&*scene, group, id) == Some(focused);
             // Each row wrapper has the branch of the virtual list's children.
-            // A list in a different branch leaves this one in mounted order.
-            if !scene
-                .item(rows.list)?
-                .children
-                .first()
-                .copied()
-                .is_some_and(child)
-            {
+            // Without a list in this branch, its mounted items are all it has.
+            let held = |rows: &ListRows| {
+                let first = scene.item(rows.list).and_then(|item| item.children.first());
+                first.copied().is_some_and(child)
+            };
+            if !rows.0.iter().any(held) {
                 return stops
                     .iter()
                     .find(|stop| child(stop.node))

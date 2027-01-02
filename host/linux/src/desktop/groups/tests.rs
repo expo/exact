@@ -67,33 +67,6 @@ fn keys_move_in_groups_on_gtk() {
     });
 }
 
-#[test]
-#[ignore = "requires an isolated X11 display with xdotool"]
-fn keys_move_in_listboxes_and_trees_on_gtk() {
-    let name = "groups::tests::keys_move_in_listboxes_and_trees_on_gtk";
-    in_window(name, contract::compile(choices::PAGE).unwrap(), async {
-        let hand = Hand::opened("Before").await;
-        hand.click("1", "Before").await;
-        hand.focused("Before").await;
-        for step in choices::steps() {
-            match step[0].strip_prefix('@') {
-                Some(name) => hand.click("1", name).await,
-                // The letters of a label follow each other without a pause.
-                None => hand.run(&[&["key"], &*choices::keys(&step)].concat()).await,
-            }
-            if let Some(text) = step.get(2).filter(|text| !text.is_empty()) {
-                hand.shows(text).await;
-            }
-            if let Some(text) = step.get(3) {
-                let gone = |window: &Window| labelled(window.upcast_ref(), text).is_none();
-                hand.eventually(gone).await;
-            }
-            hand.focused(&step[1]).await;
-        }
-        hand.0.close();
-    });
-}
-
 /// Whether the scrollers around the focused widget show all of it.
 fn focus_in_view(window: &Window) -> bool {
     let Some(focus) = GtkWindowExt::focus(window) else {
@@ -108,24 +81,77 @@ fn focus_in_view(window: &Window) -> bool {
     })
 }
 
-#[test]
-#[ignore = "requires an isolated X11 display with xdotool"]
-fn keys_reach_the_rows_that_are_not_mounted_on_gtk() {
-    let name = "groups::tests::keys_reach_the_rows_that_are_not_mounted_on_gtk";
-    in_window(name, contract::compile(choices::ROWS).unwrap(), async {
+/// Runs the steps of a page. `in_view` says that each item in focus shows whole.
+fn run_steps(test: &str, source: &str, steps: Vec<Vec<String>>, in_view: bool) {
+    let name = format!("groups::tests::{test}");
+    in_window(&name, contract::compile(source).unwrap(), async move {
         let hand = Hand::opened("Before").await;
         hand.click("1", "Before").await;
         hand.focused("Before").await;
-        for step in choices::row_steps() {
-            hand.run(&[&["key"], &*choices::keys(&step)].concat()).await;
-            hand.focused(&step[1]).await;
-            hand.eventually(focus_in_view).await;
-            if let Some(text) = step.get(2) {
+        for step in steps {
+            match step[0].strip_prefix('@') {
+                Some(name) => hand.click("1", name).await,
+                // The letters of a label follow each other without a pause.
+                None => hand.run(&[&["key"], &*choices::keys(&step)].concat()).await,
+            }
+            if let Some(text) = step.get(2).filter(|text| !text.is_empty()) {
                 hand.shows(text).await;
+            }
+            if let Some(text) = step.get(3) {
+                let gone = |window: &Window| labelled(window.upcast_ref(), text).is_none();
+                hand.eventually(gone).await;
+            }
+            hand.focused(&step[1]).await;
+            if in_view {
+                hand.eventually(focus_in_view).await;
             }
         }
         hand.0.close();
     });
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn keys_move_in_listboxes_and_trees_on_gtk() {
+    run_steps(
+        "keys_move_in_listboxes_and_trees_on_gtk",
+        choices::PAGE,
+        choices::steps(),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn keys_reach_the_rows_that_are_not_mounted_on_gtk() {
+    run_steps(
+        "keys_reach_the_rows_that_are_not_mounted_on_gtk",
+        choices::ROWS,
+        choices::row_steps(),
+        true,
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn keys_move_in_a_tree_of_flat_rows_on_gtk() {
+    run_steps(
+        "keys_move_in_a_tree_of_flat_rows_on_gtk",
+        choices::FLAT,
+        choices::flat_steps(),
+        true,
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn keys_reach_the_rows_of_every_list_in_a_group_on_gtk() {
+    run_steps(
+        "keys_reach_the_rows_of_every_list_in_a_group_on_gtk",
+        choices::LISTS,
+        choices::list_steps(),
+        true,
+    );
 }
 
 #[test]
@@ -142,17 +168,6 @@ fn keys_pass_over_the_items_that_are_off_on_gtk() {
         hand.focused("Before").await;
         for step in choices::item_steps() {
             hand.run(&[&["key"], &*choices::keys(&step)].concat()).await;
-            if [["Tab", "After"], ["shift+Tab", "Town 60"]].contains(&[&*step[0], &*step[1]]) {
-                let scroller = |window: &Window| {
-                    GtkWindowExt::focus(window).is_some_and(|w| w.is::<gtk4::ScrolledWindow>())
-                };
-                // GTK gives the focus to a scroller that holds nothing for it: here to those of
-                // the lists around `Shop`, `Road` and `Path`.
-                for _ in 0..3 {
-                    hand.eventually(scroller).await;
-                    hand.key(&step[0]).await;
-                }
-            }
             hand.focused(&step[1]).await;
             if let Some(text) = step.get(2) {
                 hand.shows(text).await;
@@ -307,14 +322,19 @@ fn an_action_that_moves_the_focus_keeps_it_on_gtk() {
 fn keys_that_follow_a_far_move_start_from_its_item_on_gtk() {
     let source = r#"component App:
   state heard = ""
+  state taken = ""
   action hear(key: string):
     heard = `${heard} ${key}`
+  action take(name: string):
+    taken = name
   view:
     column keydown=hear:
       list role="listbox" aria-label="Towns" virtualized=true height=144 estimated-item-height=24:
         for n in range(300) key=n:
-          button (n == 100 ? "Elm" : n == 200 ? "Edge" : `Town ${n}`) role="option" height=24
+          button (n == 100 ? "Elm" : n == 200 ? "Edge" : `Town ${n}`) role="option" height=24 press=take(n == 100 ? "Elm" : `Town ${n}`)
+      button "After"
       text `Heard${heard}`
+      text `Took ${taken}`
 "#;
     let name = "groups::tests::keys_that_follow_a_far_move_start_from_its_item_on_gtk";
     in_window(name, contract::compile(source).unwrap(), async {
@@ -327,12 +347,21 @@ fn keys_that_follow_a_far_move_start_from_its_item_on_gtk() {
             (&["Home", "Down", "Down"], "Town 2"),
             (&["e", "d"], "Edge"),
             (&["Up"], "Town 199"),
+            (&["End", "Return"], "Town 299"),
         ] {
             hand.run(&[&["key"], keys].concat()).await;
             hand.focused(item).await;
         }
-        hand.shows("Heard End ArrowUp Home ArrowDown ArrowDown e d ArrowUp")
-            .await;
+        hand.shows("Took Town 299").await;
+        hand.run(&["key", "Home", "e", "Return"]).await;
+        hand.shows("Took Elm").await;
+        // Tab starts from the item too, and nothing else in the window takes it.
+        hand.run(&["key", "End", "Tab"]).await;
+        hand.focused("After").await;
+        hand.shows(
+            "Heard End ArrowUp Home ArrowDown ArrowDown e d ArrowUp End Enter Home e Enter End Tab",
+        )
+        .await;
         hand.0.close();
     });
 }
@@ -343,7 +372,7 @@ fn tab_finds_an_item_that_turns_on_after_it_found_none_on_gtk() {
     let name = "groups::tests::tab_finds_an_item_that_turns_on_after_it_found_none_on_gtk";
     in_window(name, contract::compile(LATER).unwrap(), async {
         let hand = Hand::opened("Pad").await;
-        // The list has the focus itself, and Tab comes back to it.
+        // Nothing takes the focus yet.
         for _ in 0..3 {
             hand.key("Tab").await;
             glib::timeout_future(std::time::Duration::from_millis(200)).await;

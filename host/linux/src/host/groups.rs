@@ -117,6 +117,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 rtl,
                 self.engine.list_rows(owner).is_some(),
                 self.engine.group_rows(owner),
+                |node| self.engine.level(node),
             );
             supplied = choices.is_none();
         }

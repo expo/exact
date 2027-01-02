@@ -50,6 +50,22 @@ export function registerWindowedListbox(published) {
       expect(await page.locator(':focus').getAttribute('aria-label')).toBe('After');
     }, [], {}, engine);
   }
+  // Tab passes a list without an option to take it, and finds one that turns on outside the window.
+  for (const engine of ['chromium', 'firefox', 'webkit']) {
+    const source = windowedChoices('button i.toString() height=24 role="option" disabled=(i != picked) press=pick(i)')
+      .replace('state picked = 1', 'state picked = 300')
+      .replace('      input aria-label="Before"\n', '      input aria-label="Before" keydown=turn\n')
+      .replace('  view:', '  action turn(key: string):\n    if key == "Enter":\n      picked = picked == 300 ? 150 : 300\n  view:');
+    published(`${engine} virtual listbox whose options are all off`, 'windowed-off-' + engine, source, '/', async page => {
+      for (const label of ['After', '150', 'After']) {
+        await page.locator('input').first().focus();
+        await page.keyboard.press('Tab');
+        expect(await page.evaluate(() => document.activeElement.ariaLabel || document.activeElement.textContent)).toBe(label);
+        await page.locator('input').first().focus();
+        await page.keyboard.press('Enter');
+      }
+    }, [], {}, engine);
+  }
   // Only the page can tell that no option shows, so the list mounts its rows to find one. It looks
   // once, and the next Tab leaves it.
   for (const engine of ['chromium', 'firefox', 'webkit']) {

@@ -61,7 +61,8 @@ component Two(n: number, press: action()):
     assert_eq!(mounted.len(), count);
     let items = |row| {
         let items = s.row_items(rows, row, "option").unwrap();
-        let items = items.into_iter().map(|item| (item.at, item.label));
+        let items = items.into_iter().filter(|item| !item.off);
+        let items = items.map(|item| (item.at, item.label));
         items.collect::<Vec<_>>()
     };
     let item = |at, label: &str| (at, label.to_string());
