@@ -1136,14 +1136,21 @@ fn compiled_calls_retire_with_their_window_or_ticket() {
     use exact_app::abi;
 
     #[derive(Default)]
-    struct Held;
+    struct Held {
+        started: std::cell::Cell<u32>,
+        pending: std::rc::Rc<()>,
+    }
     impl Library for Held {
         fn call(self: std::rc::Rc<Self>, _: &str, args: Vec<Value>, _: Vec<RawTable>) -> Answering {
+            self.started.set(self.started.get() + 1);
             Box::pin(async move {
                 if matches!(&args[0], Value::Text(s) if s == "wait") {
+                    let _held = self.pending.clone();
                     return std::future::pending().await;
                 }
-                Ok(Answer::Value(Value::Text("late".into())))
+                let pending = std::rc::Rc::strong_count(&self.pending) - 1;
+                let counts = format!("{} started, {pending} pending", self.started.get());
+                Ok(Answer::Value(Value::Text(counts)))
             })
         }
     }
@@ -1168,6 +1175,11 @@ fn compiled_calls_retire_with_their_window_or_ticket() {
     unsafe { app.origin.libraries.install(&libraries).unwrap() };
     app.carrier.pick("acct-a");
     app.press(A, "sign-in");
+    post(app.engine(A), "draft", Some("wait"));
+    post(app.engine(A), "draft", Some(""));
+    app.turn();
+    assert_eq!(app.origin.libraries.active(), 0);
+
     for id in [A, B] {
         post(app.engine(id), "draft", Some("wait"));
     }
@@ -1179,11 +1191,21 @@ fn compiled_calls_retire_with_their_window_or_ticket() {
     app.turn();
     assert_eq!(app.origin.libraries.active(), 0);
 
-    let seen = ready.count();
-    post(app.engine(B), "draft", Some("answer"));
+    let reply = |app: &mut App, draft| {
+        let seen = ready.count();
+        post(app.engine(B), "draft", Some(draft));
+        app.turn();
+        ready.after(seen, Instant::now() + Duration::from_secs(10));
+        assert!(ready.count() > seen);
+    };
+    reply(&mut app, "probe");
     app.turn();
-    ready.after(seen, Instant::now() + Duration::from_secs(10));
-    assert!(ready.count() > seen);
+    assert_eq!(
+        app.engine(B).resource("preview").unwrap().as_str(),
+        Some("3 started, 0 pending")
+    );
+
+    reply(&mut app, "answer");
     let stale = app.origin.stale();
     app.close(B);
     assert_eq!(app.origin.stale(), stale + 1);

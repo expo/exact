@@ -283,7 +283,7 @@ A Mac account collection can call a compiled source that returns one value, even
 resource preview = caption(draftText) when draftText != "" as shape string else empty()
 ```
 
-Clearing the draft or closing the window cancels its pending call. Another window can keep waiting for its own caption.
+If you clear the draft or close the window before the host starts the call, the library never receives it. If the call is already running, the host cancels it on its next pass. Another window can keep waiting for its own caption.
 
 The Mac check refuses a call to a method whose signature declares a stream. If a callback opens a stream at run time, the host cancels it before showing a sample and the resource fails once.
 
