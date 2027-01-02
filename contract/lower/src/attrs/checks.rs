@@ -7,6 +7,18 @@ use contract_syntax::{Attr, Expr};
 pub(super) fn names_scroll_target(value: &Expr) -> bool {
     match value {
         Expr::Str(word, _) => exact_kernel_style::safe_area::bottom_bar(word).is_some(),
+        Expr::Template(parts, _) => {
+            use contract_syntax::TemplatePart;
+            // Only the ID accepts an underscore, so every hole must lie inside it.
+            let shape: String = parts
+                .iter()
+                .map(|part| match part {
+                    TemplatePart::Text(text) => text.as_str(),
+                    TemplatePart::Expr(_) => "_",
+                })
+                .collect();
+            exact_kernel_style::safe_area::bottom_bar(&shape).is_some()
+        }
         Expr::Ternary(_, yes, no, _) => names_scroll_target(yes) && names_scroll_target(no),
         _ => false,
     }

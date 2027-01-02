@@ -137,7 +137,15 @@ fn bottom_bar_names_the_scroll_and_the_hosts_that_reserve_it() {
     ] {
         assert!(contract::compile(&source.replace("bottom #books 8px", invalid)).is_err());
     }
-    for invalid in [r#""bottom #detail-books -1px""#, "computed"] {
+    for invalid in [
+        r#""bottom #detail-books -1px""#,
+        "computed",
+        "`top #books-${compact}`",
+        "`bottom books-${compact}`",
+        "`bottom #books-${compact} -2px`",
+        "`bottom #books-${compact} 8em`",
+        "`bottom #books ${compact}px`",
+    ] {
         let bad = source.replace(r#""bottom #detail-books 8px""#, invalid);
         assert_eq!(
             contract::compile(&bad).err().unwrap().id,

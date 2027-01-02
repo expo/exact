@@ -211,14 +211,17 @@ pub fn activation_point(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActivationPoint)
 }
 
-/// On a scroll port the inset sets margins. On a bottom bar it names the
-/// port, even when the chosen ID depends on a component argument.
+fn scroll_port(node: &exact_plan::NodesRow) -> bool {
+    use crate::vocab::NodeType;
+    node.node_type == NodeType::ScrollView as u8 || node.node_type == NodeType::List as u8
+}
+
+/// On a scroll port the inset sets margins. On a bottom bar it names the port.
 pub fn has_bottom_bar(plan: &Plan) -> bool {
-    use crate::vocab::{NodeType, PropId};
     plan.nodes.iter().any(|node| {
-        node.node_type != NodeType::ScrollView as u8
-            && node.node_type != NodeType::List as u8
-            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::ScrollContentInset))
+        !scroll_port(&node)
+            && node_bindings(plan, &node)
+                .any(|b| b.is_prop(crate::vocab::PropId::ScrollContentInset))
     })
 }
 
@@ -266,7 +269,7 @@ fn native_bar_target(plan: &Plan, include_computed: bool) -> Option<(exact_plan:
     let mut found = None;
     mounts.visit_child_sites(|bar, parent, _| {
         let node = plan.node(bar);
-        if found.is_some() || visit(&node) {
+        if found.is_some() || scroll_port(&node) || visit(&node) {
             return;
         }
         let under = |view: &NodesRow| {
@@ -277,18 +280,19 @@ fn native_bar_target(plan: &Plan, include_computed: bool) -> Option<(exact_plan:
                 .contains(&parent)
         };
         for b in node_bindings(plan, &node).filter(|b| b.is_prop(PropId::ScrollContentInset)) {
-            // Contract requires a complete literal declaration in each arm.
-            for value in written_results(plan, b.expr) {
-                let Some((target, _)) =
-                    value.as_str().and_then(exact_schema::safe_area::bottom_bar)
-                else {
+            for value in crate::code::results::<false>(plan, b.expr, |_| false) {
+                let target = value
+                    .as_ref()
+                    .and_then(|v| v.as_str())
+                    .and_then(exact_schema::safe_area::bottom_bar)
+                    .map(|(id, _)| id);
+                if target.is_none() && !include_computed {
                     continue;
-                };
-                if views
-                    .iter()
-                    .any(|(view, id)| id.as_deref().is_none_or(|id| id == target) && under(view))
-                {
-                    found = Some((bar, String::from(target)));
+                }
+                if views.iter().any(|(view, id)| {
+                    (id.is_none() || target.is_none() || id.as_deref() == target) && under(view)
+                }) {
+                    found = Some((bar, String::from(target.unwrap_or_default())));
                     return;
                 }
             }

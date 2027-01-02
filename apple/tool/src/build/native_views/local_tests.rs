@@ -603,6 +603,10 @@ fn bar_space_links_only_when_a_bar_can_name_a_native_view() {
     let bar = r##"-exact-scroll-content-inset="bottom #rows""##;
     assert!(links(r#"id="rows""#, bar));
     assert!(links("id=name", bar));
+    let visit = "-exact-scroll-content-inset=`bottom #items-${name} 8px`";
+    assert!(links("id=`items-${name}`", visit));
+    assert!(links(r#"id="items-rows""#, visit));
+    assert!(!links("", visit));
     assert!(links(
         r#"id="rows""#,
         r##"-exact-scroll-content-inset=(name == "rows" ? "bottom #rows" : "bottom #other")"##

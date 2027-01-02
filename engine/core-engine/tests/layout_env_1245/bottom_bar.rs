@@ -333,3 +333,31 @@ component App:
         assert_eq!(found, edges, "step {step}");
     }
 }
+
+#[test]
+fn mounted_visits_reserve_only_their_own_bars() {
+    let plan = compile(
+        r##"
+component App:
+  view:
+    column:
+      for visit in range(2) key=visit:
+        column navigationKey=`${visit}` position="relative" height=200:
+          list id=`items-${visit}` testId=`list-${visit}` flex=1:
+            section:
+              row:
+                text "Item"
+          row position="absolute" bottom=0 height=(40 + visit) -exact-scroll-content-inset=`bottom #items-${visit} 8px`
+"##,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for (list, height) in [("list-0", 40.), ("list-1", 41.)] {
+        let (p, _) = scene
+            .row::<ScrollPolicy>(node_id(&mut engine, list))
+            .unwrap();
+        assert_eq!((p.content_bottom, p.vertical_bottom), (height + 8., height));
+    }
+}

@@ -716,7 +716,7 @@ impl Lowerer<'_> {
                 if !checks::names_scroll_target(&a.value) {
                     return err(
                         "lower-attr-value",
-                        r##"On a bottom bar, use `-exact-scroll-content-inset="bottom #books 8px"` with a unique ID on a list, scroll or native view under the bar’s parent and an optional nonnegative px gap."##,
+                        r##"On a bottom bar, use `-exact-scroll-content-inset="bottom #books 8px"` with a unique list, scroll or native view ID under the bar’s parent. Interpolate only the ID. The optional gap must be a nonnegative px length."##,
                         a.span,
                     );
                 }

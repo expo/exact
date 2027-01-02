@@ -12,13 +12,10 @@ pub(super) fn takes_space(kind: Kind) -> bool {
     matches!(kind, Kind::Scroll | Kind::NativeView)
 }
 
-fn bar<R>(row: &TextNode, read: impl FnOnce(&str, f32) -> R) -> Option<R> {
+fn bar<R>(row: &TextNode, read: impl FnOnce(&str) -> R) -> Option<R> {
     let set = row.properties.carried()?;
     let text = carried::column_text(set.as_ref(), PropId::ScrollContentInset)?;
-    text.with_str(|value| {
-        let (id, gap) = exact_schema::safe_area::bottom_bar(value)?;
-        Some(read(id, gap))
-    })
+    Some(text.with_str(read))
 }
 
 fn parent(row: &TextNode) -> Option<SlotId> {
@@ -47,7 +44,8 @@ fn matching_bars<'a>(
             if row.layout?.display == Display::None {
                 return None;
             }
-            bar(row, |target, gap| {
+            bar(row, |value| {
+                let (target, gap) = exact_schema::safe_area::bottom_bar(value)?;
                 (id == target && parent(row) == Some(scope)).then(|| (row.frame()[3], gap))
             })?
         })?
@@ -132,7 +130,8 @@ pub(crate) fn refresh(
     let mut dirty = BTreeSet::new();
     let mut candidates = BTreeSet::new();
     let mut include = |row: &TextNode| {
-        if bar(row, |_, _| ()).is_some() {
+        // An interpolated ID can become invalid and still owe its old port a refresh.
+        if bar(row, |_| ()).is_some() {
             dirty.extend(parent(row));
         }
         // Adding or renaming a second target can change the first one's inset.
