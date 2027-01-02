@@ -386,6 +386,31 @@ fn each_store_line_has_its_own_status_of_a_write() {
     }
 }
 
+/// A store reads the status of its own write wherever it is declared, and a write in the store
+/// around it can have the same name.
+#[test]
+fn a_store_owns_its_write_before_and_after_the_store_around_it() {
+    let inner = "store Inner():\n  state last = \"\"\n  derive busy = pending(added) || failed(added)\n  action add:\n    write added = notes.add(Note(title=\"b\"))\n    last = added.id\n\n";
+    let outer = |alias: &str, read: &str| {
+        format!("store Outer():\n  store {alias} = Inner()\n  derive busy = {read}\n  action add:\n    write added = notes.add(Note(title=\"a\"))\n\n")
+    };
+    let app = |stores: &str| {
+        let source = format!("type Note = {{ id: string, title: string }}\n\ncollection notes: Note key id origin:\n  order (id)\n\n{stores}component App:\n  store desk = Outer()\n  view:\n    column:\n      button \"x\" press=desk.add disabled=desk.busy\n      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          text n.title\n");
+        let root = Folder::app(&[("app.contract", &source)]);
+        let built = contract::CompileSession::new().compile_path_ported(&root);
+        built.map(|_| ())
+    };
+    let around = outer("inner", "pending(added)");
+    for stores in [format!("{around}{inner}"), format!("{inner}{around}")] {
+        app(&stores).unwrap_or_else(|e| panic!("{stores}{e:?}"));
+    }
+    // The name of a `store` line is taken, as that of any other member is.
+    for read in ["pending(added)", "added.busy"] {
+        let refused = app(&format!("{}{inner}", outer("added", read))).unwrap_err();
+        assert_eq!(refused[0].id, "syntax-store-name", "{refused:?}");
+    }
+}
+
 /// A guard, an `assert` and a property outside the component read no write by hand either. A guard
 /// reads a derive of it, and a property in the component reads it.
 #[test]

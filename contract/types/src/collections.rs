@@ -314,7 +314,7 @@ pub(super) fn declare(file: &File, shapes: &Shapes) -> Result<Option<Box<Collect
         for site in members.filter(|site| site.source_id != at.source_id) {
             checked.owners.insert((site.source_id, site.line), at);
         }
-        for action in &component.actions {
+        for action in component.actions.iter().filter(|a| !a.name.contains('.')) {
             actions.insert(action.span, at);
         }
     }

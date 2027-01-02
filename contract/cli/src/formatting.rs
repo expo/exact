@@ -105,6 +105,7 @@ pub(crate) fn load_in_app(
     text: &str,
 ) -> Option<Result<(File, u32), Vec<CompileError>>> {
     let app = (key.ancestors().skip(1))
+        .take_while(|dir| cx.in_workspace(dir))
         .map(|dir| dir.join("app.contract"))
         .find(|app| cx.held_contract_text(app).is_some() || app.is_file());
     let dir = app.as_deref().and_then(Path::parent);
@@ -122,18 +123,15 @@ pub(crate) fn load_in_app(
 /// bounds the search and its reads.
 fn owners(cx: &mut CompileCx<'_>, key: &Path, app: Option<&Path>) -> Option<Vec<PathBuf>> {
     let parent = key.parent()?;
-    let workspace = cx.policy_root().map(Path::to_path_buf);
-    let inside = |path: &Path| workspace.as_ref().is_none_or(|root| path.starts_with(root));
-    let app = app.filter(|app| inside(app));
     let mut files = Vec::new();
     match app {
         Some(app) => contract_files(app, MAX_DEPTH, &mut files),
-        None => (parent.ancestors().take_while(|dir| inside(dir)))
+        None => (parent.ancestors().take_while(|dir| cx.in_workspace(dir)))
             .for_each(|dir| contract_files(dir, 0, &mut files)),
     }
     let held = cx.contract_overlays.keys().filter(|file| match app {
         Some(app) => file.starts_with(app),
-        None => inside(file) && file.parent().is_some_and(|dir| key.starts_with(dir)),
+        None => cx.in_workspace(file) && file.parent().is_some_and(|dir| key.starts_with(dir)),
     });
     files.extend(held.cloned());
     files.sort();
@@ -215,19 +213,37 @@ mod tests {
         std::os::unix::fs::symlink("../outside.contract", ws.join("link.contract")).unwrap();
         let key = ws.join("parts/part.contract");
         let policy = WorkspacePolicy::new(&ws, 200, 4096).unwrap();
-        let mut found = Vec::new();
-        // The policy holds too when the app around the file is larger than the workspace.
-        for app in [false, true] {
-            if app {
-                fs::write(top.join("app.contract"), OWNER).unwrap();
-            }
-            let mut cx = CompileCx::empty();
-            cx.policy = Some(ActivePolicy::from_policy(&policy));
-            let owners = owners(&mut cx, &key, app.then_some(top.as_path())).unwrap();
-            found.push((owners, cx.policy.unwrap().total_read_bytes));
-        }
+        let mut cx = CompileCx::empty();
+        cx.policy = Some(ActivePolicy::from_policy(&policy));
+        let owners = owners(&mut cx, &key, None).unwrap();
         fs::remove_dir_all(&top).unwrap();
-        let expected = (vec![ws.join("main.contract")], OWNER.len());
-        assert_eq!(found, [expected.clone(), expected]);
+        assert_eq!(owners, [ws.join("main.contract")]);
+        assert_eq!(cx.policy.unwrap().total_read_bytes, OWNER.len());
+    }
+
+    /// An app around the workspace is not the app of a file in it, also when the editor holds it.
+    #[test]
+    fn an_app_outside_the_workspace_owns_nothing_in_it() {
+        let top = std::env::temp_dir().join(format!("exact-above-{}", std::process::id()));
+        fs::create_dir_all(top.join("ws")).unwrap();
+        let top = top.canonicalize().unwrap();
+        let ws = top.join("ws");
+        let owner = |name: &str, line: &str| {
+            format!("component {name}:\n  members \"{line}\"\n  view:\n    text \"x\"\n")
+        };
+        let outside = owner("Above", "./ws/part.contract");
+        fs::write(top.join("app.contract"), &outside).unwrap();
+        fs::write(ws.join("main.contract"), owner("Main", "./part.contract")).unwrap();
+        let part = "members Main:\n  state n = 0\n";
+        let key = ws.join("part.contract");
+        fs::write(&key, part).unwrap();
+        let policy = WorkspacePolicy::new(&ws, 200, 4096).unwrap();
+        let mut cx = CompileCx::empty();
+        cx.policy = Some(ActivePolicy::from_policy(&policy));
+        (cx.contract_overlays).insert(top.join("app.contract"), outside.into());
+        let loaded = load_in_app(&mut cx, &key, part);
+        fs::remove_dir_all(&top).unwrap();
+        let (file, _) = loaded.unwrap().unwrap();
+        assert_eq!(file.components[0].name, "Main");
     }
 }

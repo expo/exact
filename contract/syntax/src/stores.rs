@@ -960,7 +960,8 @@ const PROVIDED: &str = "@store";
 /// `api`, which is read with a dot too.
 fn free(c: &Component, alias: &str, span: Span) -> Result<(), SyntaxError> {
     let same = |(name, ..): &(&str, bool, Span)| *name == alias;
-    if crate::members::declared(c).filter(same).count() > 1 {
+    let written = c.stores.writes.iter().any(|w| w.name == alias);
+    if written || crate::members::declared(c).filter(same).count() > 1 {
         let name = c.declared_name();
         return refuse(
             "syntax-store-name",

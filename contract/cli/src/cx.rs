@@ -178,6 +178,11 @@ impl<'a> CompileCx<'a> {
     pub(crate) fn policy_root(&self) -> Option<&Path> {
         self.policy.as_ref().map(|p| p.root.as_path())
     }
+
+    /// Whether the workspace policy, if there is one, covers `path`.
+    pub(crate) fn in_workspace(&self, path: &Path) -> bool {
+        self.policy_root().is_none_or(|root| path.starts_with(root))
+    }
 }
 
 pub(crate) fn contract_key(path: &Path) -> PathBuf {
