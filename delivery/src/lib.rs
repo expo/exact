@@ -510,10 +510,11 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
         envelope.target == "android-arm64" || envelope.linked_capabilities.contains(ANDROID_HOST);
     #[cfg(feature = "android-pictures")]
     if android {
-        let apk_reader = envelope
+        let apk_readers = envelope
             .linked_capabilities
             .iter()
-            .find_map(|cap| cap.strip_prefix(ANDROID_APK_PICTURES));
+            .filter_map(|cap| cap.strip_prefix(ANDROID_APK_PICTURES))
+            .collect::<Vec<_>>();
         for (name, file) in &manifest.assets {
             if !android_picture(name) {
                 continue;
@@ -524,12 +525,14 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
                 )));
             }
             let binding = picture_binding(name, file);
-            if let Some(reader) = apk_reader {
-                if name.starts_with("assets/") && !envelope.linked_capabilities.contains(&binding) {
-                    return Err(Error::Envelope(format!(
-                        "picture {name} is read from the APK by {reader}"
-                    )));
-                }
+            if !apk_readers.is_empty()
+                && name.starts_with("assets/")
+                && !envelope.linked_capabilities.contains(&binding)
+            {
+                return Err(Error::Envelope(format!(
+                    "picture {name} is read from the APK by {}",
+                    apk_readers.join(", ")
+                )));
             }
             if !manifest.linked_capabilities.contains(&binding) {
                 return Err(Error::Envelope(format!(

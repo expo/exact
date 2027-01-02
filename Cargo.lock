@@ -2704,6 +2704,7 @@ dependencies = [
 name = "exact-delivery"
 version = "0.1.0"
 dependencies = [
+ "exact-delivery",
  "exact-trust",
  "oxc_allocator",
  "oxc_parser",

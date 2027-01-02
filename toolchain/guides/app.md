@@ -710,11 +710,13 @@ picture you supply needs its matching file binding, such as
 `host.android.v1.file:assets/mark.png#` followed by the first 16 hexadecimal
 digits of the file’s SHA-256 digest.
 The installed APK must list `host.android.v1.pictures`. Playback controls
-use the same files for cover art. If the APK includes map markers or
-clipboard image writes, those readers still open bundled pictures by name.
-Ship a new APK to add or replace a raster picture under `assets/` in that case.
-For a text change
-on an older APK, omit unchanged pictures and use the manifest digest
+use the same files for cover art. Map markers, clipboard image writes and
+compiled code using the files service still read pictures from the APK.
+If the APK includes any of these readers, ship a new APK to add or
+replace a raster picture under `assets/`. The refusal names the picture
+and all affected readers.
+
+For a text change on an older APK, omit unchanged pictures and use the manifest digest
 from `exact push --check` when signing. Windows has no signed update target.
 
 On [Mac](#sign-a-mac-update), `exact push macos` includes the pictures

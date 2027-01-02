@@ -167,12 +167,13 @@ fn the_build_hands_over_every_host_feature_it_links() {
         plain
     );
     let (facts, _) = staged(
-        "has_app_code=1; has_fonts=1; has_tier2=1; back_to_first_tab=1; drawn=\"the app's surfaces\"; \
+        "has_app_code=1; app_code_files=1; has_fonts=1; has_tier2=1; back_to_first_tab=1; drawn=\"the app's surfaces\"; \
          mkdir \"$stage/src\"; touch \"$stage/src/natural-orientation\"",
     );
     for fact in [
         "drawn=the app's surfaces",
         "app-code=1",
+        "apk-pictures:app-files=1",
         "fonts=1",
         "tier2-text=1",
         "back-to-first-tab=on",

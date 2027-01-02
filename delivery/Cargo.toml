@@ -28,6 +28,8 @@ tempfile = "3"
 ring = { version = "0.17", features = ["wasm32_unknown_unknown_js"] }
 
 [dev-dependencies]
+# The standalone signer example checks the same Android files as exact sign.
+exact-delivery = { path = ".", features = ["android-pictures"] }
 oxc_allocator.workspace = true
 oxc_parser.workspace = true
 oxc_span.workspace = true

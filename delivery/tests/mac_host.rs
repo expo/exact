@@ -614,18 +614,21 @@ mod android_pictures {
 
     #[test]
     fn apk_only_readers_refuse_changed_bundled_artwork() {
-        for reader in ["maps", "clipboard"] {
-            let (mut fixture, mut update) = android_picture_candidate();
-            let name = "assets/cover.png";
+        let (mut fixture, mut update) = android_picture_candidate();
+        let name = "assets/cover.png";
+        update.assets.insert(name.into(), blob(b"blue"));
+        update
+            .linked_capabilities
+            .insert(picture_binding(name, b"blue"));
+        for reader in ["app-files", "maps", "clipboard"] {
             fixture
                 .envelope
                 .linked_capabilities
                 .insert(format!("{ANDROID_HOST}.apk-pictures:{reader}"));
-            update.assets.insert(name.into(), blob(b"blue"));
-            update
-                .linked_capabilities
-                .insert(picture_binding(name, b"blue"));
-            assert!(refused_picture(&fixture, &update, name).contains(reader));
+            let reason = refused_picture(&fixture, &update, name);
+            assert!(reason.contains(reader), "{reason}");
         }
+        let reason = refused_picture(&fixture, &update, name);
+        assert!(reason.contains("app-files, clipboard, maps"), "{reason}");
     }
 }

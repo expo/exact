@@ -59,7 +59,10 @@ delivery_assets() {
                 *) printf '%s=%s\n' "${name#has-}" "$answer" ;;
             esac
         done 3< "$stage/plan-queries"
-        if delivery_pictures; then echo pictures=1; fi
+        if delivery_pictures; then
+            echo pictures=1
+            if [ "${app_code_files:-0}" = 1 ]; then echo apk-pictures:app-files=1; fi
+        fi
         # The build can add these to what the plan asked for.
         printf 'fonts=%s\ntier2-text=%s\napp-code=%s\n' "$has_fonts" "$has_tier2" "$has_app_code"
         [ -z "${EXACT_EVENT_STREAMS-}" ] || printf 'event-streams=%s\n' "$(printf '%s' "$EXACT_EVENT_STREAMS" | tr '\n' ';')"
