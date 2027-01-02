@@ -476,8 +476,9 @@ fn rfc9111_vary_star_never_reused_with_w1_seed() {
 }
 
 fn bounded_lru_check(seed: Option<Seed>) -> Result<(), String> {
-    // 256-byte cache cap; insert 100 entries of ~64 bytes each + touch hot entry repeatedly.
-    let mut l = Loader::with_cache_ceiling(1024, 256);
+    // A cap of a few entries; insert 50 more while touching the hot one repeatedly.
+    let cap = 4096;
+    let mut l = Loader::with_cache_ceiling(1024, cap);
     l.state.seed = seed;
     let (mut e, mut w) = (Stub::default(), SpyWire::default());
     // Prime hot entry /hot
@@ -507,10 +508,11 @@ fn bounded_lru_check(seed: Option<Seed>) -> Result<(), String> {
         );
         l.pump(&mut e, &mut w, i * 10);
     }
-    let (_entries, used) = l.state.cache_stats();
-    if used > 256 {
-        return Err(format!("cache exceeded byte ceiling: {used} > 256"));
+    let (entries, used) = l.state.cache_stats();
+    if used > cap {
+        return Err(format!("cache exceeded byte ceiling: {used} > {cap}"));
     }
+    assert!(entries > 1, "the cap leaves no room beside the hot entry");
     // Verify /hot stayed in cache despite 50 transient items!
     let before = w.started.len();
     e.ask_url("GET", "https://api.example/hot", false);
@@ -1284,15 +1286,16 @@ fn relative_and_normalized_location_headers_invalidate_same_origin_entries_only(
 
 #[test]
 fn lru_eviction_of_many_small_entries_by_large_entry_is_proportional_and_exact() {
-    // 500 small entries (~32 B each -> 16_000 B) inside a 20_000 B cache, then one 19_900 B entry
-    // that displaces nearly every entry. Victim selection must evict exact LRU order with
-    // exactly one pop per evicted victim (O(K log N), not O(N^2)).
-    let cap = 20_000;
-    let mut l = Loader::with_cache_ceiling(32_768, cap);
+    // 500 small entries inside a 1 MiB cache, then one entry that leaves room for only one of
+    // them. Victim selection must evict exact LRU order with exactly one pop per evicted victim
+    // (O(K log N), not O(N^2)).
+    let cap = 1 << 20;
+    let mut l = Loader::with_cache_ceiling(cap, cap);
     let (mut e, mut w) = (Stub::default(), SpyWire::default());
     let small_count = 500usize;
+    let mut first_bytes = 0;
     for i in 0..small_count {
-        let url = format!("https://api.example/small/{i}");
+        let url = format!("https://api.example/small/{i:03}");
         e.ask_url("GET", &url, false);
         l.pump(&mut e, &mut w, i as u64);
         let x = w.started.last().unwrap().0.clone();
@@ -1302,21 +1305,27 @@ fn lru_eviction_of_many_small_entries_by_large_entry_is_proportional_and_exact()
             i as u64,
         );
         l.pump(&mut e, &mut w, i as u64);
+        if i == 0 {
+            first_bytes = l.state.cache_stats().1;
+        }
     }
-    assert_eq!(l.state.cache_stats().0, small_count);
+    assert_eq!(
+        l.state.cache_stats(),
+        (small_count, small_count * first_bytes)
+    );
 
     // Promote entry #0 to most-recently-used so it must survive while entries 1..499 are evicted first.
     let before_touch = w.started.len();
-    e.ask_url("GET", "https://api.example/small/0", false);
+    e.ask_url("GET", "https://api.example/small/000", false);
     l.pump(&mut e, &mut w, 1000);
     assert_eq!(w.started.len(), before_touch);
 
     l.state.reset_cache_eviction_steps();
 
-    // Insert one large response leaving room for exactly entry #0 (which is 31 B: "Cache-Control"(13)+"max-age=600"(11)+"12345678"(8) = 32 B).
-    let small_entry_bytes = "Cache-Control".len() + "max-age=600".len() + 8;
-    let large_body_len = cap - small_entry_bytes - ("Cache-Control".len() + "max-age=600".len());
-    e.ask_url("GET", "https://api.example/large", false);
+    // Insert one large response leaving room for exactly entry #0. The URL is as long as a small
+    // one's, so that only the bodies differ.
+    let large_body_len = cap - 2 * first_bytes + "12345678".len();
+    e.ask_url("GET", "https://api.example/large-one", false);
     l.pump(&mut e, &mut w, 1001);
     let lx = w.started.last().unwrap().0.clone();
     l.complete(
@@ -1337,15 +1346,15 @@ fn lru_eviction_of_many_small_entries_by_large_entry_is_proportional_and_exact()
 
     // Promoted entry #0 and the new large entry are cached; entry #1 (oldest unpromoted) was evicted.
     let before_check = w.started.len();
-    e.ask_url("GET", "https://api.example/small/0", false);
-    e.ask_url("GET", "https://api.example/large", false);
+    e.ask_url("GET", "https://api.example/small/000", false);
+    e.ask_url("GET", "https://api.example/large-one", false);
     l.pump(&mut e, &mut w, 1002);
     assert_eq!(
         w.started.len(),
         before_check,
         "most-recently-used small/0 and large entry must stay resident"
     );
-    e.ask_url("GET", "https://api.example/small/1", false);
+    e.ask_url("GET", "https://api.example/small/001", false);
     l.pump(&mut e, &mut w, 1003);
     assert_eq!(
         w.started.len(),
@@ -1472,7 +1481,7 @@ fn relative_location_preserves_the_utf8_host() {
     let mut cache = Cache::new(4096);
     let key = CanonicalKey::new("GET", "https://café.example/items/1", &[], b"", false);
     let reply = resp(200, &[("Cache-Control", "max-age=60")], "before");
-    cache.store(key, &reply, 0, 1, false, false, false, false);
+    cache.store(key, &reply, 0, false, false, false, false);
     assert_eq!(cache.len(), 1);
     cache.invalidate_related(
         "https://café.example/items",

@@ -18,8 +18,7 @@ impl Handoff {
             || app.provider(p) != Provider::Live
             || app.binding.is_some()
             || app.workspace.is_some()
-            || !app.vectors.is_empty()
-            || !app.images.empty()
+            || !app.images.all_packaged()
             || !p.timers.is_empty()
             || !p.sequences.is_empty()
             || !p.mutations.is_empty()
@@ -33,7 +32,7 @@ impl Handoff {
                 .any(|r| p.str(r.source) == "exactDelivery")
             || !unavailable_fields(p, self.installed.as_ref(), false)?.is_empty()
         {
-            return Err("Use a local release with ordinary controls, exactDelivery and optional viewport reads for live GTK delivery.".into());
+            return Err("Use a local release with ordinary controls, pictures of its own, exactDelivery and optional viewport reads for live GTK delivery.".into());
         }
         if exact_core_plan::any_command(p, |name, n| {
             !crate::recolours(name, n)
@@ -122,4 +121,28 @@ pub fn decode_live(bytes: &[u8]) -> Result<(App, Plan), String> {
     let plan = Plan::decode(&body[split + 1..]).map_err(|e| format!("{e:?}"))?;
     header.app.payload = Some(Payload::Live(contract));
     Ok((validate_header::<false, true>(header, &plan)?, plan))
+}
+
+/// The pictures that the page loads later, or that another part of the host gives.
+#[test]
+fn seeded_only_pictures_of_the_package_are_in_an_update() {
+    let mut images = Images::default();
+    assert!(images.all_packaged());
+    images.files.insert("assets/logo.svg".into(), vec![]);
+    assert!(images.all_packaged());
+    let mut framed = images.clone();
+    framed.documents.insert(1, String::new());
+    assert!(!framed.all_packaged());
+    #[cfg(feature = "pasted")]
+    {
+        let mut pasted = images.clone();
+        pasted.pasted = Some(Default::default());
+        assert!(!pasted.all_packaged());
+    }
+    #[cfg(feature = "picture-cache")]
+    {
+        let host = serde_json::json!({ "pictureCache": { "sources": ["cover"] } });
+        images.cache = PictureCache::read(&host).unwrap();
+        assert!(!images.all_packaged());
+    }
 }

@@ -345,6 +345,11 @@ component App:
 "#,
     )
     .unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.clips","name":"Clips"}}"#,
+    )
+    .unwrap();
     let Err(super::BuildError::Presentation(failure)) =
         super::compile_presented_app(dir.path(), None, false)
     else {
