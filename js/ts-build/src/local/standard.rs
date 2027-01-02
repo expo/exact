@@ -99,8 +99,9 @@ pub(super) fn interface(app: &Path, id: &str) -> Result<ModuleSchema, String> {
     }
 }
 
-/// The hosts that have the package `id`, or none if its declaration cannot be read.
-pub fn package_hosts(app: &Path, id: &str) -> Vec<&'static str> {
+/// The hosts that have the package `id`, and the reason if the web does not. Both are empty if its
+/// declaration cannot be read.
+pub fn package_hosts(app: &Path, id: &str) -> (Vec<&'static str>, Option<String>) {
     let text = match declaration(id) {
         Some(text) => Ok(text.to_owned()),
         None => local::declaration(app, id),
@@ -108,12 +109,14 @@ pub fn package_hosts(app: &Path, id: &str) -> Vec<&'static str> {
     let doc = text
         .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|error| error.to_string()));
     let Ok(doc) = doc else {
-        return Vec::new();
+        return Default::default();
     };
+    let refusals = &doc["targetRefusals"];
     let hosts = Target::ALL.into_iter().map(Target::as_str);
-    hosts
-        .filter(|host| doc["targetRefusals"][*host].is_null())
-        .collect()
+    (
+        hosts.filter(|host| refusals[*host].is_null()).collect(),
+        refusals["web"].as_str().map(str::to_owned),
+    )
 }
 
 /// Restore the types and calls that a declaration exports. Leave out an

@@ -1333,18 +1333,19 @@ fn package_import(app: &Path, manifest: &Value, error: &exact_js_ts_build::Build
     let Some(at) = &error.location else {
         return Refused::App(error.message.clone());
     };
-    let text = std::fs::read_to_string(app.join(&at.file)).unwrap_or_default();
+    let text = std::fs::read_to_string(&at.file).unwrap_or_default();
     let line: usize = text
         .split_inclusive('\n')
         .take(at.line.saturating_sub(1) as usize)
         .map(str::len)
         .sum();
     let start = line + at.col.saturating_sub(1) as usize;
-    let file = at.file.to_string_lossy().replace('\\', "/");
+    let file = at.file.strip_prefix(app).unwrap_or(&at.file);
+    let file = file.to_string_lossy().replace('\\', "/");
     Refused::package_import(
-        app,
         page_script::bundling(manifest),
         &error.message,
+        exact_js_ts_build::package_hosts(app, &error.message),
         (&file, &text, start..start),
     )
 }

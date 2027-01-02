@@ -20,6 +20,15 @@ const REQUIRE: &str =
 
 const TYPE_EQUALS: &str = "import type lens = require('local/lens');\nexport const go = async () => ({ width: 1 } as lens.Frame).width;\n";
 
+const SIDE_EFFECT: &str = "import 'local/lens';\nexport const go = async () => 1;\n";
+const HELPED: &str =
+    "import { go as run } from './helper';\nexport const go = async () => run();\n";
+const HELPED_MJS: &str =
+    "import { go as run } from './helper.mjs';\nexport const go = async () => run();\n";
+const HELPER: &str = "// A helper.\n\nimport { measure } from 'local/lens';\nexport const go = async () => measure();\n";
+/// Another Contract file reads the source, and a function has its name.
+const USES: &str = "use Size from \"./size.contract\"\nuse go as twice from \"./twice.contract\"\ncomponent App:\n  view:\n    column:\n      Size()\n      text `${twice(1)}`\n";
+
 type File = (&'static str, &'static str);
 const PROVIDER: File = (
     "modules/lens/web/index.mjs",
@@ -28,6 +37,15 @@ const PROVIDER: File = (
 const ENTRY: File = (
     "modules/web/index.mjs",
     "export function implementation() { return { go: async () => 1 }; }\n",
+);
+const SIZED: File = (
+    "size.contract",
+    "component Size:\n  resource size = go() as shape number else empty()\n  view:\n    text `${size}`\n",
+);
+const TWICE: File = ("twice.contract", "fn go(n: number) -> number:\n  n * 2\n");
+const KIT: File = (
+    "../node_modules/lens-kit/package.json",
+    "{\"name\": \"lens-kit\", \"main\": \"index.js\"}",
 );
 const RUST: File = (
     "app.rs",
@@ -82,6 +100,8 @@ fn findings(case: &Case) -> [Vec<exact_diag::Diagnostic>; 2] {
 #[test]
 fn check_and_build_agree_on_each_package_import() {
     let trusted = || json!({"modules": ["app-sources"]});
+    let mounted =
+        || json!({"modules": ["app-sources"], "typescript": {"sources": {"shared": "../shared"}}});
     let actor = || json!({"dataActor": {"scope": "session-reset", "sources": ["go"]}});
     let clipboard = |mut settings: Value| {
         settings["packages"] = json!(["@exact/clipboard"]);
@@ -97,6 +117,7 @@ fn check_and_build_agree_on_each_package_import() {
         refusal,
     };
     const LACKS: &[&str] = &["`local/lens`", "modules/lens/web/", "works on ios."];
+    const ACTOR_LACKS: &[&str] = &["`local/lens`", "`dataActor`", "works on ios."];
     const TRUSTED: &[&str] = &[
         "`local/lens`",
         "`app-sources`",
@@ -123,8 +144,48 @@ fn check_and_build_agree_on_each_package_import() {
             json!({}),
             SIZE,
             "export { go } from './helper';\n",
-            &[("helper.ts", "// A helper.\n\nimport { measure } from 'local/lens';\nexport const go = async () => measure();\n")],
+            &[("helper.ts", HELPER)],
             Some(("helper.ts", 3, LACKS)),
+        ),
+        case(
+            "only on iOS, in a helper of another kind",
+            json!({}),
+            SIZE,
+            HELPED_MJS,
+            &[("helper.mts", HELPER)],
+            Some(("helper.mts", 3, LACKS)),
+        ),
+        case(
+            "only on iOS, read by another Contract file",
+            json!({}),
+            USES,
+            CALL,
+            &[SIZED, TWICE],
+            Some(("app.ts", 1, LACKS)),
+        ),
+        case(
+            "only on iOS, without a name",
+            json!({}),
+            SIZE,
+            SIDE_EFFECT,
+            &[],
+            Some(("app.ts", 1, LACKS)),
+        ),
+        case(
+            "import equals, only on iOS",
+            json!({}),
+            SIZE,
+            REQUIRE,
+            &[],
+            Some(("app.ts", 1, LACKS)),
+        ),
+        case(
+            "import equals, only on iOS, in a helper",
+            json!({}),
+            SIZE,
+            HELPED,
+            &[("helper.ts", REQUIRE)],
+            Some(("helper.ts", 1, LACKS)),
         ),
         case(
             "with a web provider",
@@ -210,6 +271,22 @@ fn check_and_build_agree_on_each_package_import() {
             ],
             Some(("helper.ts", 3, TRUSTED)),
         ),
+        case(
+            "app-sources, in a folder of typescript.sources",
+            mounted(),
+            SIZE,
+            "export { go } from './shared/helper';\n",
+            &[PROVIDER, ("../shared/helper.ts", HELPER)],
+            Some(("/shared/helper.ts", 3, TRUSTED)),
+        ),
+        case(
+            "app-sources, in a package of a parent folder",
+            trusted(),
+            SIZE,
+            "export { go } from 'lens-kit';\n",
+            &[PROVIDER, KIT, ("../node_modules/lens-kit/index.js", HELPER)],
+            Some(("node_modules/lens-kit/index.js", 3, TRUSTED)),
+        ),
         case("app-sources, only a type", trusted(), SIZE, TYPE, &[], None),
         case(
             "app-sources, import equals",
@@ -264,6 +341,38 @@ fn check_and_build_agree_on_each_package_import() {
             actor(),
             SIZE,
             REQUIRE,
+            &[PROVIDER],
+            Some(("app.ts", 1, ACTOR)),
+        ),
+        case(
+            "dataActor, only on iOS",
+            actor(),
+            SIZE,
+            CALL,
+            &[],
+            Some(("app.ts", 1, ACTOR_LACKS)),
+        ),
+        case(
+            "dataActor, without a name",
+            actor(),
+            SIZE,
+            SIDE_EFFECT,
+            &[PROVIDER],
+            Some(("app.ts", 1, ACTOR)),
+        ),
+        case(
+            "dataActor, a re-export",
+            actor(),
+            SIZE,
+            "export { measure as go } from 'local/lens';\n",
+            &[PROVIDER],
+            Some(("app.ts", 1, ACTOR)),
+        ),
+        case(
+            "dataActor, a re-export of everything",
+            actor(),
+            SIZE,
+            "export * from 'local/lens';\nexport const go = async () => 1;\n",
             &[PROVIDER],
             Some(("app.ts", 1, ACTOR)),
         ),

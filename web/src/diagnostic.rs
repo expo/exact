@@ -147,17 +147,16 @@ impl Refused {
         }
     }
 
-    /// Refuses the import at `place`. It calls a package of host operations, which the page's
-    /// TypeScript cannot do here.
+    /// Refuses the import at `place` of a package of host operations, which works on `hosts`.
+    /// `missing` is the reason if the web is not one of them.
     pub(crate) fn package_import(
-        app: &std::path::Path,
         bundling: Option<&str>,
         package: &str,
+        (hosts, missing): (Vec<&str>, Option<String>),
         place: (&str, &str, std::ops::Range<usize>),
     ) -> Self {
         use exact_module_schema::local::page_script;
-        let hosts = exact_js_ts_build::package_hosts(app, package);
-        let message = page_script::refusal(bundling, package, &hosts, None);
+        let message = page_script::refusal(bundling, package, &hosts, missing.as_deref());
         Self::located(&message, place)
     }
 

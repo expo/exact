@@ -240,8 +240,9 @@ pub fn bundle_app_sources(
         let before = text.get(..at as usize).unwrap_or_default();
         let line = before.rfind('\n').map_or(0, |end| end + 1);
         let mut error = BuildError::new(PAGE_PACKAGE, package);
+        let mounts = &snapshot.work.mounts;
         error.location = Some(Location {
-            file,
+            file: check::source_file(&file, app, None, Some(&roots), mounts),
             line: before.matches('\n').count() as u32 + 1,
             col: (before.len() - line) as u32 + 1,
         });
