@@ -17,7 +17,7 @@ internal fun ExactFieldHost.applyFieldCommand(id: Int, blur: Boolean) {
         focusCommand++
         bindings.values.firstOrNull { it.view.isFocused }
     } else {
-        bindings[id]?.takeIf { it.generation == node?.generation }
+        editor(id)?.takeIf { it.generation == node?.generation }
     } ?: return
     val edit = binding.view
     if (blur) {

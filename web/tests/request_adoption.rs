@@ -201,6 +201,7 @@ fn publish_request_adoption() {
                 .replace(r#"button press=see testId="see":"#, "column:"),
         ),
         ("stored", drafts(FIXTURE, " persist")),
+        ("signed", signed()),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
         ("lazy-controls", drafts(&lazy(), "")),

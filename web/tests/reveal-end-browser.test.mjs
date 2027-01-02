@@ -222,6 +222,41 @@ const top = (page, id, port) => page.evaluate(([id, port]) => {
 }, [id, port]);
 const moving = (page, port) => page.waitForFunction(port => document.querySelector(`[data-testid="${port}"]`).scrollTop > 0, port);
 
+test('smooth element and measured row reveals follow the current motion preference', async () => {
+  const page = await open();
+  const reveal = () => page.evaluate(() => {
+    const get = id => document.querySelector(`[data-testid="${id}"]`);
+    get('both').click();
+    const gap = (id, port) => get(id) && Math.round(
+      get(id).getBoundingClientRect().top - get(port).getBoundingClientRect().top);
+    return [gap('target', 'box'), gap('r60', 'rows')];
+  });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await reveal()).toEqual([15, 0]);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const id of ['box', 'rows']) {
+    await page.getByTestId(id).evaluate(node => node.scrollTo({top: 0, behavior: 'instant'}));
+  }
+  await page.getByTestId('r0').waitFor({state: 'attached'});
+  expect(await reveal()).toEqual([900, null]);
+  await page.close();
+});
+
+test('automatic scrolling follows the current motion preference through CSS', async () => {
+  const page = await open(source.replace('id="box"', 'scroll-behavior="smooth" id="box"')
+    .replace('scrollBy("box", 0, -30)', 'scrollBy("box", 0, 30)'));
+  const box = page.getByTestId('box');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await box.evaluate(node => getComputedStyle(node).scrollBehavior)).toBe('auto');
+  expect(await page.evaluate(() => {
+    document.querySelector('[data-testid="nudgeBox"]').click();
+    return document.querySelector('[data-testid="box"]').scrollTop;
+  })).toBe(30);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  expect(await box.evaluate(node => getComputedStyle(node).scrollBehavior)).toBe('smooth');
+  await page.close();
+});
+
 for (const [target, cases] of [
   ['a row', [
     ['far', 'arrived'], ['far', 'unchanged'], ['near', 'arrived'], ['jump', 'arrived'], ['jump', 'unchanged'],

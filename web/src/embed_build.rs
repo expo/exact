@@ -659,9 +659,9 @@ function __faces(doc,signal){{\n\
         ""
     };
     let navigate_body = if plan.router.is_some() {
-        "if(routeEmbedAc.signal.aborted)return;if(typeof turn==='function'&&typeof routeMove==='function'){turn(()=>{nav=routeMove('open',nav,String(url||'/'));});}else if(typeof routeShow==='function'){routeShow(String(url||'/'),true);patch(r,view());}"
+        crate::leave::asks(plan, "if(routeEmbedAc.signal.aborted)return;if(typeof turn==='function'&&typeof routeMove==='function'){turn(()=>{nav=routeMove('open',nav,String(url||'/'));});}else if(typeof routeShow==='function'){routeShow(String(url||'/'),true);patch(r,view());}".into())
     } else {
-        "void url;"
+        "void url;".to_owned()
     };
     let url_getter = if plan.router.is_some() {
         "return typeof routeTop==='function'?(routeTop()?.[2]||(typeof routeEmbedAddress==='function'?routeEmbedAddress():'/')):'/';"

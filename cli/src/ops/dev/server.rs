@@ -352,13 +352,13 @@ impl DevServer {
     /// Build again and reload every open page.
     #[cfg(test)]
     pub fn rebuild(&mut self) -> BuildOutcome {
-        self.publish(true, None, || false)
+        self.publish(true, None, |_| false)
     }
 
     /// Build again, and reload the open pages only if the site changed. A change to a file that
     /// the site does not use leaves them, and what is typed in them, as they are.
     pub fn refresh(&mut self) -> BuildOutcome {
-        self.publish(false, None, || false)
+        self.publish(false, None, |_| false)
     }
 
     /// Refresh after a save, or rebuild if a person asked for it. The site stays as it is if a
@@ -372,14 +372,14 @@ impl DevServer {
             .filter(|paths| paths.len() == 1)
             .and_then(|paths| paths.first().cloned());
         let asked = inputs.changed().is_none();
-        self.publish(asked, only.as_deref(), || inputs.superseded())
+        self.publish(asked, only.as_deref(), |paths| inputs.superseded_by(paths))
     }
 
     fn publish(
         &mut self,
         force: bool,
         changed: Option<&Path>,
-        superseded: impl FnOnce() -> bool,
+        superseded: impl FnOnce(Option<&[PathBuf]>) -> bool,
     ) -> BuildOutcome {
         self.ios_enabled = false;
         self.generation += 1;
@@ -460,7 +460,7 @@ impl DevServer {
                 )
             };
         // A translation is written in a few milliseconds and reloads no page, so it never waits.
-        if translation.is_none() && superseded() {
+        if translation.is_none() && superseded(passed.then_some(&source_paths)) {
             // The next translation edit would start from this build instead of the published one.
             self.session.forget_translation();
             if passed {
@@ -870,6 +870,7 @@ struct Request {
     host: String,
     target: String,
     head: bool,
+    previews: bool,
     range: Option<String>,
     if_none_match: Option<String>,
 }
@@ -997,6 +998,7 @@ fn parse_request(
             .to_owned(),
         target: target.to_owned(),
         head: method == "HEAD",
+        previews,
         range: range.filter(|_| allow_range),
         if_none_match,
     })
@@ -1214,6 +1216,18 @@ fn resolve_ios_revision(revisions: &[Arc<IosRevision>], raw_path: &str) -> Optio
     }
 }
 
+fn region_digest(path: &str) -> Option<&str> {
+    let name = path.strip_prefix("/regions/")?;
+    let hash = name
+        .strip_suffix(".js")
+        .or_else(|| name.strip_suffix(".sites.json"))?;
+    (hash.len() == 43
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+    .then_some(hash)
+}
+
 fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     let raw_path = raw_target.split('?').next().unwrap_or("/");
     if raw_path.starts_with("/__exact_dev/ios/") {
@@ -1223,18 +1237,8 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     // A document can reach its scripts and inspector table after a rebuild.
     // Only files named by their own digest can come from a previous publication.
     let retained_asset = |dirs: &[PathBuf]| {
-        let name = raw_path.strip_prefix("/regions/")?;
-        let hash = name
-            .strip_suffix(".js")
-            .or_else(|| name.strip_suffix(".sites.json"))?;
-        let kind = content_type_for(Path::new(name));
-        if hash.len() != 43
-            || !hash
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return None;
-        }
+        let hash = region_digest(raw_path)?;
+        let kind = content_type_for(Path::new(raw_path));
         dirs.iter().rev().find_map(|dir| {
             let (file, size) = open_confined_file(dir, &raw_path[1..])?;
             // Only a retained asset needs a verified snapshot before sending.
