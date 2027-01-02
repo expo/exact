@@ -435,7 +435,7 @@ final class Observe: XCTestCase {{
       if name == "dialog-plain" {{
         app.buttons["Open note"].tap()
         let field = app.textFields["Note"]
-        let done = app.buttons["Done"]
+        let done = app.windows.firstMatch.buttons["Done"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         func centered(_ bottom: CGFloat) {{
           let deadline = Date(timeIntervalSinceNow: 5)
@@ -445,10 +445,25 @@ final class Observe: XCTestCase {{
           XCTAssertEqual(field.frame.midY + done.frame.midY, head + bottom, accuracy: 2)
         }}
         centered(foot)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer {{ XCUIDevice.shared.orientation = .portrait }}
+        let left = (window.height - 280) / 2
+        let deadline = Date(timeIntervalSinceNow: 8)
+        while Date() < deadline {{
+          let box = field.frame
+          if abs(box.minX - left) <= 1 && abs(box.height - 44) <= 0.1
+            && abs(app.windows.firstMatch.frame.height - window.width) <= 0.1 {{ break }}
+          RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        }}
+        XCTAssertEqual(field.frame.minX, left, accuracy: 1)
+        XCUIDevice.shared.orientation = .portrait
+        centered(foot)
         field.tap()
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        centered(keyboard.frame.minY)
+        // XCTest exposes the prediction bar separately from the keys.
+        let predictions = app.otherElements["Typing Predictions"].firstMatch
+        centered(predictions.exists ? predictions.frame.minY : keyboard.frame.minY)
         done.tap()
       }}
     }}

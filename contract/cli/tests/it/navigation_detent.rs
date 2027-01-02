@@ -275,7 +275,7 @@ fn automatic_sheet_heights_belong_to_ios_popovers() {
 fn dialog_presentation_is_a_literal_and_only_sheets_take_detents() {
     let compile = |attrs: &str| {
         contract::compile(&format!(
-            "component App:\n  view:\n    dialog id=\"card\" aria-label=\"Info\" navigationPresentation={attrs}:\n      text \"Details\"\n"
+            "component App:\n  view:\n    dialog id=\"card\" aria-label=\"Info\" navigationPresentation={attrs}:\n      text \"Details\"\n      button \"OK\" commandfor=\"card\" command=\"close\"\n"
         ))
     };
     compile(r#""sheet" background-color="white" navigationDetent="medium""#).unwrap();
