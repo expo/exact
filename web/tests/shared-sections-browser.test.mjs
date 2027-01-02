@@ -36,6 +36,23 @@ const component = (id, days) => `            Feed(id="${id}"):
 `;
 // A shared component that supplies the sections.
 const groups = ['first', 'second'].map(id => `            Group(id="${id}")\n`).join('');
+// It stands only in a page that calls it, as the web compares the sections of every call in an app.
+const group = `component Group(id: string):
+  state turns = 0
+  action turn:
+    turns = turns + 1
+  view:
+    column:
+      button \`Turn \${id}\` press=turn
+      Feed(id=id):
+        for day in range(2) key=day:
+          section:
+            header:
+              text \`\${id} \${day} \${turns}\`
+            row:
+              text id
+              text \`\${turns}\`
+`;
 const page = (style, calls, size = '') => `component App:
   state meals = ["Breakfast", "Lunch", "Dinner"]
   state open = true
@@ -77,22 +94,7 @@ component Day(name: string, day: number, meals: string[]):
         text \`Seen \${name} \${day} \${seen}\`
       footer:
         text "Every day"
-component Group(id: string):
-  state turns = 0
-  action turn:
-    turns = turns + 1
-  view:
-    column:
-      button \`Turn \${id}\` press=turn
-      Feed(id=id):
-        for day in range(2) key=day:
-          section:
-            header:
-              text \`\${id} \${day} \${turns}\`
-            row:
-              text id
-              text \`\${turns}\`
-`;
+${calls.includes('Group(') ? group : ''}`;
 // The list stands in a route, which takes its background from it.
 const form = style => `routes nav:
   home "/"
@@ -262,7 +264,7 @@ for (const style of ['inset-grouped', 'plain', 'none']) {
 // Only one call chooses its headers. A shared window would measure both calls by the rule of one.
 test('chosen headers beside fixed ones act as their copies', () =>
   compare('chosen', page('inset-grouped', meals('meals', 30) + optional('more', 30), 'virtualized=true estimated-item-height=160'),
-    [...steps.slice(0, 6), ['a row with the header', page => press(page, 'Pick meals 0')], ...steps.slice(6, -1)], false), 120000);
+    [...steps.slice(0, 6), ['a row with the header', page => press(page, 'Pick meals 1')], ...steps.slice(6, -1)], false), 120000);
 
 for (const style of ['inset-grouped', 'grouped', 'plain']) {
   test(`a ${style} list with sections of its own in a route acts as its copies`, () =>
