@@ -10,12 +10,12 @@
 
 use super::staging::atomic_replace;
 use exact_service_http::{
-    b64_decode, b64_encode, fetch_session_from_grants, now_epoch_ms, AsyncHttpClient,
-    BackgroundTransferBackend, CapSecSession, HeadOutcome, HopBody, HopDest, HopEvent, HopRequest,
-    HopTimeout, HttpExchange, HttpMethod, OnTransferUpdate, Origin, TransferDirection,
-    TransferEventKind, TransferInfo, TransferOpError, TransferSpec, TransferState, TransferUpdate,
-    APP_PRINCIPAL, ERR_ALREADY_RUNNING, TRANSFER_MAX_FINISHED, TRANSFER_MAX_REPLY_BODY,
-    TRANSFER_TTL_MS,
+    b64_decode, b64_encode, fetch_session_from_grants, now_epoch_ms, redirect_to_get,
+    AsyncHttpClient, BackgroundTransferBackend, CapSecSession, HeadOutcome, HopBody, HopDest,
+    HopEvent, HopRequest, HopTimeout, HttpExchange, HttpMethod, OnTransferUpdate, Origin,
+    TransferDirection, TransferEventKind, TransferInfo, TransferOpError, TransferSpec,
+    TransferState, TransferUpdate, APP_PRINCIPAL, ERR_ALREADY_RUNNING, TRANSFER_MAX_FINISHED,
+    TRANSFER_MAX_REPLY_BODY, TRANSFER_TTL_MS,
 };
 use std::{
     collections::BTreeMap,
@@ -656,13 +656,9 @@ fn apply_direct_redirect(
         });
     }
     let mut method = cur.method;
-    if (status == 303 && !matches!(method, HttpMethod::Get | HttpMethod::Head))
-        || (matches!(status, 301 | 302) && method == HttpMethod::Post)
+    if redirect_to_get(status, &mut method, &mut headers) && direction == TransferDirection::Upload
     {
-        if direction == TransferDirection::Upload {
-            return Err("upload redirect changed method to GET".into());
-        }
-        method = HttpMethod::Get;
+        return Err("upload redirect changed method to GET".into());
     }
     Ok(HopRequest {
         url: next.into(),
@@ -1131,27 +1127,40 @@ mod redirect_tests {
     use super::*;
 
     #[test]
-    fn a_303_keeps_get_and_head() {
-        for (method, expected) in [
-            (HttpMethod::Get, HttpMethod::Get),
-            (HttpMethod::Head, HttpMethod::Head),
-            (HttpMethod::Post, HttpMethod::Get),
+    fn a_redirect_changes_the_method_and_content_headers_of_a_transfer() {
+        let note = ("X-Note".to_owned(), "kept".to_owned());
+        let kind = ("Content-Type".to_owned(), "text/plain".to_owned());
+        for (status, method, expected) in [
+            (303, HttpMethod::Get, HttpMethod::Get),
+            (303, HttpMethod::Head, HttpMethod::Head),
+            (303, HttpMethod::Put, HttpMethod::Get),
+            (302, HttpMethod::Post, HttpMethod::Get),
+            (302, HttpMethod::Put, HttpMethod::Put),
+            (307, HttpMethod::Post, HttpMethod::Post),
         ] {
-            let url = "https://api.example.com/start";
-            let hop = HopRequest {
-                url: url.into(),
-                origin: Origin::new("https", "api.example.com", 443),
+            let hop = build_direct_hop_request(
+                "https://api.example.com/start",
                 method,
-                headers: Vec::new(),
-                body: HopBody::Empty,
-                dest: HopDest::Stream,
-                timeout: HopTimeout::Idle,
-                writes: false,
-                report_progress: true,
-                tag: 0,
+                vec![kind.clone(), note.clone()],
+                HopBody::Empty,
+                HopDest::Stream,
+                false,
+            )
+            .unwrap();
+            let next = |direction| apply_direct_redirect(&hop, status, "/next", direction);
+            let sent = next(TransferDirection::Download).unwrap();
+            assert_eq!(sent.method, expected, "{status} {method}");
+            let headers = if method == expected {
+                vec![kind.clone(), note.clone()]
+            } else {
+                vec![note.clone()]
             };
-            let next = apply_direct_redirect(&hop, 303, "/next", TransferDirection::Download);
-            assert_eq!(next.unwrap().method, expected, "{method}");
+            assert_eq!(sent.headers, headers, "{status} {method}");
+            assert_eq!(
+                next(TransferDirection::Upload).is_ok(),
+                method == expected,
+                "{status} {method}"
+            );
         }
     }
 }
