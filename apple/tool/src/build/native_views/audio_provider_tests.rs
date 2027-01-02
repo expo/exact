@@ -404,6 +404,83 @@ fn account_call_events_use_the_login() -> crate::Result<()> {
 }
 
 #[test]
+fn account_stream_checks_the_purpose_without_a_bundle() -> crate::Result<()> {
+    account_recorder(false)
+}
+
+#[test]
+fn account_stream_can_run_beside_incoming_calls() -> crate::Result<()> {
+    account_recorder(true)
+}
+
+fn account_recorder(calls: bool) -> crate::Result<()> {
+    let dir = history_app()?;
+    let app = dir.path();
+    let manifest = app.join("app.json");
+    let fixture = root().join("contract/tests/fixtures/account");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(fixture.join("app.json"))?)?;
+    let page = if calls {
+        let mut transport: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+        transport["auth"] = doc["auth"].take();
+        transport["app"] = doc["app"].take();
+        doc = transport;
+        root().join("modules/packages/calls/tests/ios/account.contract")
+    } else {
+        doc["packages"] = serde_json::json!([]);
+        doc["grants"] = serde_json::json!(["media.microphone"]);
+        fixture.join("app.contract")
+    };
+    doc["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push("local/recorder".into());
+    fs::write(&manifest, doc.to_string())?;
+    let provider = app.join("modules/recorder");
+    fs::create_dir_all(provider.join("ios"))?;
+    fs::write(provider.join("ios/Recorder.swift"), "")?;
+    fs::write(
+        provider.join("module.contract"),
+        "module:\n  requires media.microphone\n  stream titles: string lossless(2)\n",
+    )?;
+    let source = fs::read_to_string(page)?.replace(
+        "  view:",
+        "  resource caption = titles() as shape string\n  view:",
+    );
+    let entry = app.join("app.contract");
+    fs::write(
+        &entry,
+        format!("use titles from \"local/recorder\"\n{source}"),
+    )?;
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let check =
+        || crate::admit::check_ios_product(compiled.plan.plan(), app, true, true, true, false);
+    if !calls {
+        let errors = check().unwrap_err();
+        let purpose = "apple.permissions.NSMicrophoneUsageDescription";
+        assert!(
+            errors.iter().any(|e| e.key.as_deref() == Some(purpose)),
+            "{errors:?}"
+        );
+        doc["apple"]["permissions"]["NSMicrophoneUsageDescription"] = "Record a voice note.".into();
+        fs::write(&manifest, doc.to_string())?;
+    }
+    check().unwrap();
+    let mut packages = ios(compiled.plan.plan(), app).unwrap();
+    packages.use_stream_pulls(false, true);
+    let mut registry = String::new();
+    packages.emit_registration(&mut registry, Composition::Embedded);
+    assert!(
+        registry.contains("func invokeStreamingModule("),
+        "{registry}"
+    );
+    Ok(())
+}
+
+#[test]
 fn local_call_events_require_one_window() -> crate::Result<()> {
     let dir = history_app()?;
     let entry = dir.path().join("app.contract");

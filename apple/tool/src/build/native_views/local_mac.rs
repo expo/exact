@@ -54,10 +54,10 @@ fn widget_package(
 }
 
 impl Packages {
-    /// Only a window running app.ts needs the Swift adapter and the Rust iterator.
+    /// The account door and script iterators both pace the Swift provider.
     pub fn select_mac_streams(&mut self, archive: &mut crate::build::CoreArchivePlan) {
-        self.script_streams &= archive.ibex_carrier;
-        archive.script_streams = self.script_streams;
+        archive.script_streams = self.pull_streams && archive.ibex_carrier;
+        self.use_stream_pulls(archive.script_streams, archive.piece == "account-origin");
     }
 
     pub(super) fn select_mac_handlers(

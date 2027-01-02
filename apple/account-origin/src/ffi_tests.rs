@@ -401,7 +401,7 @@ fn call_events_follow_the_committed_login() {
     let calls = take(&mut host);
     let [Notice::Start {
         id, stream: true, ..
-    }] = calls.as_slice()
+    }, Notice::Pull(_)] = calls.as_slice()
     else {
         panic!("missing reader")
     };
@@ -430,6 +430,7 @@ fn call_events_follow_the_committed_login() {
         .perform(*id, Operation::Sample(&sample("token"))));
     host.settle();
     assert_eq!(host.carrier.bearers().len(), 1);
+    assert!(matches!(take(&mut host).as_slice(), [Notice::Pull(p)] if p == id));
     // An overlapping writer can hold the credential lease between samples.
     let lease = exact_secrets::LeasedBackend::lease(&backend).unwrap();
     assert!(host.origin.perform(*id, Operation::Live));
@@ -437,7 +438,7 @@ fn call_events_follow_the_committed_login() {
         .origin
         .perform(*id, Operation::Sample(&sample("incoming"))));
     assert!(host.origin.perform(*id, Operation::Live));
-    assert!(take(&mut host).is_empty());
+    assert!(matches!(take(&mut host).as_slice(), [Notice::Pull(p)] if p == id));
     drop(lease);
     // The lease is free, but no pump has delivered Incoming yet.
     assert!(host
@@ -445,7 +446,7 @@ fn call_events_follow_the_committed_login() {
         .perform(*id, Operation::Sample(&sample("answer"))));
     host.settle();
     let sent = take(&mut host);
-    let [Notice::Start {
+    let [Notice::Pull(_), Notice::Start {
         id: signal, args, ..
     }, Notice::Start { args: answer, .. }] = sent.as_slice()
     else {

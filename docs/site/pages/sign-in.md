@@ -783,14 +783,15 @@ final class RecorderModule: ExactModule {
 }
 ```
 
-Add `use titles from "local/recorder"` at the top of `app.contract`. In the component that reads the account, gate the reader on sign-in and show `text caption` in the view.
+Add `use titles from "local/recorder"` at the top of `app.contract`. Declare the resource in your component and show `text caption` in its view.
 
 ```text
-derive signedIn = account.state == "signed-in"
-resource caption = titles() when signedIn as shape string else empty()
+resource caption = titles() as shape string else empty()
 ```
 
-Each window starts its own reader. Closing the window or turning off the gate cancels that reader. Windows sharing an account partition share the login. Signing out or changing the login cancels all readers for the previous login and discards late values.
+In an Apple account collection, this stream runs only while someone is signed in. Before sign-in, the provider stays idle and `caption` shows the empty string. Each window starts its own reader automatically after sign-in. If another process holds the login lease, `lossless(2)` lets two samples wait per reader. The host then waits for room before asking Swift for the next sample.
+
+Closing the window or turning off a resource’s `when` condition cancels its reader. Windows sharing an account partition share the login. Signing out or changing the login cancels all readers for the previous login and discards late values.
 
 For files, run `exact module install storage` and add `storage.files` to
 `grants`. Call `local/storage` from `app.ts` while signed in. On this iOS

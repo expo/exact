@@ -15,7 +15,8 @@ struct Request {
     gesture: bool,
     shape: exact_js_value::Shape,
     sequence: u64,
-    stream: bool,
+    /// Zero for a one-shot call. A latest-value stream needs only one slot.
+    capacity: usize,
     start: Option<(String, Vec<u8>)>,
 }
 
@@ -23,7 +24,7 @@ struct Request {
 pub(crate) struct Providers {
     next: u64,
     live: BTreeMap<u64, Request>,
-    /// The requests to start or cancel, each with the window that asked.
+    /// Starts, pulls and cancellations, each with the window that asked.
     ready: Vec<(u64, u64)>,
     /// The door's generation at the last collection or press.
     generation: u64,
@@ -107,7 +108,13 @@ impl Providers {
                     gesture,
                     shape,
                     sequence: 0,
-                    stream: row.live,
+                    capacity: if row.live {
+                        let schema: serde_json::Value =
+                            serde_json::from_str(plan.str(row.substitute)).unwrap_or_default();
+                        schema["stream"]["capacity"].as_u64().unwrap_or(1) as usize
+                    } else {
+                        0
+                    },
                     start: Some((
                         format!("{}.{}", plan.str(row.package), plan.str(row.declared)),
                         args,
@@ -167,29 +174,45 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                 .pressed
                 .extend(activated.iter().map(|&ticket| (window, ticket)));
         }
-        if self.door.as_ref().is_some_and(|door| door.contended()) {
+        let Some(door) = &self.door else {
             return Vec::new();
-        }
-        let ready = std::mem::take(&mut self.providers.ready);
-        let own: Vec<_>;
-        (own, self.providers.ready) = ready.into_iter().partition(|(asked, _)| *asked == window);
-        own.into_iter()
-            .filter_map(|(_, id)| {
-                let Some(request) = self.providers.live.get(&id) else {
-                    return Some(Notice::Cancel(id));
-                };
-                let (target, args) = request.start.as_ref()?;
-                Some(Notice::Start {
+        };
+        let mut notices = Vec::new();
+        self.providers.ready.retain(|&(asked, id)| {
+            if asked != window {
+                return true;
+            }
+            let Some(request) = self.providers.live.get(&id) else {
+                notices.push(Notice::Cancel(id));
+                return false;
+            };
+            if let Some((target, args)) = &request.start {
+                if door.contended() {
+                    return true;
+                }
+                let stream = request.capacity != 0;
+                notices.push(Notice::Start {
                     id,
                     stamp: AccountEngine::info(request.cap.engine()),
-                    stream: request.stream,
+                    stream,
                     gesture: request.gesture,
                     origin: None,
                     target: target.clone(),
                     args: args.clone(),
-                })
-            })
-            .collect()
+                });
+                if stream {
+                    notices.push(Notice::Pull(id));
+                }
+            } else if request.sequence != 0 {
+                // Swift waits after each sample. Keep the pull here until the door has room.
+                if door.pending_module_samples(&request.cap) >= request.capacity {
+                    return true;
+                }
+                notices.push(Notice::Pull(id));
+            }
+            false
+        });
+        notices
     }
 
     fn issuer(&mut self, id: u64) -> Option<&str> {
@@ -208,7 +231,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
             Operation::Live => {
                 // A running stream checks only local admission here. Sample checks
                 // the committed login under lease and queues the event if busy.
-                if request.stream && request.start.is_none() {
+                if request.capacity != 0 && request.start.is_none() {
                     return door.module_admitted(&request.cap);
                 }
                 if !door.contended() && door.accepts_module(&request.cap, request.device) {
@@ -226,6 +249,9 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                 return false;
             }
             Operation::Sample(body) => {
+                if door.pending_module_samples(&request.cap) >= request.capacity {
+                    return false;
+                }
                 let Some(value) = std::str::from_utf8(body)
                     .ok()
                     .and_then(|s| exact_js_value::from_json_text(s, &request.shape).ok())
@@ -238,6 +264,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                 let verdict = door.module_sample(&request.cap, sequence, value);
                 if matches!(verdict, Verdict::Accepted | Verdict::Queued) {
                     request.sequence = sequence;
+                    let change = (W::window(&W::asked(&request.cap)), id);
+                    if !self.providers.ready.contains(&change) {
+                        self.providers.ready.push(change);
+                    }
                 }
                 verdict
             }

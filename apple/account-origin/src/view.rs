@@ -310,7 +310,11 @@ pub(crate) mod modules {
     });
 
     entry!(exact_origin_modules_issuer(v, ticket: u64, len: &mut usize) -> *const u8 {
-        let name = v.provider(ticket).and_then(|m| m.issuer(ticket)).unwrap_or_default();
+        let Some(provider) = v.provider(ticket) else {
+            *len = 0;
+            return ptr::null();
+        };
+        let name = provider.issuer(ticket).unwrap_or_default();
         v.output = name.as_bytes().to_vec();
         *len = v.output.len();
         v.output.as_ptr()

@@ -11,7 +11,7 @@ description = "Opt-in Apple account-origin link unit: the account door over the 
 doctest = false
 
 [features]
-account-modules = ["exact-auth-door/account-modules", "exact-apple-session/app-modules", "dep:exact-js-value"]
+account-modules = ["exact-auth-door/account-modules", "exact-apple-session/module-pulls", "dep:exact-js-value"]
 account-streams = ["exact-auth-door/stream-retirement", "exact-apple-session/event-streams"]
 account-sockets = ["account-actor", "exact-apple-session/actor-sockets"]
 account-actor = ["app-sources", "dep:exact-js-api", "dep:exact-service-http", "dep:libc", "dep:socket2", "exact-auth-door/account-actor"]
