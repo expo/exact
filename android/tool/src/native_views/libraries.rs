@@ -520,9 +520,7 @@ impl Libraries {
     }
 
     pub(super) fn has_declarations(&self) -> bool {
-        !self.approvals.selected.is_empty()
-            || !self.refusals.is_empty()
-            || self.approvals.has_removals()
+        self.approvals.has_declarations() || !self.refusals.is_empty()
     }
 
     pub(super) fn for_app(
@@ -531,19 +529,24 @@ impl Libraries {
         web: &[super::protocol::Filter],
         car_service: bool,
         wear_service: bool,
-        standalone: Option<&exact_plan::Plan>,
+        plan: &exact_plan::Plan,
         config: &serde_json::Value,
     ) -> Result<Self> {
+        let has_module = local::native_packages(plan)?
+            .values()
+            .any(|id| local::app_owned(id));
         let mut libs = Self {
             car_service,
             wear_service,
-            natives: if standalone.is_none() {
+            natives: if has_module {
                 native::Natives::for_app(app)?
             } else {
                 Default::default()
             },
             ..Self::default()
         };
+        // Beside a local module, the settings of an app without compiled code only approve.
+        let declares = !has_module || crate::app_code::present(app);
         let fragment = app.join(APP);
         let manifest_bytes = if fragment.is_dir() {
             None
@@ -570,40 +573,43 @@ impl Libraries {
                 ),
                 Err(error) => libs.refusals.push(error),
             }
-            if let Some(plan) = standalone {
+            if declares {
                 let mut packages = BTreeSet::new();
-                for xml in Self::package_manifests(plan, config)? {
+                for (xml, _) in Self::package_manifests(plan, config)? {
                     let package = libs.reviewed(xml, &mut Requests::new());
                     packages.extend(package.keys());
                 }
-                libs.approvals
-                    .select_app_entries(&packages, &mut libs.refusals);
+                libs.approvals.select_app_entries(&packages);
             }
         }
-        libs.approvals.app_settings(config, standalone.is_some())?;
+        libs.approvals.app_settings(config, has_module, declares)?;
         Ok(libs)
     }
 
-    /// Leave entries supplied by a standard package for adopt() when its archives link.
+    /// The reviewed manifests of the standard packages, each with whether it covers archives.
+    /// Staging adopts their entries.
     fn package_manifests(
         plan: &exact_plan::Plan,
         config: &serde_json::Value,
-    ) -> Result<impl Iterator<Item = &'static str>> {
+    ) -> Result<impl Iterator<Item = (&'static str, bool)>> {
         use super::{age, language_model, maps, push, vision};
         use exact_pkg_notifications as notifications;
         let pushes = push::used(plan);
-        let manifests = [
-            pushes.then_some(notifications::ANDROID_PUSH_MANIFEST),
+        let receivers = [
             push::waits(plan).then_some(notifications::ANDROID_ALARMS_MANIFEST),
             (pushes && config.get("notification_actions").is_some())
                 .then_some(notifications::ANDROID_ANSWERS_MANIFEST),
+        ];
+        let linked = [
+            pushes.then_some(notifications::ANDROID_PUSH_MANIFEST),
             push::credential_manager(plan, config)?.map(|provider| provider.manifest()),
             language_model::provider(plan).map(|_| language_model::MANIFEST),
             age::provider(plan).map(|_| age::MANIFEST),
             vision::faces(plan).then_some(vision::MANIFEST),
             maps::used(plan).then_some(maps::REVIEWED[0].1),
         ];
-        Ok(manifests.into_iter().flatten())
+        let receivers = receivers.into_iter().flatten().map(|xml| (xml, false));
+        Ok(receivers.chain(linked.into_iter().flatten().map(|xml| (xml, true))))
     }
 
     /// An SDK's app-specific identifier is supplied by the app, never by its published archive.
@@ -743,7 +749,10 @@ impl Libraries {
         config: &serde_json::Value,
     ) -> Result<()> {
         if self.approvals.has_removals() {
-            for xml in Self::package_manifests(plan, config)? {
+            for (xml, archives) in Self::package_manifests(plan, config)? {
+                if !archives {
+                    continue;
+                }
                 let package = self.reviewed(xml, &mut Requests::new());
                 self.approvals.defer_package_removals(&package);
             }

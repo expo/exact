@@ -1212,14 +1212,14 @@ fn seeded_a_library_removal_leaves_independent_permission_requests_intact() {
 
 #[test]
 fn standalone_module_approval_does_not_request_network_access() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
+    let (tmp, plan) = resource_app();
+    let app = &tmp.path().join("app");
     std::fs::create_dir(app.join("android")).unwrap();
     std::fs::write(app.join("android/AndroidManifest.xml"),r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"><uses-permission android:name="android.permission.INTERNET" tools:node="remove"/></manifest>"#).unwrap();
     let config = serde_json::json!({"android":{"permissions":["android.permission.INTERNET","android.permission.ACCESS_NETWORK_STATE"]}});
     std::fs::write(app.join("app.json"), config.to_string()).unwrap();
     let mut libs =
-        Libraries::for_app(app, &Default::default(), &[], false, false, None, &config).unwrap();
+        Libraries::for_app(app, &Default::default(), &[], false, false, &plan, &config).unwrap();
     let xml = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="sdk.test"><uses-permission android:name="android.permission.INTERNET"/></manifest>"#;
     let mut requests = super::Requests::new();
     super::manifest(

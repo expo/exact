@@ -345,6 +345,48 @@ fn seeded_removal_counts_each_distinct_archive_once() {
 }
 
 #[test]
+fn seeded_compiled_app_code_declares_its_settings_beside_a_local_module() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let path = root.join("app.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["android"]["permissions"] = serde_json::json!(["android.permission.NFC"]);
+    fs::write(path, config.to_string()).unwrap();
+    fs::create_dir(root.join("android")).unwrap();
+    let declare = |elements: &str| {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>
+            <meta-data android:name="example.MODE" android:value="scan"/>{elements}</application></manifest>"#
+        );
+        fs::write(root.join("android/AndroidManifest.xml"), xml).unwrap();
+    };
+    declare("");
+    let stage = |name: &str| {
+        let out = tmp.path().join(name);
+        stage_android_native_views(&plan, &root, &out)
+            .map(|_| fs::read_to_string(out.join("AndroidManifest.xml")).unwrap())
+    };
+    let count = |xml: &str| ["permission.NFC", "example.MODE"].map(|name| xml.matches(name).count());
+    // Without app code both are approvals of what the module's libraries declare.
+    assert_eq!(count(&stage("module").unwrap()), [0, 0]);
+    fs::write(root.join("app.kt"), "val exactApp = exactExport(::App, \"unused\")").unwrap();
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    assert_eq!(count(&stage("code").unwrap()), [1, 1]);
+    let service = r#"<service android:name="example.Job" android:exported="false"/>"#;
+    declare(service);
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    for text in ["example.Job", "AndroidManifest.xml beside app.contract"] {
+        assert!(error.contains(text), "{error}");
+    }
+    assert_eq!(stage("unclaimed").unwrap_err(), error);
+    let library = format!(
+        r#"<application xmlns:android="http://schemas.android.com/apk/res/android">{service}</application>"#
+    );
+    aar(&root, "one", "example.jobs", "R.txt", "", &library);
+    crate::check_manifests(&plan, &root, 29).unwrap();
+}
+
+#[test]
 fn seeded_aar_minimum_cannot_raise_the_app_minimum() {
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");

@@ -373,7 +373,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         &web,
         car.is_some(),
         wear.is_some(),
-        (!has_module).then_some(plan),
+        plan,
         &config,
     )?;
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
@@ -543,7 +543,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         &web,
         car.is_some(),
         wear.is_some(),
-        (!has_module).then_some(plan),
+        plan,
         &config,
     )?;
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
@@ -1221,8 +1221,10 @@ pub(crate) fn stage_or_check_with_cleartext(
                 name: name.into(),
                 required: false,
             };
-            // The barcode scanner declares the same.
-            if !contributions.contains(&feature) {
+            // The barcode scanner declares the same, and the app can require the feature.
+            if !contributions.iter().any(|item| {
+                matches!(item, BundleContribution::AndroidFeature { name: own, .. } if own == name)
+            }) {
                 contributions.push(feature);
             }
         }

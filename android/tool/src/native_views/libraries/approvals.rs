@@ -29,6 +29,8 @@ pub(super) struct Approvals {
     shared: BTreeMap<String, Component>,
     /// Elements that the app has not approved as its libraries declare them, with those libraries.
     unapproved: BTreeMap<String, (Component, BTreeSet<String>)>,
+    /// Entries of an app with compiled code that one of its modules' libraries has to supply.
+    unsupplied: BTreeSet<String>,
     pub(super) protocols: BTreeSet<String>,
     /// The hosts of `host.android.appLinks`.
     pub(super) hosts: BTreeSet<String>,
@@ -103,17 +105,18 @@ impl Approvals {
         !self.removals.is_empty()
     }
 
+    pub(super) fn has_declarations(&self) -> bool {
+        !self.selected.is_empty() || !self.unsupplied.is_empty() || self.has_removals()
+    }
+
     pub(super) fn keys(self) -> impl Iterator<Item = String> {
         self.allowed
             .into_keys()
             .chain(self.removals.into_keys().map(|(key, _)| key))
     }
 
-    pub(super) fn select_app_entries(
-        &mut self,
-        packages: &BTreeSet<String>,
-        errors: &mut Vec<String>,
-    ) {
+    /// Select the entries that stand alone. The others need a supplier, which `check` looks for.
+    pub(super) fn select_app_entries(&mut self, packages: &BTreeSet<String>) {
         for (key, item) in &self.allowed {
             if packages.contains(key) {
                 continue;
@@ -127,7 +130,7 @@ impl Approvals {
                         ..
                     }
             ) {
-                errors.push(format!("{APP}: {key} needs a local module or a package that supplies it. For an app library, declare it in AndroidManifest.xml beside app.contract."));
+                self.unsupplied.insert(key.clone());
             } else {
                 self.selected.insert(item.clone());
             }
@@ -137,7 +140,8 @@ impl Approvals {
     pub(super) fn app_settings(
         &mut self,
         config: &serde_json::Value,
-        standalone: bool,
+        has_module: bool,
+        declares: bool,
     ) -> Result<(), String> {
         fn name<'a>(value: &'a serde_json::Value, field: &str) -> Result<&'a str, String> {
             value
@@ -154,9 +158,9 @@ impl Approvals {
             .flatten()
         {
             let name = name(permission, "android.permissions")?;
-            if standalone {
+            if declares {
                 let item = AndroidPermission { name: name.into() };
-                reject_if!(playback_permission(&item) =>
+                reject_if!(!has_module && playback_permission(&item) =>
                     "android.permissions: {name} needs a local module or the playback service. Remove it from the list and declare the service that needs it.");
                 self.selected.insert(item);
             }
@@ -191,10 +195,12 @@ impl Approvals {
         self.cover_permissions(package);
         self.removals.retain(|(key, selector), matches| {
             !matches.is_empty()
+                // No archive holds a class of the package's own Kotlin.
+                || key.contains(" exact.modules.")
                 || !(package.allowed.contains_key(key)
-                    || package
-                        .removals
-                        .contains_key(&(key.clone(), selector.clone())))
+                    || package.removals.keys().any(|(name, scope)| {
+                        name == key && (selector.is_none() || selector == scope)
+                    }))
         });
     }
 
@@ -309,6 +315,14 @@ impl Approvals {
                     "{id} requires geolocation.background-updates, and Android stops the location updates of an app in the background without a foreground service. Declare a <service> with android:foregroundServiceType=\"location\" in modules/{}/android/AndroidManifest.xml and approve it in {APP}.",
                     id.trim_start_matches("local/")
                 ));
+            }
+        }
+        for key in std::mem::take(&mut self.unsupplied) {
+            let supplied = self.shared.contains_key(&key)
+                || self.unapproved.contains_key(&key)
+                || self.selected.contains(&self.allowed[&key]);
+            if !supplied && !self.pending_sdk {
+                errors.push(format!("{APP}: {key} needs a local module or a package that supplies it. For an app library, declare it in AndroidManifest.xml beside app.contract."));
             }
         }
         let shared = std::mem::take(&mut self.shared);

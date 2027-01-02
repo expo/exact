@@ -824,3 +824,68 @@ fn standalone_package_provider_removal() {
     </manifest>"#).unwrap();
     crate::check_manifests(&plan, app, 29).unwrap();
 }
+
+#[test]
+fn standalone_settings_reach_the_manifest_without_app_code() {
+    let (dir, plan, _) = compile_app(
+        r#"{"app":{"id":"dev.exact.manifest","name":"Manifest"},
+        "android":{"permissions":["android.permission.NFC"]},
+        "host":{"android":{"features":[{"name":"android.hardware.nfc","required":true}],
+        "queries":[{"package":"dev.example.reader"},{"action":"dev.example.SCAN"}]}}}"#,
+        "component App:\n  view:\n    text \"Ready\"\n",
+    );
+    let (app, out) = (dir.path().join("app"), dir.path().join("out"));
+    crate::check_manifests(&plan, &app, 29).unwrap();
+    stage_android_native_views(&plan, &app, &out).unwrap();
+    let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    for element in [
+        r#"<uses-permission android:name="android.permission.NFC""#,
+        r#"<uses-feature android:name="android.hardware.nfc" android:required="true"/>"#,
+        r#"<package android:name="dev.example.reader"/>"#,
+        r#"<action android:name="dev.example.SCAN"/>"#,
+    ] {
+        assert_eq!(xml.matches(element).count(), 1, "{element}: {xml}");
+    }
+}
+
+/// An app whose manifest has this element, with its plan.
+fn app_with(json: &str, source: &str, element: &str) -> (tempfile::TempDir, exact_plan::Plan) {
+    let (dir, _, _) = compile_app(json, source);
+    let app = dir.path().join("app");
+    std::fs::create_dir(app.join("android")).unwrap();
+    let xml = format!(
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">{element}</manifest>"#
+    );
+    std::fs::write(app.join("android/AndroidManifest.xml"), xml).unwrap();
+    let plan = android_plan(&app);
+    (dir, plan)
+}
+
+#[test]
+fn a_removal_waits_for_staging_only_if_the_package_links_an_archive() {
+    let reminder = r#"use scheduleLocal from "@exact/notifications"
+
+component App:
+  action remind:
+    scheduleLocal(id="walk", title="Walk", daily="08:30")
+  view:
+    button "Remind" press=remind
+"#;
+    let (dir, plan) = app_with(
+        r#"{"app":{"id":"dev.exact.remind","name":"Remind"},"grants":["notifications.deliver"],"permissions":{"android.permission.POST_NOTIFICATIONS":"Tells you to walk."},"packages":["@exact/notifications"]}"#,
+        reminder,
+        r#"<application><receiver android:name="exact.modules.exact_notifications.ReminderReceiver" tools:node="remove"/></application>"#,
+    );
+    let app = dir.path().join("app");
+    let error = stage_android_native_views(&plan, &app, &dir.path().join("out")).unwrap_err();
+    assert!(error.contains("matched 0 declarations"), "{error}");
+    assert_eq!(crate::check_manifests(&plan, &app, 29).unwrap_err(), error);
+
+    // The package's own marker names the archive that declares the feature.
+    let (dir, plan) = app_with(
+        r#"{"app":{"id":"dev.exact.map","name":"Map"},"config":{"@exact/maps":{"styleUrl":"https://example.com/style.json"}},"packages":["@exact/maps"]}"#,
+        "use Map, MapCenter from \"@exact/maps\"\n\ncomponent App:\n  state center = MapCenter(latitude=37.78, longitude=-122.42)\n  view:\n    map center=center zoom=12 width=\"100%\" height=300\n",
+        r#"<uses-feature android:name="android.hardware.wifi" tools:node="remove"/>"#,
+    );
+    crate::check_manifests(&plan, &dir.path().join("app"), 29).unwrap();
+}

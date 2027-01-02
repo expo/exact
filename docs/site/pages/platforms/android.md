@@ -216,7 +216,7 @@ You can declare Android package settings without `app.kt`. For example, this `ap
 
 To query by intent, use an entry such as `{ "action": "dev.example.SCAN" }`. Declaring a permission doesn't prompt the user or give a module permission to ask for it.
 
-An app without local modules can supply a partial `android/AndroidManifest.xml`. For example, a library can read this value from the packaged application.
+An app without local modules can supply a partial `android/AndroidManifest.xml`. List each permission in `android.permissions` of `app.json`, also one that this file requests. For example, a library can read this value from the packaged application.
 
 ```xml
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -226,7 +226,7 @@ An app without local modules can supply a partial `android/AndroidManifest.xml`.
 </manifest>
 ```
 
-With local modules, this file [approves their library declarations](../../../@main/modules/AUTHORING.md#approve-android-library-declarations). In that case, `android.permissions` approves requests from the manifests. Listing a permission alone leaves it out of the APK. You can also approve a component supplied by a standard package in the partial manifest.
+With local modules, this file [approves their library declarations](../../../@main/modules/AUTHORING.md#approve-android-library-declarations). In that case, `android.permissions` approves requests from the manifests, and listing a permission alone leaves it out of the APK. If the app also has compiled code such as `app.kt`, both declare what that code needs: the listed permissions and the values in the file reach the APK without a library that asks for them. You can also approve a component supplied by a standard package in the partial manifest.
 
 Components, signature permissions, device libraries and metadata that references an XML resource need a module or package to verify them in the partial manifest. For app-owned declarations, use the root manifest. Put application attributes such as `android:largeHeap` and `android:networkSecurityConfig` in [`AndroidManifest.xml` beside `app.contract`](../kotlin.md). Run `exact check android --strict` before building. A prepared host pack cannot merge these declarations. Build on macOS or Linux without `--host-pack`.
 
