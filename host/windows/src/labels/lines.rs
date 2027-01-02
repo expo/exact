@@ -1,7 +1,7 @@
 //! The lines of a text whose colour or place the app gives, and those of several boxes under one
 //! run. DirectWrite says where each one is, and the presenter draws it.
 use super::*;
-use display::paint::{Around, LineLook, Underline};
+use display::paint::{Around, LineLook, Placed};
 use std::{cell::RefCell, ffi::c_void};
 use windows_core::{implement, ComObject, IUnknown, Ref, BOOL};
 
@@ -18,12 +18,9 @@ pub(super) struct Rule {
     pub over: bool,
 }
 
-/// Whether the presenter draws the underline of a run and the line through it.
+/// Whether the presenter draws the underline that the font of a run places, and the line through it.
 pub(super) fn own(decoration: u8, look: Option<&LineLook>) -> [bool; 2] {
-    let coloured =
-        |i: usize| decoration >> i & 1 != 0 && look.is_some_and(|look| look.inks[i].is_some());
-    let placed = look.is_some_and(|look| !look.underlines.is_empty());
-    [placed || coloured(0), coloured(1)]
+    [0, 1].map(|i| decoration >> i & 1 != 0 && look.is_some_and(|look| look.inks[i].is_some()))
 }
 
 /// The left end, baseline, width, offset and thickness of each line under a range, or through it.
@@ -49,8 +46,8 @@ fn find(layout: &IDWriteTextLayout, range: DWRITE_TEXT_RANGE, over: bool) -> Res
     Ok(lines.found.take())
 }
 
-/// The offset and the thickness that the font of a box gives the underline of the box.
-fn place(measure: &Measurer, around: &Around) -> Result<Option<[f32; 2]>> {
+/// The offset and the thickness that the font of a box gives its underline, or its strike.
+fn place(measure: &Measurer, around: &Around, over: bool) -> Result<Option<[f32; 2]>> {
     let facts = around.face;
     let style = Style {
         face: Face {
@@ -75,7 +72,7 @@ fn place(measure: &Measurer, around: &Around) -> Result<Option<[f32; 2]>> {
         startPosition: 0,
         length: 1,
     };
-    let found = find(&layout, range, false)?;
+    let found = find(&layout, range, over)?;
     Ok(found
         .first()
         .map(|&[.., offset, thickness]| [offset, thickness]))
@@ -96,21 +93,17 @@ pub(super) fn rules(
         if range.length == 0 {
             continue;
         }
-        let [under, through] = own(run.decoration, Some(look));
-        let font = |ink| Underline {
-            ink,
+        let font = own(run.decoration, Some(look));
+        let font = (0..2).filter(|&i| font[i]).map(|i| Placed {
+            through: i == 1,
+            ink: look.inks[i],
             offset: None,
             around: None,
-        };
-        let coloured = [font(look.inks[0])];
-        let underlines = match &look.underlines[..] {
-            [] if under => &coloured[..],
-            underlines => underlines,
-        };
-        let strike = [font(look.inks[1])];
-        let strikes = if through { &strike[..] } else { &[] };
-        for (lines, over) in [(underlines, false), (strikes, true)] {
-            if lines.is_empty() {
+        });
+        let lines: Vec<_> = font.chain(look.placed.iter().copied()).collect();
+        for over in [false, true] {
+            let mut lines = lines.iter().filter(|line| line.through == over).peekable();
+            if lines.peek().is_none() {
                 continue;
             }
             let found = find(layout, *range, over)?;
@@ -119,7 +112,7 @@ pub(super) fn rules(
                 let letters = letters.unwrap_or(label.ink);
                 let ink = line.ink.map_or(letters, |own| own & !255 | letters & 255);
                 let font = match &line.around {
-                    Some(around) => place(measure, around)?,
+                    Some(around) => place(measure, around, over)?,
                     None => None,
                 };
                 for &[x, baseline, width, offset, thickness] in &found {

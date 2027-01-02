@@ -9,7 +9,7 @@ use crate::{
     looks::Looks,
     pace::Due,
     screen::Screen,
-    surface::{Gpu, Surface, ends},
+    surface::{Gpu, LETTERS, Surface, ends},
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
@@ -25,8 +25,9 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     ffi::{CString, c_char, c_int},
+    fs,
     path::PathBuf,
-    sync::{Arc, mpsc::Receiver},
+    sync::{Arc, Once, mpsc::Receiver},
 };
 
 /// The number of the page among what a view shows.
@@ -206,14 +207,17 @@ pub struct View {
 }
 
 impl View {
-    /// Begins what [`Self::open`] waits for.
+    /// Begins as [`Gpu::prepare`] says, and reads the letters that the last start drew.
     pub fn prepare(cache: PathBuf) {
+        static START: Once = Once::new();
+        let letters = cache.with_extension(LETTERS);
         Gpu::prepare(cache);
+        START.call_once(|| exact_uniform::begin_start(&fs::read(letters).unwrap_or_default()));
     }
 
     /// Opens a view that keeps its compiled shaders in a file, which only this app can write. What it gives besides is as
     /// [`Gpu::open`] says.
-    pub fn open(cache: PathBuf) -> Result<(Self, Option<Receiver<()>>), String> {
+    pub fn open(cache: PathBuf) -> Result<(Self, Receiver<()>), String> {
         let (gpu, compiled) = Gpu::open(cache)?;
         let view = Self {
             scene: Snapshot::default(),
@@ -666,9 +670,10 @@ impl View {
             face: false,
         };
         loop {
+            let faded = self.faded.len();
             let busy = self.show(top, [0; 2], size, ground, look);
             // Drawing can find a translucent box around one that moves.
-            if !self.split() {
+            if self.faded.len() == faded || !self.split() {
                 return busy || self.moves || !self.wanted.is_empty();
             }
         }
@@ -729,12 +734,13 @@ impl View {
         self.gpu.reuse(page);
         let mut stands = vec![];
         loop {
+            let faded = self.faded.len();
             stands.clear();
             if !self.ready(size, PAGE, [0; 2], screen, look, &mut stands) {
                 return None;
             }
             // Lowering can find a translucent box around one that moves.
-            if !self.split() {
+            if self.faded.len() == faded || !self.split() {
                 break;
             }
         }

@@ -11,7 +11,8 @@ use crate::Span;
 use std::collections::BTreeSet;
 
 /// The command of a `forget` statement: its argument is the state's name as written, and after
-/// expansion the name as a string. `@` cannot begin an authored name.
+/// expansion the one that the plan gives it ([`Component::saved_name`]), as a string. `@` cannot
+/// begin an authored name.
 pub const FORGET: &str = "@forget";
 
 /// The state and place of a `forget` that is not written out yet.
@@ -55,9 +56,10 @@ fn block(body: &mut Vec<Stmt>, c: &Component, action: &Action, errors: &mut Vec<
             match initial(state, span, c, action) {
                 Ok(expr) => {
                     let target = state.to_owned();
+                    let saved = c.saved_name(state).to_owned();
                     let command = Stmt::Command {
                         name: FORGET.into(),
-                        args: vec![Expr::Str(target.clone(), span)],
+                        args: vec![Expr::Str(saved, span)],
                         span,
                     };
                     let assign = Stmt::Assign { target, expr, span };

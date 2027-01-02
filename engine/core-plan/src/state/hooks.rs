@@ -218,11 +218,41 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
+    /// A sibling's draft initializers must read the same settings as its requests.
+    #[cfg(exact_reset_inputs)]
+    pub fn end_inputs(
+        &mut self,
+        writes: Vec<(SlotsId, Value)>,
+    ) -> Option<Result<Vec<SlotsId>, ActionError>> {
+        let reset =
+            DATA && (self.plan.has_waiting_sends() || !self.plan.request_drafts().is_empty());
+        if writes.is_empty() && !reset {
+            return None;
+        }
+        Some(self.settle_slots(
+            writes,
+            Vec::new(),
+            ActionIntents {
+                sibling_reset: reset,
+                ..Default::default()
+            },
+        ))
+    }
+
     /// Settle explicit root-slot writes and journal lines as one transactional turn.
     pub fn write_slots(
         &mut self,
+        writes: Vec<(SlotsId, Value)>,
+        journal: Vec<String>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.settle_slots(writes, journal, ActionIntents::default())
+    }
+
+    fn settle_slots(
+        &mut self,
         #[cfg_attr(not(exact_locale_choice), allow(unused_mut))] mut writes: Vec<(SlotsId, Value)>,
         journal: Vec<String>,
+        intents: ActionIntents,
     ) -> Result<Vec<SlotsId>, ActionError> {
         // The language slot holds a table's name. A write of it is a choice.
         #[cfg(exact_locale_choice)]
@@ -244,7 +274,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             locale_choice,
             writes,
             journal,
-            ..Default::default()
+            ..intents
         })
     }
 

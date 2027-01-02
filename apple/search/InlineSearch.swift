@@ -4,6 +4,13 @@ import UIKit
   hints.editor_events & 256 != 0 ? InlineSearch.self : nil
 }
 
+@MainActor func dispatchListCancel(_ host: SessionView, _ id: UInt32) {
+  guard let scene = host.snapshot, let hints: ExactSceneFieldHints = scene.row(id, .fieldhints),
+    hints.editor_events & 256 != 0, let target = scene.nativeTarget(id)
+  else { return }
+  host.nativeInput(target, .requestclose, request: 0, value: "")
+}
+
 @MainActor func inlineSearchActions(_: SessionView, _ element: Any) -> [Any]? {
   guard let field = element as? InlineSearch, !field.accessibilityElementsHidden,
     let bar = field.cancelBar
@@ -80,25 +87,8 @@ final class InlineSearch: SessionView.PlatformSearchField {
 
   private var actionWidth: CGFloat = 0
 
-  private func measureAction() -> CGFloat {
-    guard let bar = cancelBar else { return 0 }
-    if let title = bar.items?.first?.title {
-      let font = UIFont.preferredFont(forTextStyle: .body)
-      let width = (title as NSString).size(withAttributes: [.font: font]).width
-      return min(bounds.width, max(56, ceil(width) + 32))
-    }
-    if #available(iOS 26, *) { return min(bounds.width, 56) }
-    bar.layoutIfNeeded()
-    // Earlier system items can expose their localized title only in the rendered label.
-    func labelWidth(_ view: UIView) -> CGFloat {
-      if let label = view as? UILabel { return label.intrinsicContentSize.width }
-      return view.subviews.reduce(0) { max($0, labelWidth($1)) }
-    }
-    return min(bounds.width, max(56, ceil(labelWidth(bar)) + 32))
-  }
-
   override func layoutSubviews() {
-    actionWidth = measureAction()
+    actionWidth = cancelBar.map { searchActionWidth($0, within: bounds.width) } ?? 0
     super.layoutSubviews()
     guard let bar = cancelBar else { return }
     let edge: CGRectEdge =
@@ -156,12 +146,7 @@ final class InlineSearch: SessionView.PlatformSearchField {
     cancelled = true
     let announced = host.announcedComposition(self as TextInputView, node.generation)
     host.forgetMarkedRange(self)
-    host.composingFields[id] = nil
-    host.dirtyFields[id] = nil
-    host.clearUnpostedFieldCapture(self)
-    host.fieldCompletion(self, .cancel)
-    host.clearTextInputChange(id)
-    host.forgetFieldLength(self)
+    host.discardSearchDraft(self, id)
     if host.textInputPermitsEdit(self) {
       if let value = host.fieldValues[id] {
         text = value

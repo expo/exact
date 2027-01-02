@@ -203,6 +203,7 @@ fn declared_split_regression_publication() {
             .replace("split Two width=240 minWidth=600 minPane=200 maxPane=400", "split Two width=220 minWidth=480")
             .replace("width=640", "width=(nav.tab == \"one\" ? 640 : 492)"),
         "empty-tabs" => EMPTY_TABS.to_owned(),
+        "split-sidebar" => SIDEBAR.to_owned(),
         "split-default" => SPLIT_DEFAULT.to_owned(),
         "split-link" => split_viewport(),
         "split-button" => split_viewport()
@@ -449,6 +450,85 @@ fn fixture(directory: &Path, name: &str, source: &str) {
     for development in [false, true] {
         publish(&app, development);
     }
+}
+
+const SIDEBAR: &str = r#"routes nav:
+  library "/" split Library width=240 minWidth=600 empty=Empty render=build:
+    deck "/deck" Deck render=build
+    books "/books" Books render=build
+    stats "/stats" modal Stats render=build
+  notfound Missing
+component App:
+  view:
+    main height=480 position="relative":
+      outlet
+component Library:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column navigationScroll=(count == 2 ? "other" : "decks") height="100%":
+      list id="decks" listStyle="sidebar" flex=1 min-height=0:
+        section:
+          link "Deck" href="/./deck" testId="deck"
+          row:
+            list id="nested" listStyle="sidebar" height=60:
+              section:
+                link "Nested" href="/deck" testId="nested"
+          link "Books" href=path("books")
+          link "Usage Stats" href=path("stats") testId="stats"
+          button `Add ${count}` press=add
+          link "Support" href="https://example.org/" aria-current="step" testId="support"
+      list id="other" listStyle="sidebar" height=70:
+        section:
+          link "Alternative" href="/deck" testId="other"
+      link "Outside" href="/deck" testId="outside"
+component Deck:
+  action change:
+    nav = replace(nav, "/books")
+  view:
+    button "Show books" press=change
+component Books:
+  view:
+    text "Book list"
+component Stats:
+  action done:
+    nav = back(nav)
+  view:
+    column:
+      button "Done" press=done
+component Empty:
+  view:
+    text "Pick a deck"
+component Missing(url: string):
+  view:
+    text url
+"#;
+
+#[test]
+fn only_the_sidebar_destination_is_current_on_a_cold_link() {
+    let html = release(SIDEBAR, "deck/index.html");
+    assert!(pane(&html, "support").contains(r#"aria-current="step""#));
+    assert!(!pane(&html, "nested").contains("aria-current"));
+    assert!(!pane(&html, "other").contains("aria-current"));
+    assert!(!pane(&html, "outside").contains("aria-current"));
+    assert!(pane(&html, "deck").contains(r#"aria-current="page""#));
+    assert!(!pane(&html, "stats").contains("aria-current"));
+}
+
+#[test]
+fn a_drawing_is_no_second_match_for_the_sidebar_destination() {
+    let button = "          button `Add";
+    let source = SIDEBAR.replacen(
+        button,
+        &format!(
+            "          svg viewBox=\"0 0 10 10\" width=10 height=10:\n            use href=\"/deck\"\n{button}"
+        ),
+        1,
+    );
+    let html = release(&source, "deck/index.html");
+    assert!(html.contains("<use"));
+    assert!(pane(&html, "deck").contains(r#"aria-current="page""#));
 }
 
 const SPLIT_DEFAULT: &str = r#"routes nav:

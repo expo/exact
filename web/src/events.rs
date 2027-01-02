@@ -918,7 +918,13 @@ fn runtime_for(
         };
         let owner = if owned { "regionState.submit=" } else { "" };
         out=format!("r.addEventListener('submit',{owner}e=>{{const n=e.target.matches('[data-submit]')?e.target:e.target.querySelector('[data-submit]');if(n&&r.isConnected&&r.contains(n){form_live}){{{submit}}}}});")+&out;
-        out.push_str("if(row.event[1]==='Form'){n._submitRun=row.press;n.setAttribute('data-submit','');return;}");
+        out.push_str("if(row.event[1]==='Form'){");
+        // A calendar field without a reader has no control listener to handle Enter.
+        out.push_if(
+            hooks.calendar_submit,
+            "if(!n._submitRun&&!n._reader&&/^(date|time)/.test(n.type))controlKeys(n);",
+        );
+        out.push_str("n._submitRun=row.press;n.setAttribute('data-submit','');return;}");
     }
     if has(Attachment::Navigation) {
         let mark = choose(

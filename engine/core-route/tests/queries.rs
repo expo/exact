@@ -1,7 +1,7 @@
 mod support;
 
 use exact_core_engine::{CoreEngine, HostInputs};
-use exact_core_route::{canonical_url, entry_url};
+use exact_core_route::{canonical_url, entry_url, Routes};
 use exact_engine_api::*;
 use exact_location::Reason;
 use exact_plan::Plan;
@@ -507,5 +507,35 @@ fn web_entry_preserves_reserved_names_and_strict_url_validation() {
         let actual = Entry::Web.open(&plan, raw);
         assert!(Entry::Web.agrees(&plan, raw, &actual), "{raw}: {actual:?}");
         assert!(Entry::Strict.open(&plan, raw).is_err(), "{raw}");
+    }
+}
+
+#[test]
+fn a_template_opens_one_route_and_keeps_its_key() {
+    let plan = contract::compile(
+        r#"routes nav
+  home "/"
+  item "/item/:id"
+  redirect "/old/:id" -> item
+  redirect "/retired/:id" -> home
+  notfound
+component Home
+  view
+    text top(nav).name
+"#,
+    )
+    .unwrap();
+    let routes = Routes::new(&plan).unwrap();
+    for template in ["/item/%s", "/old/%s"] {
+        assert_eq!(routes.template_route(template), Ok(1), "{template}");
+    }
+    for (template, why) in [
+        (
+            "/retired/%s",
+            r#"redirect "/retired/:id" -> home drops the key"#,
+        ),
+        ("/halls/%s", "only the notfound route matches"),
+    ] {
+        assert_eq!(routes.template_route(template), Err(why.into()));
     }
 }

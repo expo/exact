@@ -729,6 +729,10 @@ impl crate::ConstraintSpace {
                 };
                 let mut most = size.unwrap_or(LayoutUnit::MAX);
                 if !self.ignore_own_bounds[a] {
+                    // The content can make the box larger than its size.
+                    if style.min_size[a].is_intrinsic_keyword() {
+                        continue;
+                    }
                     let [min, max] = self.border_limits(style, a, *edges, calc)?;
                     most = most.min(max).max(min);
                 }

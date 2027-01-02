@@ -73,7 +73,7 @@ component App:
 - Name a `dialog` with `aria-label`, or with `aria-labelledby` and the `id` of its heading.
 - A `dialog role="alertdialog"` with at most three buttons, one of them a [Cancel](interactions.md#dialogs-menus-and-sheets) that only closes it or has `-exact-button-role="cancel"`, can take its name from its first text. On the web, that text must be a literal, and every text must come before the buttons. There, the dialog cannot set layout styles such as `gap`, and its texts and buttons cannot set a margin, position or size. In any other case, add `aria-label`.
 - `exact check` and the build refuse an image or a dialog that breaks these rules on every platform, and say what to add.
-- Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading. In a route's `header`, level 1 also makes the title large on iOS. [What a header becomes](navigation.md#what-a-header-becomes) says which scroller makes it shrink.
+- Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading. In a list of articles, put the `link` of each headline in an `h2`, on a line of its own. Such a heading holds nothing but the `link`. In a route's `header`, level 1 also makes the title large on iOS. [What a header becomes](navigation.md#what-a-header-becomes) says which scroller makes it shrink.
 - Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
 - On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression, as in `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. A space separates two IDs. The web refuses a reference to an `id` with a space that it can read when it builds.
 - A control inside an `if` or `else` can use a `text` in its own arm or in the surrounding view. The `text` can come before or after the `if`, even in another component. Keep the control and its `text` in the same `match` arm or `for` row. If a component call has a `key`, put both inside that component or both outside it.
@@ -234,6 +234,8 @@ component App:
 ### Describe your own list, tree or grid
 
 A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected.
+
+On Windows, UI Automation gets the list box or tree, its items and which item is selected. A `row` or `gridcell` with a `press` is a data item that a client can press, and it is read as selected only while `aria-selected` is true. Exact does not pass on the `grid` role there, or the role and selection of a `row` or `gridcell` without a `press`. Put the selection of such a cell in its `aria-label`, such as "Friday 12, selected".
 
 On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid`, `treegrid` and an in-page `toolbar`. Name the container with `aria-label`. A toolbar’s buttons stay separate accessibility elements even though Tab visits the toolbar once. Give each layout row of a grid `role="row"` for [keyboard navigation](controls.md#toolbars-and-grids). VoiceOver reads the children of the row in place. An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
 
@@ -440,7 +442,9 @@ A link inside a paragraph is a stop too, and the focus ring follows the link's w
 
 On Android, Tab reaches text fields, buttons, links and other controls, and each `canvas` or `view` that takes keys, in reading order. It passes by a link inside a paragraph.
 
-On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids), listbox and tree is one stop for the pressable controls in the toolbar, in the cells of the grid's rows, or with the role `tab`, `option` or `treeitem` in the others. The arrow keys move between them. A `keydown`, `keycapture` or `keyup` action on the group turns this off: each control keeps its own stop, and your action supplies the arrow keys. So does one on another element inside the group, except a text field or an element in a nested group.
+On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids), listbox and tree is one stop for the pressable controls in the toolbar, in the cells of the grid's rows, or with the role `tab`, `option` or `treeitem` in the others. The arrow keys move between them. A `keydown`, `keycapture` or `keyup` action on the group turns this off: each control keeps its own stop, and your action supplies the arrow keys. So does one on another element inside the group, except a pressable member of the group, a text field or an element in a nested group.
+
+On Android, a listbox or tree also leaves the arrow keys to your app if it has `aria-activedescendant`, or if another element names it in `aria-controls`. Each of its items then keeps its own stop.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`, and in [a `listbox` of `option` elements or a `tree` of `treeitem` elements](controls.md#tabs-and-segmented-choices). It leaves the focus to you in the groups whose keys that section asks you to write, and in a listbox or tree where the group or an element inside it has a `keydown`, `keycapture` or `keyup` action. Such an action on a text field or in a nested group does not count.
 
@@ -946,6 +950,10 @@ component App:
 - An element inside can only lower the limit. `accessibility-3` or `none` inside a group at `xxx-large` changes nothing.
 - `accessibilityTextSize` still reports the size that the reader chose.
 - `exact check macos` warns that Exact ignores the limit because it uses a fixed body size on macOS. `exact check` refuses the property for the web, Android, Linux and Windows.
+
+### Leave room to read in a magnified page
+
+At 400 % zoom, a browser window of 1280 by 1024 is a page of 320 by 256. A header, tabs and a player that stay in place can fill it and leave no room to read. On the web, put the header in the `scroll` with the content, so that it scrolls away, and try the page [at that size](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html).
 
 ## Windows and the terminal
 

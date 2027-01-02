@@ -1163,11 +1163,8 @@ pub(super) fn item_widths(
             ..IntrinsicInput::new(HeightKnown::First)
         };
         let child = ctx.cold_child(node);
-        let sizes = cold.try_widths(s.display, input, enough, &child, 0, budget)?;
-        return Some(if widest {
-            MinMaxSizes::fixed(sizes.max_content)
-        } else {
-            sizes
+        return cold.kept_widths(node, enough, widest, |cold| {
+            cold.try_widths(s.display, input, enough, &child, 0, budget)
         });
     } else if s.leaf_sizing.is_replaced() {
         let src = tree.leaf_source(node).flatten()?;
@@ -1213,9 +1210,12 @@ pub(super) fn fit_width(
         return None;
     };
     let calc = ctx.tree.calc_table();
-    // `item_widths` has no basis for these, but the item has one here.
-    let edges = style.padding.iter().chain([&style.min_size[0]]);
-    if edges.copied().any(|v| v.reads_basis(calc)) {
+    // `item_widths` has no basis for these, but the item has one here. The maximum width is applied
+    // below, so there it only limits how often columns are repeated (CSS Grid 2 §7.2.3.2).
+    let repeats = style.grid_container.auto_repeat[0].is_some();
+    let maximum = repeats.then_some(&style.max_size[0]);
+    let read = (style.padding.iter().chain([&style.min_size[0]])).chain(maximum);
+    if read.copied().any(|v| v.reads_basis(calc)) {
         return None;
     }
     let sizes = item_widths(ctx, node, geometry.space.env, offer, cold, budget)?;

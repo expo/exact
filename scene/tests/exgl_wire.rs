@@ -277,8 +277,9 @@ fn exgl_rust_roundtrip_v1_v2_v3_and_malformed_seeds() {
 #[test]
 fn base64_is_that_of_rfc_4648_in_every_length_and_refuses_every_other_byte() {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let bytes: Vec<u8> = (0..200u32).map(|at| (at * 7919 >> 3) as u8).collect();
-    for len in 0..bytes.len() {
+    // Repeating each byte three times puts every sextet in every position.
+    let bytes: Vec<u8> = (0..=255).flat_map(|byte| [byte; 3]).collect();
+    for len in 0..=bytes.len() {
         let mut expected = String::new();
         for three in bytes[..len].chunks(3) {
             let bits =

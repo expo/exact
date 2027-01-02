@@ -1,5 +1,8 @@
 import UIKit
 
+private func listSearchContainer(_: some UIView, _ view: UIView) -> UIView { view }
+@inline(__always) private func gateListSearch(_: some UIView, _: UIView, _: Bool) {}
+
 @inline(__always) private func scanDisabled(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 @MainActor private func refreshEnteredHover<T>(_: T, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
@@ -77,7 +80,8 @@ extension SessionView {
     let r: ExactSceneEffect? = s.row(id, .effect)
     let alpha = drawnAlpha(n, r)
     if let view = views[id] {
-      if view.alpha != alpha { view.alpha = alpha }
+      let container = listSearchContainer(self, view)
+      if container.alpha != alpha { container.alpha = alpha }
       if !nativeSearchField(view) && !(gated && r == nil) {
         let interactive = r?.interactive != 0 && !scanDisabled(self, id, view)
         #if HOVER
@@ -90,6 +94,7 @@ extension SessionView {
             && !isNonInteractiveTextView(view)
         #endif
         if view.isUserInteractionEnabled != enabled { view.isUserInteractionEnabled = enabled }
+        gateListSearch(self, view, enabled)
         applyTextAreaGate(self, view, enabled: enabled, node: n)
       }
     }

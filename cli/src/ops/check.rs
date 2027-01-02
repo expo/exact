@@ -175,16 +175,33 @@ fn to_diag_fix(cwd: &Path, fix: &contract::DiagnosticFix) -> Fix {
     Fix::edit(fix.title.clone(), applicability, files)
 }
 
+/// The most threads that web work may use at once, for a verb that takes `--jobs`.
+pub(super) fn jobs(request: &Request) -> Option<std::num::NonZeroUsize> {
+    request.args.get("jobs")?;
+    let limit = usize::try_from(request.integer("jobs")?).unwrap_or(usize::MAX);
+    std::num::NonZeroUsize::new(limit)
+}
+
+/// Without a host, the verbs that take `--jobs` include the web.
+pub(super) fn refused_jobs(request: &Request, no_web_work: bool) -> Option<Outcome> {
+    jobs(request)?;
+    if !no_web_work && matches!(request.host, None | Some("web")) {
+        return None;
+    }
+    let message = format!(
+        "Use --jobs with exact {} web, or omit --jobs.",
+        request.verb
+    );
+    Some(Outcome::refused(vec![Diagnostic::new(
+        ids::CLI_ARGUMENT_MALFORMED,
+        message,
+    )]))
+}
+
 pub fn run(request: &Request) -> Outcome {
-    if request.integer("jobs").is_some()
-        && (request.host != Some("web")
-            || request.flag("grammar-textmate")
-            || request.flag("grammar-treesitter"))
-    {
-        return Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_ARGUMENT_MALFORMED,
-            "Use --jobs with exact check web <entry>, or omit --jobs.",
-        )]);
+    let grammar = request.flag("grammar-textmate") || request.flag("grammar-treesitter");
+    if let Some(refusal) = refused_jobs(request, grammar) {
+        return refusal;
     }
     let mut overlays = None;
     if request.flag("overlays-stdin") {
@@ -332,10 +349,7 @@ fn explain_shapes(request: &Request, target: &str, out: &mut Outcome) {
 
 /// The hosts that a check of the app at `path` without a host left out, and the command for one.
 fn unchecked(path: &Path) -> Option<Next> {
-    if path.file_name()? != "app.contract" {
-        return None;
-    }
-    let checked = hosts(&contract::Manifest::read(path.parent()?).ok()?);
+    let checked = named_hosts(path)?;
     let left = HOSTS.into_iter().filter(|host| !checked.contains(host));
     let left: Vec<_> = left.collect();
     let next = left.iter().find(|host| **host == "web").or(left.first())?;
@@ -353,8 +367,14 @@ const CHECK_TOO: &str =
     "To include one in `exact check`, name it in app.json, as in `\"host\": {\"web\": {}}`.";
 const HOSTS: [&str; 7] = ["ios", "macos", "android", "web", "linux", "windows", "tvos"];
 
+/// The hosts that a check of the app at `path` without a host includes.
+fn named_hosts(path: &Path) -> Option<Vec<&'static str>> {
+    let app = path.file_name()? == "app.contract";
+    app.then(|| Some(hosts(&contract::Manifest::read(path.parent()?).ok()?)))?
+}
+
 /// The hosts that a check without a host includes.
-fn hosts(manifest: &contract::Manifest) -> Vec<&'static str> {
+pub(super) fn hosts(manifest: &contract::Manifest) -> Vec<&'static str> {
     let named = |host: &&str| manifest.json["host"][*host].is_object();
     let mut hosts: Vec<_> = HOSTS.into_iter().filter(named).collect();
     if hosts.is_empty()
@@ -379,10 +399,7 @@ pub(super) fn configured(
     only: Option<&str>,
 ) -> Option<Outcome> {
     let path = request.cwd.join(target);
-    if path.file_name()? != "app.contract" {
-        return None;
-    }
-    let mut hosts = hosts(&contract::Manifest::read(path.parent()?).ok()?);
+    let mut hosts = named_hosts(&path)?;
     hosts.retain(|&host| only.is_none_or(|only| only == host));
     if hosts.is_empty() {
         return None;
@@ -635,12 +652,7 @@ fn check_web(
     session: &mut contract::CompileSession,
     mut jobs: exact_static_web::CheckJobs,
 ) -> Vec<Diagnostic> {
-    jobs.limit = request
-        .args
-        .get("jobs")
-        .and_then(|_| request.integer("jobs"))
-        .and_then(|n| usize::try_from(n).ok())
-        .and_then(std::num::NonZeroUsize::new);
+    jobs.limit = self::jobs(request);
     jobs.progress = request.flags.get("progress") == Some(&true);
     let line = line::terminal(request, std::io::stderr().is_terminal());
     jobs.listen = line.as_ref().map(line::Line::listen);

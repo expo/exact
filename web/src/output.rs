@@ -1,6 +1,6 @@
 use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{invalid, refusal, IO};
-use crate::output_measure::{brotli_bytes, measure_brotli_parallel, Measure};
+use crate::output_measure::{brotli_bytes, measure_brotli_parallel, CheckJobs, Measure};
 use crate::plan::Plan;
 use crate::projection::{escape, Page};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -472,7 +472,8 @@ pub(crate) fn publish_with_measure(
     files: BTreeMap<String, Vec<u8>>,
     measure: Measure,
 ) -> Result<Outcome, Box<Diagnostic>> {
-    publish_recorded(out, files, None, &mut Default::default(), measure, None)
+    let (assets, jobs) = (&mut Default::default(), &Default::default());
+    publish_recorded(out, files, None, assets, measure, jobs, None)
 }
 
 /// The name a case-insensitive filesystem that ignores canonical Unicode equivalence
@@ -666,6 +667,7 @@ pub(crate) fn publish_recorded(
     receipt: Option<crate::build_record::Receipt>,
     assets: &mut crate::assets::Cache,
     measure: Measure,
+    jobs: &CheckJobs,
     server: Option<Box<crate::request::Archive>>,
 ) -> Result<Outcome, Box<Diagnostic>> {
     let mut assets: BTreeMap<_, _> = assets
@@ -734,7 +736,9 @@ pub(crate) fn publish_recorded(
         revisions.insert(name, revision);
     }
     let (compressed, compression_bytes) = match measure {
-        Measure::ExactBrotli => measure_brotli_parallel(distinct_blobs.into_iter().collect())?,
+        Measure::ExactBrotli => {
+            measure_brotli_parallel(distinct_blobs.into_iter().collect(), jobs)?
+        }
         Measure::RawOnly => (BTreeMap::new(), 0),
     };
     #[cfg(not(test))]

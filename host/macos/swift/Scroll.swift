@@ -382,6 +382,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     rowImages = nil
   }
   override var wantsUpdateLayer: Bool { true }
+  // To AppKit an override of `scrollWheel` means no. Uniform tiles still come from the main thread.
+  override class var isCompatibleWithResponsiveScrolling: Bool { !macosIsUniform }
 
   override func setAccessibilityIdentifier(_ value: String?) {
     axIdentifier = value ?? ""
@@ -1101,9 +1103,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     return displacement + (current.firstRow - start.insets.firstRow)
   }
 
-  @objc private func handleDidEndLiveScroll(_ notification: Notification?) {
-    settleLiveScroll()
-  }
+  @objc private func handleDidEndLiveScroll(_ notification: Notification?) { settleLiveScroll() }
 
   func settleLiveScroll() {
     guard isLiveScrolling else { return }

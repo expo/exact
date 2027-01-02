@@ -872,6 +872,20 @@ fn width_reuse_preserves_the_uncapped_baseline_and_intrinsic_width() {
     assert_eq!(label.0.get(), 5);
 }
 
+/// A source with a baseline is asked at a given size too, and so is one whose answer is not valid.
+#[test]
+fn only_a_valid_source_without_a_baseline_is_a_picture() {
+    let plain = LeafMetrics::fixed([px(40), px(20)]);
+    let [mut aligned, mut negative, mut unproportioned] = [plain; 3];
+    aligned.baseline = Some(px(0));
+    negative.size[1] = px(-1);
+    unproportioned.ratio = Some(f64::NAN);
+    assert!(plain.is_picture());
+    for other in [aligned, negative, unproportioned] {
+        assert!(!other.is_picture(), "{other:?}");
+    }
+}
+
 /// An image that has not loaded is empty but for the size that its style gives, and a video without
 /// a source is 300px by 150px but for that size. A source with a baseline, one that can shrink,
 /// and one of a negative size are left to the general solver.

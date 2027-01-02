@@ -25,6 +25,17 @@ fn an_app_function_named_like_a_standard_call_stays_outside_stage_two() {
     validate(app).require_all_validated().unwrap();
 }
 
+/// The plan calls a state by its `key`, which may be the name of another one.
+#[test]
+fn a_state_with_a_key_matches_its_slot() {
+    let src = "component App:\n  state a = 1 persist key=\"b\"\n  state b = 2 persist key=\"a\"\n  derive less = a - b\n  action add:\n    a = b + 1\n  view:\n    button `${less}` press=add\n";
+    let file = contract_syntax::parse(src).unwrap();
+    let expanded = contract_syntax::expand(&file).unwrap();
+    let plan = contract::compile(src).unwrap();
+    let report = validate_plan(&file, &expanded, &plan);
+    report.require_all_validated().unwrap();
+}
+
 #[test]
 fn a_call_that_omits_an_optional_argument_matches_the_compiled_action() {
     let src = r#"component App:

@@ -7,6 +7,8 @@ use std::io::Write;
 use std::os::unix::fs::symlink;
 use tempfile::TempDir;
 
+pub mod channel;
+
 pub struct SetReceipt {
     pub comparison: String,
     pub fleet_sha256: String,
@@ -68,6 +70,56 @@ struct Route {
     heads: Vec<String>,
     approval: String,
     intent: String,
+}
+
+impl Index {
+    fn bind(
+        &mut self,
+        name: &str,
+        app: &DeliveryBootstrap,
+        bootstrap: &str,
+        recovery: &str,
+        scopes: &mut BTreeSet<(String, String, String)>,
+    ) -> Result<&mut Route> {
+        let prefix = app
+            .origin
+            .strip_suffix(".json")
+            .and_then(|s| s.strip_suffix(name))
+            .and_then(|s| s.strip_suffix('/'))
+            .filter(|s| s.contains("://"))
+            .ok_or_else(|| invalid("bootstrap URL does not match the route"))?;
+        if self.prefix.is_empty() {
+            self.prefix = prefix.into();
+        }
+        if self.prefix != prefix {
+            return Err(invalid("routes need one common origin directory"));
+        }
+        let scope = (app.domain.clone(), app.channel.clone(), app.target.clone());
+        if !self.routes.contains_key(name) {
+            if scopes.is_empty() {
+                scopes.extend(self.routes.values().map(|r| r.scope.clone()));
+            }
+            if !scopes.insert(scope.clone()) {
+                return Err(invalid("signed stream already bound to another route"));
+            }
+            self.routes.insert(
+                name.to_owned(),
+                Route {
+                    scope: scope.clone(),
+                    bootstrap: bootstrap.into(),
+                    recovery: recovery.into(),
+                    ..Default::default()
+                },
+            );
+        }
+        let route = self.routes.get_mut(name).unwrap();
+        if route.bootstrap != bootstrap || route.recovery != recovery || route.scope != scope {
+            return Err(invalid(
+                "bootstrap or initial recovery differs from enrollment",
+            ));
+        }
+        Ok(route)
+    }
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -137,34 +189,56 @@ impl Output {
         manifest: &BundleManifest,
         bytes: &[u8],
     ) -> Result<()> {
-        let root_blobs = root.join("blobs");
-        for &b in validated_blobs(&manifest.assets)? {
-            with_hex(b.sha256, |name| {
-                let (dest, file) = (self.blobs.join(name), open(src, name)?);
-                if let Some(existing) = record::open(&root_blobs.join(name))? {
-                    verify_blob(existing, b)?;
-                    verify_blob(file, b)
-                } else if dest.try_exists()? {
-                    verify_blob(file, b)
-                } else {
-                    let mut out = File::create_new(dest)?;
-                    transfer_blob(file, b, &mut out)?;
-                    sync_object(&out)
-                }
-            })?;
+        for &blob in validated_blobs(&manifest.assets)? {
+            let file = with_hex(blob.sha256, |name| open(src, name))?;
+            self.stage_blob(root, blob, file)?;
         }
+        self.stage_head(bytes)
+    }
+
+    fn stage_blob(&self, root: &Path, blob: Blob, file: impl Read) -> Result<()> {
+        with_hex(blob.sha256, |name| {
+            let dest = self.blobs.join(name);
+            if let Some(existing) = record::open(&root.join("blobs").join(name))? {
+                verify_blob(existing, blob)?;
+                verify_blob(file, blob)
+            } else if dest.try_exists()? {
+                verify_blob(file, blob)
+            } else {
+                let mut out = File::create_new(dest)?;
+                transfer_blob(file, blob, &mut out)?;
+                sync_object(&out)
+            }
+        })
+    }
+
+    fn stage_head(&self, bytes: &[u8]) -> Result<()> {
         with_hex(sha256_bytes(bytes), |n| {
             persist(&self.archive.join(n), bytes)
         })
     }
 
-    fn commit(self, root: &Path, index: &Index, at: u64, until: u64) -> Result<()> {
+    fn commit(mut self, root: &Path, index: &Index, at: u64, until: u64) -> Result<()> {
         let bytes = serde_json::to_vec(index)?;
         if bytes.len() > BUNDLE_JSON_LIMIT {
             return Err(invalid("release history exceeds 64 MiB"));
         }
-        persist(&self.temp.path().join("index.json"), &bytes)?;
         let index_hash = digest(&bytes);
+        let dir = self
+            .temp
+            .path()
+            .file_name()
+            .ok_or_else(|| invalid("missing snapshot name"))?;
+        // A generation keeps this link until `current` takes it. An index without
+        // the link was therefore published.
+        let link = self.temp.path().join("switch");
+        symlink(Path::new(dir).join(&index_hash), &link)?;
+        persist(&self.temp.path().join("index.json"), &bytes)?;
+        record::sync_dir(self.temp.path())?;
+        // After a failed first publication, the link is the only sign that no release was lost.
+        if root.join("current").symlink_metadata().is_err() {
+            self.temp.disable_cleanup(true);
+        }
         let serving = self.temp.path().join(&index_hash);
         fs::create_dir(&serving)?;
         for source in [&self.archive, &self.blobs] {
@@ -199,13 +273,6 @@ impl Output {
         }
         symlink("../../blobs", serving.join("blobs"))?;
         record::sync_dir(&serving)?;
-        let link = self.temp.path().join("switch");
-        let dir = self
-            .temp
-            .path()
-            .file_name()
-            .ok_or_else(|| invalid("missing snapshot name"))?;
-        symlink(Path::new(dir).join(index_hash), &link)?;
         record::sync_dir(self.temp.path())?;
         record::sync_dir(root)?;
         File::open(self.temp.path().join("index.json"))?.sync_all()?;
@@ -231,7 +298,7 @@ fn relative(file: &Path, path: &Path) -> PathBuf {
     file.parent().unwrap_or(Path::new(".")).join(path)
 }
 
-fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     (1..=96).contains(&name.len())
         && name
             .bytes()
@@ -261,6 +328,139 @@ fn membership(plan: &Plan, fleet: Vec<Member>) -> Result<BTreeMap<String, Member
         ));
     }
     Ok(routes)
+}
+
+struct Prior {
+    metadata: SignedUpdateMetadata,
+    verified: exact_trust::VerifiedOutcome,
+    id: ReleaseId,
+    manifest: BundleManifest,
+}
+
+struct History<'a> {
+    root: &'a Path,
+    heads: &'a [String],
+    state: TrustState,
+    envelope: crate::BinaryEnvelope,
+    schema: u32,
+    now: u64,
+    embedded: (Directory, Prior),
+    newest: Option<(Directory, Prior)>,
+}
+
+impl Prior {
+    fn read(
+        bytes: &[u8],
+        state: &TrustState,
+        envelope: &crate::BinaryEnvelope,
+        now: u64,
+    ) -> Result<Self> {
+        let metadata: SignedUpdateMetadata = serde_json::from_slice(bytes)?;
+        let verified = historical(state, &metadata, now)?;
+        let (id, manifest) = verify_head(&verified, metadata.manifest.as_bytes(), envelope)?;
+        Ok(Self {
+            metadata,
+            verified,
+            id,
+            manifest,
+        })
+    }
+
+    fn advance(&self, id: ReleaseId, meta: &SignedUpdateMetadata, now: u64) -> Result<()> {
+        check_advance(self.id, &self.metadata, &self.verified, id, meta, now)
+    }
+}
+
+impl<'a> History<'a> {
+    fn open(
+        root: &'a Path,
+        route: &'a Route,
+        app: &DeliveryBootstrap,
+        recovery: &Path,
+        initial: &[u8],
+        now: u64,
+    ) -> Result<Self> {
+        let config = configuration(app);
+        let state = config.bootstrap.into_trust_state();
+        let first = Prior::read(initial, &state, &config.envelope, now)?;
+        let mut history = Self {
+            root,
+            heads: &route.heads,
+            state,
+            envelope: config.envelope,
+            schema: app.schema_version,
+            now,
+            embedded: (blobs(recovery)?, first),
+            newest: None,
+        };
+        if let Some(head) = route.heads.last() {
+            history.newest = Some((
+                Directory::open(&root.join("blobs"))?,
+                history.archived(head)?,
+            ));
+        }
+        Ok(history)
+    }
+
+    fn archived(&self, head: &str) -> Result<Prior> {
+        let bytes = input(&self.root.join("archive").join(head))?;
+        if with_hex(sha256_bytes(&bytes), |h| h != head) {
+            return Err(invalid("published predecessor differs from index"));
+        }
+        Prior::read(&bytes, &self.state, &self.envelope, self.now)
+    }
+
+    fn each(&self, mut visit: impl FnMut(&Directory, &Prior, bool) -> Result<()>) -> Result<()> {
+        visit(&self.embedded.0, &self.embedded.1, false)?;
+        if let Some((dir, newest)) = &self.newest {
+            for head in &self.heads[..self.heads.len() - 1] {
+                visit(dir, &self.archived(head)?, false)?;
+            }
+            visit(dir, newest, true)?;
+        }
+        Ok(())
+    }
+
+    fn compare(
+        &self,
+        next: Proposal<'_>,
+        signed: Option<(ReleaseId, &SignedUpdateMetadata)>,
+        needs: PlanNeeds,
+        build: Option<(&dyn PlanCheck, &str, Option<&str>)>,
+    ) -> Result<(bool, bool)> {
+        let new_state = evolution(next.dir, next.manifest)?;
+        let newest = self.newest.as_ref().map(|(dir, p)| (dir, &p.manifest));
+        let mut saved = true;
+        self.each(|dir, prior, latest| {
+            if let Some((id, meta)) = signed {
+                prior.advance(id, meta, self.now)?;
+            }
+            let old = &prior.manifest;
+            content(dir, old, None)?;
+            check_data(
+                self.schema,
+                old,
+                next.manifest,
+                &evolution(dir, old)?,
+                &new_state,
+            )?;
+            let last = if latest { None } else { newest };
+            saved &= check_saved_states((dir, old), next, last, needs)?;
+            Ok(())
+        })?;
+        let installed = (&self.embedded.0, &self.embedded.1.manifest);
+        let (checked, read) = check_plan_needs(installed, next, needs, build, newest)?;
+        Ok((checked && saved, read))
+    }
+}
+
+fn expiry(verified: &exact_trust::VerifiedOutcome, meta: &SignedUpdateMetadata) -> Result<u64> {
+    let mut until = verified.root.expires_at.min(verified.targets.expires_at);
+    if let Some(ts) = &meta.timestamp {
+        let parsed = exact_trust::parse_timestamp(ts.as_bytes()).map_err(Error::Trust)?;
+        until = until.min(parsed.1.expires_at);
+    }
+    Ok(until)
 }
 
 /// Check without writing, or publish only the approved comparison. A caller
@@ -307,7 +507,7 @@ pub fn release_set(
     let mut until = u64::MAX;
     let mut scopes = BTreeSet::new();
     let mut checked = false;
-    let saved_states = std::cell::Cell::new(true);
+    let mut saved_states = true;
     for change in &plan.changes {
         let name = &change.route;
         let member = &members[name];
@@ -333,52 +533,16 @@ pub fn release_set(
                 }
             }
             let (app, _) = DeliveryBootstrap::parse_for_launch(&bootstrap)?;
-            let prefix = app
-                .origin
-                .strip_suffix(".json")
-                .and_then(|s| s.strip_suffix(name.as_str()))
-                .and_then(|s| s.strip_suffix('/'))
-                .filter(|s| s.contains("://"))
-                .ok_or_else(|| invalid("bootstrap URL does not match the route"))?;
-            if index.prefix.is_empty() {
-                index.prefix = prefix.into();
-            }
-            if index.prefix != prefix {
-                return Err(invalid("routes need one common origin directory"));
-            }
-            if !index.routes.contains_key(name) {
-                let scope = (app.domain.clone(), app.channel.clone(), app.target.clone());
-                if scopes.is_empty() {
-                    scopes.extend(index.routes.values().map(|r| r.scope.clone()));
-                }
-                if !scopes.insert(scope.clone()) {
-                    return Err(invalid("signed stream already bound to another route"));
-                }
-                let route = Route {
-                    scope,
-                    bootstrap: boot_hash.clone(),
-                    recovery: initial_hash.clone(),
-                    ..Default::default()
-                };
-                index.routes.insert(name.clone(), route);
-            }
-            let route = index.routes.get_mut(name).unwrap();
-            if route.bootstrap != boot_hash || route.recovery != initial_hash {
-                return Err(invalid(
-                    "bootstrap or initial recovery differs from enrollment",
-                ));
-            }
+            let route = index.bind(name, &app, &boot_hash, &initial_hash, &mut scopes)?;
             predecessors.push(digest(&serde_json::to_vec(&route.heads)?));
-            let v = app.schema_version;
-            let config = configuration(&app);
-            let state = config.bootstrap.into_trust_state();
+            let history = History::open(root, route, &app, &recovery, &initial, now)?;
             let meta: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
-            let current = admit(&state, &meta, now)?;
+            let current = admit(&history.state, &meta, now)?;
             let (id, new) = signed_candidate(
                 &current,
                 meta.manifest.as_bytes(),
                 &app,
-                &config.envelope,
+                &history.envelope,
                 &candidate,
                 needs,
             )?;
@@ -395,70 +559,15 @@ pub fn release_set(
                 }
             }
             let src = blobs(&candidate)?;
-            let new_state = evolution(&src, &new)?;
-            let history = route
-                .heads
-                .last()
-                .map(|head| -> Result<_> {
-                    let bytes = input(&root.join("archive").join(head))?;
-                    if digest(&bytes) != *head {
-                        return Err(invalid("published predecessor differs from index"));
-                    }
-                    let signed: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
-                    let verified = historical(&state, &signed, now)?;
-                    let (_, manifest) =
-                        verify_head(&verified, signed.manifest.as_bytes(), &config.envelope)?;
-                    Ok((Directory::open(&root.join("blobs"))?, manifest))
-                })
-                .transpose()?;
-            let newest = history.as_ref().map(|(dir, manifest)| (dir, manifest));
-            let check = |data: &[u8], dir: &Directory, latest| -> Result<()> {
-                let prior: SignedUpdateMetadata = serde_json::from_slice(data)?;
-                let verified = historical(&state, &prior, now)?;
-                let (old_id, old) =
-                    verify_head(&verified, prior.manifest.as_bytes(), &config.envelope)?;
-                check_advance(old_id, &prior, &verified, id, &meta, now)?;
-                content(dir, &old, None)?;
-                check_data(v, &old, &new, &evolution(dir, &old)?, &new_state)?;
-                let checked = check_saved_states((dir, &old), (&src, &new), latest, needs)?;
-                saved_states.set(saved_states.get() && checked);
-                Ok(())
-            };
-            let installed = blobs(&recovery)?;
-            check(&initial, &installed, newest)?;
-            // An app that keeps its own files keeps those of its embedded release, whatever it
-            // runs, so the published heads say nothing about them.
-            let first: SignedUpdateMetadata = serde_json::from_slice(&initial)?;
-            let first: BundleManifest = serde_json::from_str(&first.manifest)?;
             let build = ios.filter(|_| app.target == "ios-arm64");
-            let (saved, _) = check_plan_needs(
-                (&installed, &first),
-                (&src, &new),
+            let (saved, _) = history.compare(
+                Proposal::from_files(&src, &new),
+                Some((id, &meta)),
                 needs,
                 build.map(|build| (build, boot_hash.as_str(), Some(name.as_str()))),
-                newest,
             )?;
-            saved_states.set(saved_states.get() && saved);
+            saved_states &= saved;
             checked |= build.is_some();
-            if !route.heads.is_empty() {
-                let root_archive = root.join("archive");
-                let root_blobs = Directory::open(&root.join("blobs"))?;
-                for past_head in &route.heads {
-                    let prior = input(&root_archive.join(past_head))?;
-                    if with_hex(sha256_bytes(&prior), |h| h != past_head) {
-                        return Err(invalid("published predecessor differs from index"));
-                    }
-                    check(
-                        &prior,
-                        &root_blobs,
-                        if Some(past_head) == route.heads.last() {
-                            None
-                        } else {
-                            newest
-                        },
-                    )?;
-                }
-            }
             if let Some(out) = output.as_ref() {
                 out.stage(root, &src, &new, &bytes)?;
             } else if deferred {
@@ -467,13 +576,7 @@ pub fn release_set(
                 content(&src, &new, None)?;
             }
             roots.push(held_root(&current)?);
-            until = until
-                .min(current.root.expires_at)
-                .min(current.targets.expires_at);
-            if let Some(ts) = meta.timestamp {
-                let parsed = exact_trust::parse_timestamp(ts.as_bytes()).map_err(Error::Trust)?;
-                until = until.min(parsed.1.expires_at);
-            }
+            until = until.min(expiry(&current, &meta)?);
             route.heads.push(head.clone());
             inputs.push((boot_hash, initial_hash, head));
             Ok(())
@@ -539,7 +642,7 @@ pub fn release_set(
         changed: plan.changes.len(),
         excluded: plan.exclude.len(),
         unchanged: replay,
-        saved_states: !replay && saved_states.get(),
+        saved_states: !replay && saved_states,
         roots,
     })
 }

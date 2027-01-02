@@ -22,6 +22,7 @@ public class Intent {
     public Intent setType(String value) { type = value; return this; }
     public Intent addFlags(int bits) { flags |= bits; return this; }
     public void setClipData(ClipData value) { clip = value; }
+    public String getStringExtra(String key) { return (String) extras.get(key); }
     public Intent putExtra(String key, String value) { extras.put(key, value); return this; }
     public Intent putExtra(String key, Parcelable value) { extras.put(key, value); return this; }
     public Intent putParcelableArrayListExtra(String key, ArrayList<?> value) { extras.put(key, value); return this; }

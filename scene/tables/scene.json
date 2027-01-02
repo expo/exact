@@ -1996,7 +1996,7 @@
           "grouped_edges",
           "u32",
           [0, 4294967295],
-          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. On a row it selects the readable margin for the separator end and inside a swipe it marks the cell that supplies the start. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. On a swipe, bits 11 through 28 count the leading buttons. On a text, bit 11 alone marks the navigation count. On a disclosure button, bit 12 marks a section heading. On a list, bit 13 allows sidebar styling in the primary column. Outside a swipe, bits 14 and 15 give the pixel scale of a detached share template (zero for a displayed box). Outside a swipe, bit 16 marks a required segmented control in development. Bit 31 marks the title that the separator of its row starts at."
+          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. On a row it selects the readable margin for the separator end and inside a swipe it marks the cell that supplies the start. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. On a swipe, bits 11 through 28 count the leading buttons. On a text, bit 11 alone marks the navigation count. On a disclosure button, bit 12 marks a section heading. On a list, bit 13 allows sidebar styling in the primary column. Outside a swipe, bits 14 and 15 give the pixel scale of a detached share template (zero for a displayed box). Outside a swipe, bit 16 marks a required segmented control in development. On a link, bit 17 excludes actions from sidebar selection. Bit 31 marks the title that the separator of its row starts at."
         ]
       ],
       "key": [
@@ -2624,8 +2624,8 @@
         [
           "editor_events",
           "u32",
-          [0, 262143],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad. Bit 7 enables system Find inside a text area. Bit 8 marks a search field with a cancel handler. Bits 9 through 15 give the placeholder size in points on Apple hosts. Zero inherits the editor size. Bit 16 requests UTF-16 offsets with each UIKit input record. Bit 17 marks newline-separated placeholder alternatives in preference order."
+          [0, 524287],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad. Bit 7 enables system Find inside a text area. Bit 8 marks a search field with a cancel handler. Bits 9 through 15 give the placeholder size in points on Apple hosts. Zero inherits the editor size. Bit 16 requests UTF-16 offsets with each UIKit input record. Bit 17 marks newline-separated placeholder alternatives in preference order. Bit 18 places a search bar at the start of the list content."
         ],
         [
           "content_sizing",

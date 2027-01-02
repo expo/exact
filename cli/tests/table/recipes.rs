@@ -510,6 +510,35 @@ fn the_guides_split_a_mail_app_and_answer_the_server_of_an_api() {
 }
 
 #[test]
+fn the_guides_full_screen_stack_needs_its_height() {
+    let guide = include_str!("../../../docs/site/pages/navigation.md");
+    let (_, section) = guide
+        .split_once("## Give a full-screen stack a height\n")
+        .expect("stack height section");
+    let source = std::str::from_utf8(block(section, "contract")).unwrap();
+    let collapsed = source.replacen(r#" height="100%""#, "", 1);
+    assert_ne!(collapsed, source);
+    for (source, exit_code) in [(source, 0), (collapsed.as_str(), 1)] {
+        let app = Scratch::new(&[
+            (
+                "app.json",
+                br#"{"name":"Books","app":{"name":"Books","id":"org.example.books"}}"#,
+            ),
+            ("app.contract", source.as_bytes()),
+            ("app.test.contract", block(section, "contract-test")),
+        ]);
+        let check = exact_cli::run(&["check".into(), "ios".into(), "--strict".into()], &app.0);
+        assert_eq!(check.exit_code, 0, "{:?}", check.findings);
+        let test = exact_cli::run(&["test".into(), "--target".into(), "ios".into()], &app.0);
+        assert_eq!(test.exit_code, exit_code, "{:?}", test.findings);
+        if exit_code != 0 {
+            let findings = format!("{:?}", test.findings);
+            assert!(findings.contains("measured 0"), "{findings}");
+        }
+    }
+}
+
+#[test]
 fn the_guide_formats_a_markdown_draft_with_a_toolbar() {
     let guide = include_str!("../../../docs/site/pages/controls.md");
     let (_, section) = guide

@@ -1056,6 +1056,7 @@ fn only_a_sidebar_list_links_its_selection_and_keys() {
         let (_, swift) = emit_links(&selected);
         for name in [
             "class MacSidebarLists",
+            "class SidebarChoices",
             "var acceptsFirstResponder: Bool { selects || hearsPaste }",
         ] {
             assert_eq!(swift.contains(name), linked, "{style}: {name}");

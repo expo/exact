@@ -178,6 +178,7 @@ fn worker(
     (folder, name): (&str, &str),
     (source, file): (&str, &str),
     assets: &mut BTreeMap<String, Vec<u8>>,
+    resolve: &mut ResolveInput,
 ) -> Result<String, Refused> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let input = dir.path().join("worker.mjs");
@@ -209,6 +210,7 @@ fn worker(
             return Err(outside(file, name));
         }
         exact_js_ts_build::refuse_mixed(name, &path).map_err(|e| e.to_string())?;
+        observe(app, &path, resolve);
     }
     let mut files = BTreeMap::new();
     for entry in fs::read_dir(&out).map_err(|e| e.to_string())? {
@@ -223,6 +225,24 @@ fn worker(
     Ok(format!("{folder}{version}/{name}.mjs"))
 }
 
+/// Report an input of a provider, and the scripts of the app that the bundler prefers to it once they
+/// exist: one with its name, or with the name of a folder that it is in.
+fn observe(app: &Path, path: &Path, resolve: &mut ResolveInput) {
+    let Ok(name) = path.strip_prefix(app) else {
+        return;
+    };
+    if !exact_js_ts_build::calls::walked(name) {
+        return;
+    }
+    let _ = resolve(path);
+    let _ = resolve(&path.with_extension("ts"));
+    for folder in name.ancestors().skip(1).filter(|f| f.file_name().is_some()) {
+        let mut script = app.join(folder);
+        script.as_mut_os_string().push(".ts");
+        let _ = resolve(&script);
+    }
+}
+
 /// Publishes the scanner's decoder for browsers that have none. Returns its address as the provider
 /// spells it.
 fn decoder(
@@ -230,6 +250,7 @@ fn decoder(
     app: &Path,
     release: bool,
     assets: &mut BTreeMap<String, Vec<u8>>,
+    resolve: &mut ResolveInput,
 ) -> Result<String, Refused> {
     let file = format!(
         "{} (run npm install zxing-wasm@3 in the app)",
@@ -243,6 +264,7 @@ fn decoder(
         place,
         (local::scanner::DECODER, &file),
         assets,
+        resolve,
     )?;
     Ok(format!("../../../{path}"))
 }
@@ -254,6 +276,7 @@ pub(super) fn image_decoder(
     app: &Path,
     pkg: &str,
     assets: &mut BTreeMap<String, Vec<u8>>,
+    resolve: &mut ResolveInput,
 ) -> Result<Option<String>, Refused> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let Ok(slug) = local::slug(pkg) else {
@@ -280,7 +303,7 @@ pub(super) fn image_decoder(
     let release = !plan.facts.development;
     let place = (crate::image_decoder::FILES, slug);
     let source = (&*source, &**file);
-    worker(&tools, &app, release, place, source, assets).map(Some)
+    worker(&tools, &app, release, place, source, assets, resolve).map(Some)
 }
 
 pub(super) fn bundle(
@@ -290,10 +313,14 @@ pub(super) fn bundle(
     views: &mut BTreeMap<String, (String, String)>,
     assets: &mut BTreeMap<String, Vec<u8>>,
     grants: &mut BTreeSet<String>,
+    resolve: &mut ResolveInput,
 ) -> Result<Bundle, Refused> {
     let scanner = pkg == local::SCANNER_PROVIDER;
-    let standard = scanner || pkg == local::MAPS_PROVIDER;
-    let (slug, schema) = if scanner {
+    let ink = pkg == local::INK_PROVIDER;
+    let standard = ink || scanner || pkg == local::MAPS_PROVIDER;
+    let (slug, schema) = if ink {
+        ("ink", local::ink::provider(plan, Target::Web)?)
+    } else if scanner {
         ("barcode-scanner", local::scanner::linked(plan)?)
     } else if standard {
         let mut schema = local::maps::projected(local::maps::Level::of(plan));
@@ -338,10 +365,12 @@ pub(super) fn bundle(
     };
     let file = if standard {
         // Resolve the SDK inside the app without writing a provider into its source tree.
-        let (source, file) = if scanner {
+        let (source, file) = if ink {
+            (local::ink::WEB.to_owned(), local::ink::PACKAGE_ID.into())
+        } else if scanner {
             let mut address = String::new();
             if workers {
-                address = decoder(&tools, &app, release, assets)?;
+                address = decoder(&tools, &app, release, assets, resolve)?;
             }
             (
                 local::scanner::web(&schema, &address),
@@ -382,6 +411,7 @@ pub(super) fn bundle(
             return Err(outside(&file, name));
         }
         exact_js_ts_build::refuse_mixed(name, &path).map_err(|e| e.to_string())?;
+        observe(&app, &path, resolve);
     }
     let outputs = meta["outputs"]
         .as_object()

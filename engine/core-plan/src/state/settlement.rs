@@ -5,7 +5,7 @@ use exact_core_data::cell;
 use exact_core_eval::ResourcePart;
 
 mod bindings;
-use bindings::{check_derive, region_fault};
+use bindings::{check_derive, region_fault, reuses_check};
 pub(super) use bindings::{mode_pin, region_refusal};
 
 impl data::Staging<'_> {
@@ -53,37 +53,6 @@ fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
             _ => {}
         }
     }
-}
-
-// Mount and each commit checked the previous value against this type.
-// In a list of records an insertion can shift a whole unchanged suffix.
-fn reuses_check(plan: &Plan, ty: exact_plan::TypesId, held: &Value, value: &Value) -> bool {
-    use exact_core_eval::same;
-    let (Value::List(old), Value::List(new)) = (held, value) else {
-        return matches!(value, Value::Record(_) | Value::Option(Some(_))) && same(held, value);
-    };
-    if exact_plan::Items::ptr_eq(old, new) {
-        return true;
-    }
-    let Some(elem) = plan.type_(ty).elem else {
-        return false;
-    };
-    if plan.type_(elem).kind != exact_plan::TypeKind::Record
-        || plan.list_length_violation(ty, new.len()).is_some()
-    {
-        return false;
-    }
-    let prefix = old.iter().zip(new).take_while(|(a, b)| same(a, b)).count();
-    let tail = &new[prefix..];
-    let suffix = old[prefix..]
-        .iter()
-        .rev()
-        .zip(tail.iter().rev())
-        .take_while(|(a, b)| same(a, b))
-        .count();
-    let changed = &tail[..tail.len() - suffix];
-    // For larger edits, the bulk check shares field lookups across rows.
-    changed.len() <= new.len() / 8 && changed.iter().all(|item| item.conforms(plan, elem))
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
@@ -190,6 +159,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         #[cfg(exact_route_results)]
         let mut opening = None;
         let mut turn_did_reset = false;
+        #[cfg(all(exact_reset_inputs, not(exact_core_no_std)))]
+        let mut adopting = false;
         let mut turn_asked = Vec::new();
         let mut turn_restarted = BTreeSet::new();
         let mut pane_styles_before = None;
@@ -300,6 +271,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 #[cfg(exact_route_results)]
                 result,
                 did_reset: action_did_reset,
+                #[cfg(exact_reset_inputs)]
+                sibling_reset,
                 fenced,
             } = writes(&self.plan, state, turn).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
@@ -339,57 +312,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 &kept_owners,
                 &mut kept_intents,
             );
-            let mutation_changes = if DATA {
-                state
-                    .data
-                    .as_mut()
-                    .map(|data| {
-                        data.mutations(
-                            &self.plan,
-                            context,
-                            &mut observing,
-                            sends,
-                            &mut writes,
-                            head,
-                            mutation_reply,
-                        )
-                    })
-                    .transpose()?
-                    .flatten()
-            } else {
-                None
-            };
-            // Add these after processing assignments, which would cancel a newest send
-            // and erase the failure the handler needs to see.
-            #[cfg(exact_fenced_sends)]
-            if fenced {
-                writes.extend(
-                    scheduled::fenced_answers(&self.plan, state).map(|id| (id, Value::NONE)),
-                );
-            }
-            #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
-            if let Some(projected) = &mut self.kept_mutations.projected {
-                writes.append(projected);
-            }
-            if let (true, Some(mutations)) = (DATA, &mutation_changes) {
-                writes.extend(mutations.value.clone());
-                demands.extend(
-                    mutations
-                        .refresh
-                        .iter()
-                        .map(|&resource| (resource, Demand::Refresh)),
-                );
-            }
-            for (id, value) in &writes {
-                let row = self.plan.slot(*id);
-                let held = &state.graph.slots[id.0 as usize].value;
-                if row.owner.is_none() && reuses_check(&self.plan, row.ty, held, value) {
-                    continue;
-                }
-                let name = self.plan.str(row.name);
-                check_value(&self.plan, row.ty, value, false)
-                    .map_err(|e| refuse(ActionError::write(e, name), CoreFault::TypeMismatch))?;
-            }
             #[cfg(not(exact_list_selection))]
             let mut locals = LocalWrites::new();
             // Only the last assignment to the router reaches admission.
@@ -422,6 +344,67 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             value,
                         );
                 }
+            }
+            #[cfg(exact_reset_inputs)]
+            let reset_inputs = did_reset || sibling_reset;
+            #[cfg(all(exact_reset_inputs, not(exact_core_no_std)))]
+            {
+                adopting = sibling_reset || fenced;
+            }
+            let mutation_changes = if DATA {
+                state
+                    .data
+                    .as_mut()
+                    .map(|data| {
+                        data.mutations(
+                            &self.plan,
+                            context,
+                            &mut observing,
+                            sends,
+                            &mut writes,
+                            head,
+                            mutation_reply,
+                            #[cfg(exact_reset_inputs)]
+                            reset_inputs,
+                        )
+                    })
+                    .transpose()?
+                    .flatten()
+            } else {
+                None
+            };
+            #[cfg(exact_reset_inputs)]
+            let mut mutation_changes = mutation_changes;
+            // Add these after processing assignments, which would cancel a newest send
+            // and erase the failure the handler needs to see.
+            #[cfg(exact_fenced_sends)]
+            if fenced {
+                writes.extend(
+                    scheduled::fenced_answers(&self.plan, state).map(|id| (id, Value::NONE)),
+                );
+            }
+            #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+            if let Some(projected) = &mut self.kept_mutations.projected {
+                writes.append(projected);
+            }
+            if let (true, Some(mutations)) = (DATA, &mutation_changes) {
+                writes.extend(mutations.value.clone());
+                demands.extend(
+                    mutations
+                        .refresh
+                        .iter()
+                        .map(|&resource| (resource, Demand::Refresh)),
+                );
+            }
+            for (id, value) in &writes {
+                let row = self.plan.slot(*id);
+                let held = &state.graph.slots[id.0 as usize].value;
+                if row.owner.is_none() && reuses_check(&self.plan, row.ty, held, value) {
+                    continue;
+                }
+                let name = self.plan.str(row.name);
+                check_value(&self.plan, row.ty, value, false)
+                    .map_err(|e| refuse(ActionError::write(e, name), CoreFault::TypeMismatch))?;
             }
             if const { SELECT & crate::ROOT_FONT != 0 } {
                 if let Some(font) = font.as_deref() {
@@ -574,12 +557,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let Some((slot, value)) = state.covered_by(&self.plan, &staging.candidate.changes) {
                 staging.stage(turn, slot.0 as usize, value)?;
             }
+            #[cfg(exact_reset_inputs)]
+            if DATA && reset_inputs {
+                staging.reset_drafts(turn, &mut locals)?;
+            }
             let edited_visit = DATA && state.visit_inputs.is_some() && !locals.is_empty();
             if edited_visit {
                 staging.ask_visits(|id| locals.values().any(|writes| writes.contains_key(&id)))?;
             }
             // A demand can wake other requests through a root resource's flags.
+            #[cfg(not(exact_reset_inputs))]
+            let reset_inputs = false;
             let local_only = edited_visit
+                && !reset_inputs
                 && demands.is_empty()
                 && staging.candidate.changes.is_empty()
                 && !clock_changed;
@@ -838,6 +828,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 if writes.reset {
                     if DATA && !did_reset {
+                        #[cfg(exact_reset_inputs)]
+                        if let Some(data) = &state.data {
+                            data.guard_reset(&self.plan, &mut mutation_changes)?;
+                            if let Some(changes) = &mutation_changes {
+                                staging.mutations::<SELECT>(
+                                    turn,
+                                    changes,
+                                    &observing,
+                                    context,
+                                    &mut locals,
+                                )?;
+                                for &id in &changes.refresh {
+                                    demands.entry(id).or_insert(Demand::Refresh);
+                                    staging.affected.insert(data.binding(id));
+                                }
+                            }
+                            staging.reset_drafts(turn, &mut locals)?;
+                        }
                         staging.reset::<SELECT>(turn, &mut demands, false, false)?;
                         staging.restart(turn, &demands)?;
                     }
@@ -1451,6 +1459,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     continue;
                 }
                 if row.persist && row.owner.is_none() {
+                    // Only the window that reset the login saves the cleared draft.
+                    // Another window may already have saved a new edit.
+                    #[cfg(exact_reset_inputs)]
+                    if adopting {
+                        continue;
+                    }
                     store.save(&self.plan, id, &state.graph.slots[id.0 as usize].value);
                 }
             }

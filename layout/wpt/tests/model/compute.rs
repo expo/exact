@@ -5,7 +5,7 @@ pub(super) fn compute(
     doc: &Document<'_>,
     doc_path: &str,
     files: &Files,
-    overrides: &BTreeMap<usize, BTreeMap<String, String>>,
+    overrides: Overrides<'_>,
     anchors: &mut crate::anchors::Queries,
 ) -> Result<Vec<Resolved>, String> {
     let mut styles: Vec<Resolved> = vec![];
@@ -56,7 +56,21 @@ pub(super) fn compute(
                 parent.map_or(WritingMode::HorizontalTb, |style| style.writing.mode)
             });
         let writing = Writing { mode, direction };
-        let mut rules = cascade.physical_with_overrides(writing, overrides.get(&index))?;
+        let (inline_edits, option) = match overrides {
+            Overrides::None => (None, None),
+            Overrides::Inline(edits) => (edits.get(&index), None),
+            Overrides::Positions(selected) => (None, selected.get(&index)),
+        };
+        let mut rules = cascade.physical_with_overrides(writing, inline_edits)?;
+        if let Some(option) = option {
+            for (name, value) in &doc.positions[option] {
+                let value = match crate::anchors::variable(value) {
+                    Some(key) => rules.get(key).ok_or("position try variable")?,
+                    None => value,
+                };
+                rules.insert(name.clone(), value.clone());
+            }
+        }
         let nested_grid_box = first_line::NestedGridBox::from_rules(name, &rules);
         let button_item = element
             .parent
@@ -346,8 +360,12 @@ pub(super) fn compute(
                         return Err("property transform".into());
                     }
                     anchors.identity_transforms.push(index);
+                } else if name == "position-anchor" || name.starts_with("--") {
+                    if hidden || get("position-try-fallbacks").is_none() {
+                        return Err(format!("property {name}"));
+                    }
                 } else if !hidden {
-                    anchors.record(index, name, value, writing)?;
+                    anchors.record(index, name, value, writing, get("position-anchor"))?;
                 } else if name != "anchor-name" {
                     // A boxless element can still expose a query's fallback in getComputedStyle.
                     return Err(crate::anchors::refusal(value).into());
@@ -360,7 +378,11 @@ pub(super) fn compute(
                 | "font-size" | "font-weight" | "line-height" | "float" | "clear"
                 | "text-align" | "background" | "background-color" | "color" | "outline"
                 | "outline-offset" | "unicode-bidi" | "z-index" => continue,
-                "visibility"
+                "opacity" if get("position-try-fallbacks").is_none() => {
+                    return Err("property opacity".into());
+                }
+                "opacity"
+                | "visibility"
                 | "content-visibility"
                 | "contain"
                 | "contain-intrinsic-width"

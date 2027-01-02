@@ -465,9 +465,12 @@ else
     if [ "$rust_queries" = 1 ]; then has_app_secrets=$(provider_flag app_secrets); fi
     rm -f "$stage/assets/app.ibc"
 fi
-[ "$app_code_http" != 1 ] || has_app_http=1
 app_http=$has_app_http app_upload=$has_app_upload app_download=$has_app_download
-if [ "$dev_host" = 1 ]; then has_app_http=1 has_app_upload=1 has_app_download=1 has_app_direct=1; fi
+has_library_http=$app_code_http
+if [ "$dev_host" = 1 ]; then
+    has_app_http=1 has_app_upload=1 has_app_download=1 has_app_direct=1
+    has_library_http=1
+fi
 if [ "$app_vectors" = "1" ]; then
     host_tool exact-android-tool \
         bake-vectors "$stage/assets/app.plan" "$stage/assets/vectors.bin" >/dev/null
@@ -768,7 +771,7 @@ if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
     rustflags="--cfg exact_app_library $rustflags"
     [ "$app_code_dev" = 0 ] && [ "$dev_host" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
     { [ "$has_ibc$has_app_direct" != 11 ] && [ "$dev_host" = 0 ]; } || rustflags="--cfg exact_app_direct $rustflags"
-    [ "$has_app_http${app_code_http:-0}$dev_host" != 100 ] || rustflags="--cfg exact_no_library_http $rustflags"
+    [ "$has_library_http" = 0 ] || rustflags="--cfg exact_library_http $rustflags"
     [ "${app_code_timers:-0}" = 0 ] || rustflags="--cfg exact_app_timers $rustflags"
     [ "${app_code_life:-0}" = 0 ] || rustflags="--cfg exact_app_life $rustflags"
     [ "${app_code_secrets:-0}" = 0 ] || rustflags="--cfg exact_app_library_secrets $rustflags"
@@ -852,10 +855,6 @@ if [ "$has_set_scheme" = 1 ]; then
     rustflags="--cfg exact_app_scheme $rustflags"
 fi
 # Each option names its part of the version map and the JNI functions that it exports.
-has_ibex_http=0
-[ "${has_app_http:-0}${has_ibc:-0}" != 11 ] || has_ibex_http=1
-has_library_http=0
-[ "${app_code_http:-0}${dev_host:-0}" = 00 ] || has_library_http=1
 has_library_sockets=0
 [ "${app_code_sockets:-0}${host_app_code:-0}" != 11 ] || has_library_sockets=1
 [ "${has_actor_sockets:-0}" = 0 ] || has_library_sockets=1
@@ -882,7 +881,7 @@ for option in \
     "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report; Java_exact_android_SlotNative_*;" \
     "$has_reminder_clicks:reminder-clicks:Java_exact_android_ReminderClicks_*;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
-    "$has_ibex_http:http:Java_exact_android_AppHttpNative_*;" \
+    "$has_app_http:http:Java_exact_android_AppHttpNative_*;" \
     "${has_actor_sockets:-0}:data-actor:Java_exact_android_DataActorNative_*;" \
     "$has_library_http:library-http:Java_exact_android_LibraryHttpNative_*;" \
     "$has_library_sockets:library-sockets:Java_exact_android_LibrarySockets*;" \
@@ -1213,28 +1212,6 @@ widget_painters
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 . "$root/android/hybrid/host-sources.sh"
-if [ "$has_video_part" = 1 ]; then
-    [ "$profile" = host-dev ] && diagnostics=true || diagnostics=false
-    printf 'package exact.android\ninternal const val VIDEO_PART_DIAGNOSTICS = %s\n' "$diagnostics" > "$stage/VideoDiagnostics.kt"
-    set -- "$@" "$stage/VideoDiagnostics.kt"
-fi
-if [ "$has_markdown" = 1 ]; then
-    set -- "$@" "$host_dir/atoms/TextRuns.kt"
-fi
-if [ "$has_atoms" = 1 ]; then
-    set -- "$@" "$host_dir/atoms/FieldAtoms.kt"
-fi
-case "$has_gradients$has_background_layers" in
-    10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
-    11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;
-esac
-if [ "$has_key_routes$has_key_shortcuts$has_surfaces" != 000 ]; then
-    set -- "$@" "$host_dir/keyboard/KeyNames.kt"
-fi
-case $has_event_streams$has_socket_streams in
-    10) set -- "$@" "$host_dir/streams/SocketStreamStub.kt" ;;
-    11) set -- "$@" "$host_dir/streams/SocketStream.kt" ;;
-esac
 if [ "$has_wall_clock" = "1" ]; then
     case $(sed -n 's/^offset_wake=//p' "$stage/providers.meta") in
         1) set -- "$@" "$host_dir/clock/OffsetWake.kt" ;;
@@ -1311,12 +1288,12 @@ fi
 if [ "$has_app_upload" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppUpload.kt"
     [ "$has_images$has_video$has_audio" != 000 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
-elif [ "$has_ibex_http" = 1 ]; then
+elif [ "$has_app_http" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppUploadStub.kt"
 fi
 if [ "$has_app_download" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppDownload.kt"
-elif [ "$has_ibex_http" = 1 ]; then
+elif [ "$has_app_http" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppDownloadStub.kt"
 fi
 if [ "$has_clipboard" = "1" ]; then

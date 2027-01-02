@@ -13,6 +13,12 @@ pub fn share_html_required(plan: &Plan) -> bool {
             && exact_plan_analysis::arguments::sends_share_html(plan)
 }
 
+pub fn share_preview_required(plan: &Plan) -> bool {
+    exact_core_plan::share_preview_required(plan)
+        || exact_core_plan::share_results_required(plan)
+            && exact_plan_analysis::arguments::sends_share_preview(plan)
+}
+
 pub fn share_files_required(plan: &Plan, host: &str) -> bool {
     uses_share(plan) && plan.account_call().is_none() && shares_files(plan, host, true)
 }
@@ -195,9 +201,11 @@ pub(super) fn select(
         copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_results: captured || exact_core_plan::share_results_required(plan),
         share_files: !limited && (reloadable || share_files_required(plan, "ios")),
+        share_titled_attachments: captured
+            || share && exact_plan_analysis::arguments::shares_titled_attachments(plan, "ios"),
         share_html: captured || share_html_required(plan),
         templates: template.is_some(),
-        share_preview: captured || exact_core_plan::share_preview_required(plan),
+        share_preview: captured || share_preview_required(plan),
         reveal_results: captured || reveal_results,
         restart: captured || restart,
         motion_results: captured || motion_results,
@@ -288,6 +296,7 @@ pub(super) struct Commands {
     pub show_file: bool,
     pub copy_image: bool,
     pub share_results: bool,
+    pub share_titled_attachments: bool,
     pub share_html: bool,
     pub share_files: bool,
     pub share_preview: bool,
@@ -423,7 +432,10 @@ pub(super) fn emit(
         sources.swift(commands.share_results, "share-outcome/ShareAnswer");
         sources.swift(commands.share_results, "share-outcome/ActivityResult");
         sources.swift(commands.share_html, "excerpt/Excerpt");
-        sources.swift(commands.share_html || commands.share_files, "excerpt/Sheet");
+        sources.swift(
+            commands.share_html || commands.share_files || commands.share_titled_attachments,
+            "excerpt/Sheet",
+        );
         sources.swift(!commands.share_html, "excerpt/Plain");
         sources.swift(commands.share_preview, "share-preview/Preview");
         sources.swift(!commands.share_preview, "share-preview/None");

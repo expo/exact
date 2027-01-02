@@ -948,9 +948,12 @@ fn solve_simple_flex_items(
                 && it.obs_content_main()
                 && !it.basis_definite()
                 && it.prebuilt_size[1] == it.target + it.edges[1];
+            // It was given a definite height only if its content's did not stand.
             let reads_height = content_height
                 && (reads_main(it, a, ctx, cold)
-                    || c_definite[1] && !stands_at_its_size(it, guard.ids[idx], 1, m, ctx, cold));
+                    || c_definite[1]
+                        && (it.prebuilt_proof == HeightProof::Definite
+                            || !stands_at_its_size(it, guard.ids[idx], 1, m, ctx, cold)));
             let relines = || b == 0 && !single_line && breaks_at_new_width(it, ctx, cold);
             if reads_height || relines() {
                 return None;

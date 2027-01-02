@@ -228,3 +228,47 @@ mod acceptance {
     include!("../tests/dialog_commands.rs");
     include!("../tests/modal_derive.rs");
 }
+
+#[test]
+fn only_smooth_scrolls_ship_a_motion_query() {
+    for (target, behavior, queries) in [
+        (r#""smooth""#, "", false),
+        (r#""smooth""#, r#", behavior="smooth""#, true),
+        (r#""rows", 50"#, r#", behavior="instant""#, false),
+        (r#""rows", 50"#, r#", behavior="smooth""#, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  action jump:
+    scrollIntoView({target}{behavior})
+  view:
+    column:
+      button "Jump" id="smooth" press=jump
+      list id="rows" virtualized=true height=200:
+        for i in range(100) key=i:
+          text i.toString() height=40
+"#
+        );
+        let code = crate::expr_tests::build(&source).unwrap();
+        assert_eq!(code.contains("prefers-reduced-motion"), queries, "{source}");
+    }
+}
+
+#[test]
+fn only_smooth_styles_ship_a_motion_override() {
+    for (style, expected) in [
+        ("", false),
+        (r#" scroll-behavior="auto""#, false),
+        (r#" scroll-behavior="smooth""#, true),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    scroll height=200{style}:\n      text \"Content\" height=400\n"
+        );
+        let html = crate::expr_tests::build(&source).unwrap();
+        assert_eq!(
+            html.contains("scroll-behavior:auto!important"),
+            expected,
+            "{source}"
+        );
+    }
+}
