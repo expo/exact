@@ -415,6 +415,13 @@ import UIKit
             return [container]
           }
           if !forAutomation, role.access == nil, isStructure(id) { return children() }
+          // A list or an item without a name says nothing, so VoiceOver stops only at what it holds.
+          if !forAutomation, role == .list || role == .listitem, views[id] == nil,
+            snapshot.name(id).isEmpty
+          {
+            accessObjects[id]?.1.isAccessibilityElement = false
+            return children()
+          }
           let element: NSObject
           if let view = views[id] {
             if let actions = inlineSearchActions(self, view) { return actions }

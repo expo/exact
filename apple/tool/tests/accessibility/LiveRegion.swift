@@ -10,7 +10,9 @@ enum SceneTable: UInt32 {
   case node = 3
   case text = 4
   case label = 5
+  case textcolour = 6
 }
+struct ExactSceneTextColour {}
 enum SceneKind: UInt32 {
   case box = 1
   case text = 2
@@ -162,6 +164,7 @@ final class SessionView: UIView {
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
     placements[id].map { (self, $0) }
   }
+  func labelInk(_: ExactSceneTextColour) -> UIColor { .label }
   func isStructure(_ id: UInt32) -> Bool { false }
   func scroller(_ id: UInt32) -> UIScrollView? { nil }
   func listScroller(_ view: UIScrollView, _ id: UInt32) {}
@@ -600,6 +603,26 @@ struct AccessObsMain {
       axElem.accessibilityFrameInContainerSpace == .zero,
       "accessObject must sanitize non-finite frame to .zero; got \(axElem.accessibilityFrameInContainerSpace)"
     )
+
+    // VoiceOver stops at a list or an item only for its name. UI tests find both.
+    let roles: [UInt32: SceneRole] = [20: .list, 21: .listitem, 22: .button]
+    for (id, role) in roles {
+      s.nodes[id] = ExactSceneNode(node: id, generation: 1)
+      s.roles[id] = role
+      host.placements[id] = CGRect(x: 0, y: 0, width: 100, height: 40)
+    }
+    s.labels[22] = "Open"
+    s.childrenMap[20] = [21]
+    s.childrenMap[21] = [22]
+    s.all = [20]
+    func stops(_ automation: Bool = false) -> [String?] {
+      host.accessibleTree(20, forAutomation: automation)
+        .compactMap { ($0 as? NSObject)?.accessibilityLabel }
+    }
+    check(stops() == ["Open"], "an unnamed list is a stop of its own: \(stops())")
+    check(stops(true).count == 3, "a UI test lost the list: \(stops(true))")
+    s.labels[20] = "Files"
+    check(stops() == ["Files", "Open"], "a named list lost its name: \(stops())")
 
     // 3. statusProjection must wire shouldAnnounceLiveText to debounce rapid mid-sentence tokens
     //    while announcing initial mount, sentence boundaries, and post-350ms settle.
