@@ -196,9 +196,9 @@ impl Delivery {
                 let boot = store.embedded_boot();
                 if store.can_bootstrap()? {
                     match store.stored_trust()? {
-                        Some(trust) if trust != store.bootstrap => return Ok((store, lock, boot)),
-                        Some(_) => {}
-                        None => store.write_trust(&store.bootstrap)?,
+                        Some(trust) if trust == store.bootstrap => {}
+                        Some(trust) if !store.replaces(&trust) => return Ok((store, lock, boot)),
+                        _ => store.write_trust(&store.bootstrap)?,
                     }
                     store.write_boot(&boot)?;
                     store.commit_initialization()?;
@@ -310,6 +310,17 @@ impl Delivery {
             }
         }
         Ok(true)
+    }
+
+    /// Whether `trust` is what an earlier binary began a store with and no update has raised. Its
+    /// first launch ended before the boot record was written.
+    fn replaces(&self, trust: &TrustState) -> bool {
+        let ours = &self.bootstrap;
+        trust.timestamp_sha256.is_none()
+            && trust.targets_sha256 == [0; 32]
+            && (trust.root_version < ours.root_version || trust.root_bytes == ours.root_bytes)
+            && trust.targets_seq_floor <= ours.targets_seq_floor
+            && trust.time_floor <= ours.time_floor
     }
 
     fn commit_initialization(&self) -> Result<()> {
@@ -476,8 +487,15 @@ impl Delivery {
         if self.read_trust(&boot)? != verified.next_state {
             return Err(Error::StaleTrust);
         }
-        let epoch = self
-            .read_stage_file()?
+        // This stage replaces a damaged one. A rename replaces anything but a directory.
+        let replaced = match self.read_stage_file() {
+            Err(error) if error.is_damage() => {
+                let _ = fs::remove_dir_all(self.root.join("stage.json"));
+                None
+            }
+            stage => stage?,
+        };
+        let epoch = replaced
             .map_or(boot.installed_stage, |(stage, _)| {
                 stage.epoch.max(boot.installed_stage)
             })
@@ -824,10 +842,11 @@ impl Delivery {
         }
         drop(lock);
         let mut boot = before.clone();
-        let active_receipt = boot
-            .active
-            .map(|release| self.release_receipt(release))
-            .transpose()?;
+        let active_receipt = match boot.active.map(|release| self.release_receipt(release)) {
+            // Without its receipt nothing shows that this binary can run the release.
+            Some(Err(error)) if error.is_damage() => None,
+            receipt => receipt.transpose()?,
+        };
         let older = active_receipt
             .as_ref()
             .is_some_and(|receipt| receipt.runtime_abi > self.envelope.runtime_abi);
@@ -837,8 +856,9 @@ impl Delivery {
                 self.release_receipt(*healthy)
                     .is_ok_and(|receipt| self.compatible(*healthy, &receipt, schema))
             });
-            if let Some((active, receipt)) = boot.active.zip(active_receipt) {
-                if !self.compatible(active, &receipt, schema) {
+            if let Some(active) = boot.active {
+                if !active_receipt.is_some_and(|receipt| self.compatible(active, &receipt, schema))
+                {
                     boot.active = boot.healthy.take().filter(|healthy| {
                         recovery_pin = self.verify_recovery(*healthy).ok();
                         recovery_pin.is_some()
@@ -1224,9 +1244,11 @@ impl Delivery {
 
     fn check_quarantine(&self, count: u64, id: ReleaseId) -> Result<()> {
         for entry in 1..=count {
-            let held = self.read_quarantine(entry)?;
-            if held.release == id {
-                return Err(held.error());
+            match self.read_quarantine(entry) {
+                // It named one release. To refuse all others for it would end updates for good.
+                Err(error) if error.is_damage() => {}
+                Ok(held) if held.release != id => {}
+                held => return Err(held?.error()),
             }
         }
         Ok(())
