@@ -383,11 +383,13 @@ pub(crate) struct Site {
     patch: Option<Box<Patch>>,
 }
 
+#[derive(Clone, PartialEq)]
 enum Source {
     Node(Node),
     Document(Json),
 }
 
+#[derive(Clone, PartialEq)]
 struct Node {
     at: contract::DevelopmentLocation,
     origins: Origins,
@@ -479,6 +481,22 @@ impl Serialize for Site {
     }
 }
 
+/// A worker can patch the same declaration differently at each site. Compare
+/// complete rows as they are encoded, including nulls and the document trailer.
+pub(crate) fn site_table(sites: &[Site]) -> String {
+    let mut records = Dictionary::new();
+    let indices: Vec<_> = sites
+        .iter()
+        .map(|site| records.index(serde_json::to_string(site).unwrap()))
+        .collect();
+    let rows: Vec<_> = records
+        .rows()
+        .map(|row| serde_json::value::RawValue::from_string(row).unwrap())
+        .collect();
+    // Split shells carry this JSON in a script chunk. An array is also a valid statement.
+    serde_json::to_string(&(1, rows, indices)).unwrap()
+}
+
 pub(crate) fn sites(
     plan: &crate::plan::Plan,
     map: &contract::SourceMap,
@@ -518,6 +536,7 @@ pub(crate) fn sites(
     }
     let mut selection_rows: BTreeMap<usize, serde_json::Map<String, serde_json::Value>> =
         BTreeMap::new();
+    let mut sources: HashMap<_, Arc<Source>> = HashMap::new();
     let mut sites = plan
         .nodes
         .iter()
@@ -535,7 +554,7 @@ pub(crate) fn sites(
                 .filter(|&id| site_css(id))
                 .map(|id| (id.name(), crate::projection::styles::css_name(id)))
                 .collect::<BTreeMap<_, _>>();
-            let node = Node {
+            let node = Source::Node(Node {
                 at: at.clone(),
                 origins: style_origins(table, map, id),
                 declaration: session_selection.then_some(id),
@@ -545,20 +564,34 @@ pub(crate) fn sites(
                 } else {
                     serde_json::json!(css)
                 },
+            });
+            // Instances of a declaration can differ in their binding origins.
+            let source = if session_selection {
+                Arc::new(node)
+            } else {
+                let key = (&at.path, at.range);
+                match sources.get(&key) {
+                    Some(source) if **source == node => Arc::clone(source),
+                    _ => {
+                        let source = Arc::new(node);
+                        sources.insert(key, Arc::clone(&source));
+                        source
+                    }
+                }
             };
             Ok(Site {
-                source: Some(Arc::new(Source::Node(node))),
+                source: Some(source),
                 ..Default::default()
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    drop(sources);
     for key in map.selection_keys() {
         let id = (key >> 32) as usize;
         let Some(source) = sites.get_mut(id).and_then(|s| s.source.as_mut()) else {
             continue;
         };
-        let Source::Node(site) = Arc::get_mut(source).expect("workers start after selection")
-        else {
+        let Source::Node(site) = Arc::make_mut(source) else {
             unreachable!("document metadata follows selection");
         };
         let style = exact_kernel_style::StyleId::from_bit(key as u32)
@@ -674,13 +707,21 @@ fn style_range(s: &contract::DevelopmentLocation) -> serde_json::Value {
     serde_json::json!({"file":s.path,"start":s.range[0],"end":s.range[1],"line":s.position[0],"col":s.position[1],"end_line":s.position[2],"end_col":s.position[3]})
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Origins {
     // A binding has several nested ranges. Only the inspector reads them.
     bindings: Box<serde_json::value::RawValue>,
     #[serde(skip_serializing_if = "Json::is_null")]
     omitted: Json,
     tokens: BTreeMap<String, Json>,
+}
+
+impl PartialEq for Origins {
+    fn eq(&self, other: &Self) -> bool {
+        self.bindings.get() == other.bindings.get()
+            && self.omitted == other.omitted
+            && self.tokens == other.tokens
+    }
 }
 
 fn style_origins(

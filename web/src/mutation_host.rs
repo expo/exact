@@ -563,12 +563,19 @@ const LARGE_TABLE: usize = 128 * 1024;
 /// The inspector reads positions synchronously. Replace the lazy table on a save
 /// so that a moved declaration changes neither the page script nor its state.
 const LAZY_SITES: &str = concat!(
-    "const hostLazySites=()=>{let rows;const read=()=>{if(rows)return rows;",
+    "const hostLazySites=()=>{let rows,records;const read=()=>{if(rows)return rows;",
     "const path='/'+r.exactViews.paths.$sites,file=new XMLHttpRequest();",
     "file.open('GET',path,false);file.send();",
     "if(file.status!==200)throw Error('Could not load '+path+'; reload the page');",
-    "return rows=JSON.parse(file.responseText);};",
-    "return new Proxy([],{get:(_,key)=>read()[key],has:(_,key)=>key in read()});};",
+    "const [version,values,indices]=JSON.parse(file.responseText);",
+    "if(version!==1||!Array.isArray(values)||!Array.isArray(indices)||",
+    "indices.some(i=>!Number.isInteger(i)||i<0||i>=values.length))",
+    "throw Error('Invalid development sites; reload the page');",
+    "records=values;return rows=indices;};",
+    // A live edit can change nested bindings. Give each inspected position its own copy.
+    "const get=(_,key)=>{const a=read(),i=a[key];",
+    "return key!=='length'&&Number.isInteger(i)?a[key]=structuredClone(records[i]):i;};",
+    "return new Proxy([],{get,has:(_,key)=>key in read()});};",
     "let hostSites=hostLazySites();r.exactViews.renewed=()=>{hostSites=hostLazySites();};",
 );
 
@@ -630,7 +637,7 @@ pub(super) fn install_inspector(
 
 impl Inspector {
     fn watched(sites: &[crate::provenance::Site], styles: &BTreeMap<usize, String>) -> Self {
-        let bytes = serde_json::to_vec(sites).unwrap();
+        let bytes = crate::provenance::site_table(sites).into_bytes();
         let path = format!("regions/{}.sites.json", crate::chunk_api::digest(&bytes));
         let styles = crate::sanitize::escape_inline_script(&serde_json::to_string(styles).unwrap());
         let declarations = format!(
