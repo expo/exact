@@ -1,8 +1,8 @@
 //! Trusted browser sources use the same staged inputs for TypeScript and the bundler.
 use crate::bindings::Bindings;
 use crate::{
-    bundle_error, check, snapshot, BuildError, BuildMode, BuildRequest, PackageTarget, Tools,
-    ACTOR_GLOBALS, TARGET_ECMASCRIPT_EDITION,
+    bundle_error, check, snapshot, BuildError, BuildMode, BuildRequest, Location, PackageTarget,
+    Tools, ACTOR_GLOBALS, TARGET_ECMASCRIPT_EDITION,
 };
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
@@ -89,8 +89,8 @@ pub enum Factory {
     Page,
     /// One instance per login.
     Login,
-    /// The instance that `dataActor` keeps, and others. The page gives the first one the host of
-    /// `exact-actor.mjs`, whose names `WebSocket` and `setTimeout` replace the browser's.
+    /// The instance that `dataActor` keeps, and others. The page gives the first one a host
+    /// that checks calls to `WebSocket`, `setTimeout` and `fetch` against the client's lifetime.
     Client,
 }
 
@@ -182,6 +182,10 @@ fn upload_grants(stage: &Path) -> Result<serde_json::Value, BuildError> {
     Ok(serde_json::json!({ "origins": origins, "prefixes": prefixes }))
 }
 
+/// The code of a refusal of [`bundle_app_sources`] for an import that calls a package of host
+/// operations. Its message is the name of the package, and its place is the import.
+pub const PAGE_PACKAGE: &str = "contract-ts-page-package";
+
 /// Bundle the source methods and file `handlers` that the web host calls. Account pages instantiate the graph per login.
 /// With `rust`, the sources that `app.ts` does not export are the Rust module's.
 /// The page downloads the files of the lazy imports in `preload` once it is idle.
@@ -233,6 +237,19 @@ pub fn bundle_app_sources(
         observe(&path);
     }
     let mut snapshot = staged?;
+    if let Some((file, at, package)) = snapshot.work.package_import.take() {
+        let text = fs::read_to_string(snapshot.path().join(&file))?;
+        let before = text.get(..at as usize).unwrap_or_default();
+        let line = before.rfind('\n').map_or(0, |end| end + 1);
+        let mut error = BuildError::new(PAGE_PACKAGE, package);
+        let mounts = &snapshot.work.mounts;
+        error.location = Some(Location {
+            file: check::source_file(&file, app, None, Some(&roots), mounts),
+            line: before.matches('\n').count() as u32 + 1,
+            col: (before.len() - line) as u32 + 1,
+        });
+        return Err(error);
+    }
     if snapshot.work.convex && factory != Some(Factory::Client) {
         return Err(bundle_error(exact_js_admit::CONVEX_NEEDS_ACTOR));
     }
@@ -307,11 +324,6 @@ pub fn bundle_app_sources(
     let stage = snapshot.path().canonicalize()?;
     let http = snapshot.work.runtime_http || module.is_some();
     let bundle = || {
-        if crate::local::enabled(&stage) {
-            return Err(bundle_error(
-                "Use the plain app.ts path for local package calls",
-            ));
-        }
         // An entry point retains all its exports. Re-export just the selected methods.
         let exports = exports
             .iter()
@@ -456,7 +468,11 @@ fn emit(
         fs::write(stage.join(entry), source)?;
         banner += "export async function create(__exactLogin){";
         if factory == Factory::Client {
-            fs::write(stage.join(ACTOR_GLOBALS), include_str!("exact-actor.mjs"))?;
+            let globals = concat!(
+                include_str!("exact-actor.mjs"),
+                include_str!("exact-actor-fetch.mjs")
+            );
+            fs::write(stage.join(ACTOR_GLOBALS), globals)?;
             bindings.inject.push(ACTOR_GLOBALS);
             banner += "const __exact_turn_host=__exactLogin.host;";
         }
