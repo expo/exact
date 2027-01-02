@@ -1,6 +1,16 @@
 //! The hooks that the UIKit host calls, chosen by what the app uses.
 use super::*;
 
+pub(in crate::build) fn app_group_id(manifest: &serde_json::Value) -> Option<String> {
+    manifest
+        .pointer("/host/ios/appGroups/0")
+        .and_then(|v| {
+            v.as_str()
+                .or_else(|| v.get("id").and_then(|id| id.as_str()))
+        })
+        .map(str::to_owned)
+}
+
 impl SwiftHooks {
     pub(crate) fn select_event_fields(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
         let reads = |record, name| reloadable || plan.optional_fields(record).any(|f| f == name);
@@ -34,12 +44,23 @@ impl SwiftHooks {
         if self.resident || self.linked_live {
             *header += "void exact_live_scroll_pairs(const void *, const void *, void *, void (*)(void *, uint32_t, uint32_t));\n";
         }
-        sources.swift(self.linked_live || saves, "development/SimulatorLaunch");
+        sources.swift(
+            (self.linked_live || saves) && !self.phone_live,
+            "development/SimulatorLaunch",
+        );
         if self.linked_live {
             sources.swift(true, "development/LiveReload");
+            sources.swift(!self.phone_live, "development/LiveServer");
+            if self.phone_live {
+                if self.ibex_carrier {
+                    own.config.uikit.phone_revisions = true;
+                    *header += "int32_t exact_phone_open_status(void *);\n";
+                }
+                sources.group("phone", &["SaveConnection", "PhoneSaves", "PhoneRevisions"]);
+            }
         } else if own.phone || saves {
             own.config.uikit.simulator_saves = saves;
-            sources.swift(true, "phone/SessionSaves");
+            sources.group("phone", &["SaveConnection", "SessionSaves"]);
             let client = swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves");
             sources.swift(true, client);
             *header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
@@ -180,13 +201,16 @@ extension FocusGroup {
     }
 
     fn checks_plan(&self) -> bool {
-        self.delivery == DeliveryHooks::View && !self.resident
+        matches!(
+            self.delivery,
+            DeliveryHooks::View | DeliveryHooks::Account { .. }
+        ) && !self.resident
     }
 
     pub(in crate::build) fn link_update_check(
         &self,
         plan: &exact_plan::Plan,
-        own: &crate::build::core_product::Selected,
+        own: &mut crate::build::core_product::Selected,
         header: &mut String,
         registry: &mut String,
     ) -> Result<(), String> {
@@ -197,7 +221,12 @@ extension FocusGroup {
         header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
         let mut kinds = Vec::new();
         // A dynamic core links every reader. Its placeholder plan cannot select them.
-        if !own.is_dynamic_core() && (self.canvas || !own.is_core()) {
+        if matches!(self.delivery, DeliveryHooks::Account { .. }) {
+            let links =
+                crate::build::delivery::LinkedValues::account(plan, own.config.any_expression)?;
+            kinds = links.installed_kinds().unwrap().to_vec();
+            own.delivery = Some(links);
+        } else if !own.is_dynamic_core() && (self.canvas || !own.is_core()) {
             kinds = exact_core_link::kinds(plan)?;
             kinds.extend(crate::selection::registry_kinds(plan));
         }
@@ -209,6 +238,15 @@ extension FocusGroup {
         .unwrap();
         registry.push_str(include_str!("../../../delivery/swift/PlanCheck.swift"));
         Ok(())
+    }
+
+    pub(in crate::build) fn worker_links(&self) -> (bool, bool) {
+        if self.account_view {
+            return (false, false);
+        }
+        let queries =
+            self.collection_script || self.rust_queries || self.app_code && !self.ibex_carrier;
+        (self.ibex_carrier || queries, queries)
     }
 
     pub(in crate::build) fn ibex_http(&self) -> bool {
@@ -614,7 +652,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             }
         }
         swift_sources! { out;
-            self.checks_plan() => [
+            self.checks_plan() && delivery_view => [
                 swift(
                     self.canvas || self.worker_engine,
                     "func deliverySessionRefusal(_ plan: Data) -> String? { deliveryStageRefusal(plan) }\n",
@@ -645,15 +683,16 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("extension SearchEvents { @inline(__always) func syncSearchScopes(_: SessionView, _: UISearchBar, _: Snapshot, _: ExactSceneChromeItem?) {} }\n");
         }
         window_hooks::emit_owner_hooks(out, self);
-        let worker =
-            !self.account_view && (self.ibex_carrier || self.rust_queries || self.app_code);
-        let queries =
-            !self.account_view && (self.rust_queries || (self.app_code && !self.ibex_carrier));
+        if self.local_collection && self.app_modules {
+            crate::build::native_views::calls::collection_aliases(out);
+            out.push_str("let exact_app_modules_retire = exact_origin_modules_retire\n");
+        }
+        let (worker, queries) = self.worker_links();
         let ibex_http = self.ibex_http();
         let library_http = self.app_http && self.app_code;
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;
-        let library_services = self.app_code && self.app_services.any();
+        let library_services = !self.account_view && self.app_code && self.app_services.any();
         let library_streams = self.app_code && self.app_services.streams;
         out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
         out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
@@ -704,9 +743,24 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 (true, false) => crate::build::app_code::LINKED,
                 (false, _) => crate::build::app_code::NONE,
             });
-            if self.local_collection && self.app_code {
+            if self.local_collection {
                 out.push_str("let exact_mac_calls_pump = exact_origin_app_calls_pump\n");
-                out.push_str("@MainActor func installOriginAppCode(_ startup: OriginStartup, _ view: SessionView) { installQueriesWorker(view) }\n");
+                out.push_str("let exact_mac_calls_start_in_app = exact_origin_calls_start\n");
+                out.push_str("@MainActor func installOriginAppCode(_ startup: OriginStartup, _ view: SessionView) {\n");
+                if self.collection_script {
+                    out.push_str(r#"  guard let url = Bundle.main.url(forResource: "app", withExtension: "ibc"),
+    let code = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+    view.refuse("Cannot read app.ibc. Reinstall the app.")
+    return
+  }
+  installQueriesWorker(view, origin: view.session, code: code)
+"#);
+                } else if library_streams {
+                    out.push_str("  installQueriesWorker(view, origin: view.session)\n");
+                } else {
+                    out.push_str("  installQueriesWorker(view)\n");
+                }
+                out.push_str("}\n");
             }
         } else if self.account_view && self.app_code {
             out.push_str(&crate::build::app_code::account_swift(
@@ -720,6 +774,20 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::APP_DOWNLOAD_STUB,
         );
         out.when(self.app_upload || self.app_download, "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
+        if self.phone_live {
+            out.push_str(swift(
+                self.ibex_carrier,
+                r#"
+@MainActor func phoneWorkerOpening(_ view: SessionView) -> Bool {
+  let carrier = IbexCarrierHost.attached(to: view)
+  let status = carrier?.withWorker { exact_phone_open_status($0.raw) } ?? -1
+  if status < 0 { view.refuse("Cannot run the bundled app bytecode") }
+  return status == 0
+}
+"#,
+                "@MainActor func phoneWorkerOpening(_: SessionView) -> Bool { false }\n",
+            ));
+        }
         if self.ibex_carrier {
             out.push_str("@MainActor func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) {\n  let carrier = screen.prepareIbexCarrier() as? IbexCarrierHost\n");
             out.when(self.window_host && self.in_app_abi && !self.resident && (shared_delivery || self.delivery == DeliveryHooks::None),
@@ -1031,10 +1099,8 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         let mut links = String::new();
         hooks.emit(&mut links);
         let session = links.contains("func deliverySessionRefusal(");
-        assert_eq!(
-            links.contains("func deliveryAdmitsStage("),
-            session || hooks.checks_script()
-        );
+        let stage = session || matches!(hooks.delivery, DeliveryHooks::Account { .. });
+        assert_eq!(links.contains("func deliveryAdmitsStage("), stage);
         assert_eq!(
             links.contains("func runsDeliveredPlan("),
             hooks.development && hooks.delivery == DeliveryHooks::View
@@ -1042,12 +1108,12 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         let mut header = String::new();
         let mut registry = String::new();
         hooks
-            .link_update_check(&plan, &Default::default(), &mut header, &mut registry)
+            .link_update_check(&plan, &mut Default::default(), &mut header, &mut registry)
             .unwrap();
-        assert_eq!(header.contains("exact_apple_check_update("), session);
-        assert_eq!(registry.contains("exact_apple_check_update("), session);
-        assert_eq!(registry.contains("func deliveryStageRefusal("), session);
-        assert_eq!(registry.contains("node.Text"), session);
+        assert_eq!(header.contains("exact_apple_check_update("), stage);
+        assert_eq!(registry.contains("exact_apple_check_update("), stage);
+        assert_eq!(registry.contains("func deliveryStageRefusal("), stage);
+        assert_eq!(registry.contains("node.Text"), stage);
         session
     };
     let view = || SwiftHooks {

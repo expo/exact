@@ -132,12 +132,15 @@ pub(super) fn build(
             .admit_data_actor(
                 true,
                 options.dev
-                    || matches!(options.target, Some("android" | "linux" | "macos" | "web")),
+                    || matches!(
+                        options.target,
+                        Some("android" | "ios" | "linux" | "macos" | "web")
+                    ),
             )
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }
     let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
-    if actor && options.target == Some("macos") && !options.dev {
+    if actor && matches!(options.target, Some("android" | "ios" | "macos")) && !options.dev {
         crate::Manifest::admit_release_sockets(module, Vec::new())
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }
@@ -195,6 +198,7 @@ pub(super) fn build(
         "app_dir": parent(module),
         "contract_dts": types,
         "settings": map.app_settings().map_err(|message| error("contract-ts-public-env", message, module.to_str()))?,
+        "omitted_exports": (!map.omitted_exports().is_empty()).then(|| map.omitted_exports()),
         "contract_reads": map.api_bases().keys().collect::<Vec<_>>(),
         "sources": plan.sources.iter().map(|row| plan.str(row.name)).filter(|name|
             !exact_plan::host_owned_source(name)

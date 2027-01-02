@@ -30,7 +30,9 @@ pub(in crate::desktop) fn bind(
                 // GTK opens the list of a `select` behind a dialog too.
                 c.filter(|c| c.modal == _modal && c.enabled && !c.hidden)?;
             }
-            Some((c?.target, action))
+            let word = || controls.iter().find_map(|c| inline::word(c, node));
+            let target = c.map(|c| c.target);
+            Some((target.or_else(|| Some(word()?.0))?, action))
         })
         .collect()
 }
@@ -43,9 +45,20 @@ pub(in crate::desktop) fn focuses(
 ) -> bool {
     let mut aims = aims.iter().filter(|(_, how)| matches!(how, Aimed::Focus));
     aims.any(|(target, _)| {
-        widgets
-            .get(target)
-            .is_some_and(|n| stop(&n.widget).is_some())
+        let own = || Some(widgets.get(target)?.widget.clone());
+        let widget = own().or_else(|| shown_word(widgets, *target));
+        widget.is_some_and(|w| stop(&w).is_some())
+    })
+}
+
+/// The widget of a word with a press, which its text holds.
+pub(in crate::desktop) fn shown_word(
+    widgets: &HashMap<Target, Native>,
+    target: Target,
+) -> Option<Widget> {
+    widgets.values().find_map(|n| {
+        let paragraph = n.widget.downcast_ref::<inline::Paragraph>()?;
+        paragraph.word(target)
     })
 }
 
@@ -79,7 +92,14 @@ pub(in crate::desktop) fn mount(
             if let (None, Aimed::Edit(command)) = (native, &action) {
                 unformatted(command, NO_MARKDOWN);
             }
-            let native = native?;
+            let Some(native) = native else {
+                let word = shown_word(widgets, target)?;
+                return match action {
+                    Aimed::Focus => Some(Request::Focus(word)),
+                    Aimed::Reveal(align) => Some(Request::Align(word, align)),
+                    _ => None,
+                };
+            };
             Some(match action {
                 Aimed::ScrollBy(delta) => {
                     let scroll = native.scroll.as_ref()?;
@@ -91,6 +111,8 @@ pub(in crate::desktop) fn mount(
                     Request::ScrollWithin(port, aim)
                 }
                 Aimed::Focus => Request::Focus(native.widget.clone()),
+                // `Groups::tab_on` has done it.
+                Aimed::TabOn(_) => return None,
                 Aimed::Reveal(align) => Request::Align(native.widget.clone(), align),
                 #[cfg(feature = "commands")]
                 Aimed::Picker => Request::Open(native.widget.clone(), native.picker.clone()),
@@ -725,15 +747,20 @@ pub(in super::super) fn click(button: &impl IsA<Widget>) -> Option<gtk4::Gesture
     button
         .observe_controllers()
         .iter::<glib::Object>()
-        .find_map(|controller| controller.ok()?.downcast().ok())
+        .filter_map(|controller| controller.ok()?.downcast::<gtk4::GestureClick>().ok())
+        .find(|click| click.button() != gdk::BUTTON_MIDDLE)
+}
+
+/// Whether the worker needs the mouse of a press. A link needs it to know that Control was held.
+pub(super) fn hears_mouse(c: &Control) -> bool {
+    c.meta.mouse_press || c.apart
 }
 
 pub(in super::super) fn button_release(
     button: &impl IsA<Widget>,
     c: &Control,
 ) -> Result<Option<impl Fn() -> Option<MouseRelease>>, String> {
-    c.meta
-        .mouse_press
+    hears_mouse(c)
         .then(|| release_reader(button.upcast_ref()))
         .transpose()
 }

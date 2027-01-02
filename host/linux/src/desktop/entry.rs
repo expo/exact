@@ -226,6 +226,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let turns = cfg!(feature = "orientation").then_some(api::ORIENTATION);
     let pulls = cfg!(feature = "gtk-refresh").then_some(api::REFRESH);
     let surface = cfg!(feature = "surfaces").then_some(api::surfaces::PART);
+    let models = cfg!(feature = "surface-models").then_some(api::surfaces::MODELS);
     let video = cfg!(feature = "videos").then_some(api::videos::PART);
     let sounds = cfg!(feature = "sounds").then_some(api::sounds::PART);
     let streams = cfg!(feature = "event-streams").then_some(api::STREAMS);
@@ -248,10 +249,15 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let files = None::<&str>;
     let kept = cfg!(feature = "picture-cache").then_some(api::PICTURES);
     let sidebar = cfg!(feature = "custom-sidebar").then_some(api::SIDEBAR);
-    let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
+    let parts = tray.into_iter().chain(reader).chain(surface);
+    let parts = parts.chain(models).chain(context);
     #[cfg(feature = "popover-commands")]
     let parts = parts.chain([api::POPOVERS]);
+    // An account has one window.
+    let windows = cfg!(feature = "collection-windows")
+        && provider.is_some_and(|p| p.base() == api::Provider::Origin);
     let linked: String = parts
+        .chain(windows.then_some(api::COLLECTION_WINDOWS))
         .chain(sidebar)
         .chain(links)
         .chain(turns)
@@ -489,11 +495,13 @@ pub(super) fn try_headless_background() -> Result<bool, String> {
 mod tests;
 
 pub(super) fn new_window(name: &str) -> gtk4::Window {
-    gtk4::Window::builder()
+    let window = gtk4::Window::builder()
         .title(name)
         .default_width(540)
         .default_height(480)
-        .build()
+        .build();
+    super::clicks::keep(&window);
+    window
 }
 
 // GTK needs the title bar before the window is realized. A later route

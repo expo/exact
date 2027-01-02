@@ -318,3 +318,110 @@ fn seeded_text_frame_reuse_requires_stable_fields() {
         }
     }
 }
+
+#[test]
+fn seeded_passive_range_tracks_both_count_and_style() {
+    use crate::component_factories::component_dom;
+    let source = r#"component App:
+  state count = 2
+  state tick = 0
+  action move:
+    tick = tick + 1
+  action resize:
+    count = 5 - count
+  view:
+    column:
+      button "Move" press=move
+      button "Resize" press=resize
+      column:
+        for i in range(count) key=i:
+          view position="absolute" left=(i * 10 + tick)
+"#;
+    let page = crate::expr_tests::build(source).unwrap();
+    assert!(!page.contains("function each("));
+    let empty = source.replace("count = 2", "count = 0");
+    let release = crate::expr_tests::build(&empty).unwrap();
+    let (head, script) = release.split_once("</head>").unwrap();
+    assert!(head.contains("position:absolute;"));
+    assert!(!script.contains("position:absolute;"));
+    for other in [
+        source.replace("key=i", "key=i % 2"),
+        format!("{}:\n            text \"Child\"\n", source.trim_end()),
+    ] {
+        assert!(crate::expr_tests::build(&other)
+            .unwrap()
+            .contains("function each("));
+    }
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const field = root.firstElementChild.children[2];
+const first = field.firstElementChild;
+function check(count, tick) {
+  assert.equal(field.children.length, count);
+  assert.equal(field.firstElementChild, first);
+  field.children.forEach((child, i) => {
+    assert.ok(child.getAttribute('class'));
+    const inline = child.getAttribute('style');
+    assert.ok(!inline.includes('position:'));
+    assert.ok(inline.includes('left:' + (10 * i + tick) + 'px'));
+  });
+}
+check(2, 0);
+const writes = [];
+Object.defineProperties(first.style, {
+  left: {set(px) {
+    writes.push(px);
+    const stale = this.length > 1 ? 'color:red;' : '';
+    first.attributes.set('style', stale + 'left:' + px + ';');
+  }},
+  length: {value: 1, writable: true},
+});
+const [move, resize] = buttons(root);
+const look = first.getAttribute('class');
+first.setAttribute('class', 'stale');
+let walks = 0;
+Object.defineProperty(first, 'firstElementChild', {get() {
+  walks++;
+  return this.children[0] || null;
+}});
+move.onclick(ev());
+check(2, 1);
+assert.equal(first.getAttribute('class'), look);
+assert.equal(walks, 0);
+assert.deepEqual(writes, ['1px']);
+const extra = document.createElement('span');
+first.insertBefore(extra, null);
+first.style.length = 2;
+first.setAttribute('style', 'color:red;left:33px;');
+move.onclick(ev());
+check(2, 2);
+assert.equal(first.children.length, 0);
+assert.doesNotMatch(first.getAttribute('style'), /color/);
+resize.onclick(ev());
+check(3, 2);
+resize.onclick(ev());
+check(2, 2);
+"#,
+    );
+
+    let both = source.replace(
+        "left=(i * 10 + tick)",
+        "left=(i * 10 + tick / 10000000) translate=`${i - tick}px ${tick}px`",
+    );
+    let page = crate::expr_tests::build(&both).unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const rows = root.firstElementChild.children[2];
+const style = rows.firstElementChild.style;
+Object.assign(style, {length: 2, translate: ''});
+buttons(root)[0].onclick(ev());
+// The number's exponent must survive the property write.
+assert.equal(style.left, '1e-7px');
+assert.equal(style.translate, '-1px 1px');
+"#,
+    );
+}

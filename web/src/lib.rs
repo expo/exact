@@ -70,6 +70,7 @@ mod focus;
 mod font_pieces;
 mod list_hint;
 mod list_window;
+mod local_collection;
 mod uniform;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;
@@ -122,6 +123,8 @@ mod preview;
 pub use preview::{needs_dev_origin, preview_policy, uses_preview_paths, DEV_ORIGIN};
 pub(crate) mod projection;
 pub(crate) mod provenance;
+mod provisional;
+pub use provisional::{Listen, Provisional};
 mod read_atoms;
 #[cfg(test)]
 #[path = "../tests/support/record-index.rs"]
@@ -216,7 +219,7 @@ fn prepare_inner(
     resolve: &mut ResolveInput,
     preparing: contract_syntax::progress::Phase,
 ) -> Result<Prepared, Box<Diagnostic>> {
-    use contract_syntax::progress::phase;
+    use contract_syntax::progress::phase_for;
     use diagnostic::{input_error, invalid, refusal, INPUT};
     census.development = options.development;
     census.fragment.clone_from(&options.fragment);
@@ -377,6 +380,7 @@ fn prepare_inner(
     let locations = routes::CheckedLocations::new(&location_rows);
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
+    page_scroll::media_headers(&plan, &census.pointer);
     plan.event_fields = Some(map.event_fields());
     plan.expansions = Some(&expansions);
     plan.moved = Some(&moved);
@@ -432,6 +436,7 @@ fn prepare_inner(
         });
     }
     page_motion::admit(&mut plan, standalone)?;
+    let fix = "Check the web settings in app.json and the referenced files under assets/";
     let mut collected = assets::collect(
         &plan,
         app,
@@ -442,9 +447,10 @@ fn prepare_inner(
         faces,
         resolve,
     )
-    .map_err(input_error(
-        "Check the web settings in app.json and the referenced files under assets/",
-    ))?;
+    .map_err(input_error(fix))?;
+    for (name, why) in &collected.refused {
+        census.record_refusal(format!("asset:{name}"), *input_error(fix)(why.clone()));
+    }
     if standalone && collected.reads > 0 {
         let icons = admitted.check_files(app, "web");
         icons.map_err(input_error("Correct the icon or `assets` in app.json"))?;
@@ -556,12 +562,13 @@ fn prepare_inner(
     if decodes
         || plan.has_pictures()
         || modules::pastes_pictures(&plan)
+        || modules::resizes_pictures(&plan)
         || modules::shows_picked(&plan)
     {
         collected.head_sources.pictures();
     }
-    if commands::selected(&plan).model_send {
-        // A file that the page made has a `blob:` URL.
+    if commands::selected(&plan).model_send || modules::reads_pictures(&plan) {
+        // The page reads files that it made or a person gave it by their `blob:` URLs.
         collected.head_sources.connect(&["blob:".into()]);
     }
     world::link_host_records(&mut plan, standalone && snapshot.is_none());
@@ -1028,25 +1035,21 @@ fn prepare_inner(
             ("assets", collected.fingerprints.len()),
         ]
     });
-    let views = phase("web_views", || {
+    let progress = census.jobs.progress;
+    let views = phase_for(progress, "web_views", || {
         [("nodes", plan.nodes.len()), ("regions", plan.regions.len())]
     });
-    let threads = route_documents::threads(
-        &plan,
-        census,
-        &shared,
-        readers.is_empty(),
-        snapshot.is_some(),
-    );
-    if threads > 1 {
-        route_documents::project_parallel(&shared, &plan, census, &routes, threads, &mut out)?;
-    } else {
-        let alone = route_documents::Alone {
-            snapshot: snapshot.as_ref(),
-            without_drawing: without_drawing.as_ref(),
-            readers: &mut readers,
-        };
-        route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
+    let alone = route_documents::Alone {
+        snapshot: snapshot.as_ref(),
+        without_drawing: without_drawing.as_ref(),
+        readers: &mut readers,
+    };
+    let threads = route_documents::threads(&plan, census, &shared, &alone);
+    let projected =
+        route_documents::project_first(&shared, &plan, census, threads, alone, &mut out);
+    if let Err(error) = projected {
+        views.end(|| [("views", census.findings.projected())]);
+        return Err(error);
     }
     OpenStage::Assemble.report(options, census)?;
     route_documents::project_early(
@@ -1126,7 +1129,9 @@ fn prepare_inner(
             ("bytes", files.values().map(Vec::len).sum()),
         ]
     });
-    let regions = phase("web_regions", || [("regions", plan.regions.len())]);
+    let regions = phase_for(progress, "web_regions", || {
+        [("regions", plan.regions.len())]
+    });
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
@@ -1159,7 +1164,9 @@ fn prepare_inner(
         ]
     });
     let document_count = document_files.len();
-    let documents = phase("web_documents", || [("documents", document_count)]);
+    let documents = phase_for(progress, "web_documents", || {
+        [("documents", document_count)]
+    });
     tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
     if publishes {
         startup_modules::request(&plan, &routes, &mut files);
@@ -1285,7 +1292,7 @@ fn prepare_inner(
         head::settle_hidden(&plan, census);
     }
     if standalone && !census.image_requests.is_empty() {
-        assets::image_paths::check(&plan, routed, &files, census);
+        assets::image_paths::check(&plan, routed, &files, &collected.refused, census);
     }
     if census.refusals.is_empty() {
         census.finish(&plan, base_live || census.local_turn, &routes, map, app)?;

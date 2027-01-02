@@ -78,15 +78,7 @@ pub(super) fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> 
     }
 }
 
-pub(super) fn app_group_id(manifest: &serde_json::Value) -> Option<String> {
-    manifest
-        .pointer("/host/ios/appGroups/0")
-        .and_then(|v| {
-            v.as_str()
-                .or_else(|| v.get("id").and_then(|id| id.as_str()))
-        })
-        .map(str::to_owned)
-}
+pub(super) use host_hooks::app_group_id;
 
 #[path = "background.rs"]
 pub(super) mod background;
@@ -724,6 +716,7 @@ pub(super) struct SwiftHooks {
     pub alerts: bool,
     pub alert_default: bool,
     pub popover_toggle: bool,
+    pub menu_toggle: bool,
     pub captured_shown: bool,
     pub captured_clock: bool,
     pub frame_timers: bool,
@@ -743,6 +736,7 @@ pub(super) struct SwiftHooks {
     pub canvas_field_events: bool,
     pub resident: bool,
     pub linked_live: bool,
+    pub phone_live: bool,
     pub development: bool,
     pub observation: bool,
     pub simulator_nav_walk: bool,
@@ -766,6 +760,7 @@ pub(super) struct SwiftHooks {
     pub dialog_access_fixture: bool,
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
+    pub collection_script: bool,
     pub ibex_carrier: bool,
     pub app_code: bool,
     pub app_code_loaded: bool,
@@ -912,6 +907,7 @@ impl SwiftHooks {
             colour_scopes: resident,
             alerts: resident,
             popover_toggle: resident,
+            menu_toggle: resident,
             visual_effects: resident,
             snap: resident,
             scrolls_left: resident,

@@ -362,7 +362,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             };
             let text_like = crate::carried::draws_text(kind)
                 || (cfg!(exact_native) && kind == Kind::Button)
-                || typeset::underlines_inside(kind, style);
+                || typeset::decorates_inside(kind, style);
             #[cfg(exact_platform_paint)]
             helpers::platform_paint(&self.plan, sides, node, style, text_like, paint.as_ref());
             let border = extended.map_or_else(Default::default, |e| e.border);
@@ -1291,7 +1291,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             {
                 use exact_core::style_ir::{Display, FlexDirection};
                 if computed_style.as_ref().is_some_and(|style| {
-                    style.display == Display::Flex && style.flex_direction == FlexDirection::Row
+                    style.display.blockified() == Display::Flex
+                        && style.flex_direction == FlexDirection::Row
                 }) {
                     state.0 |= exact_scene::state::HORIZONTALGROUP;
                     if carried_ref

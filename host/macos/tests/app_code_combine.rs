@@ -1,4 +1,4 @@
-//! macOS build-and-run combination tests for compiled app code (`app.rs`) alongside collections,
+//! macOS build-and-run combination tests for compiled app code alongside collections,
 //! `dataActor` + direct functions, `delivery.json` signed updates, `host.macos.store`, and
 //! `rust.module.package` (LLP 1279).
 #![cfg(target_os = "macos")]
@@ -438,33 +438,7 @@ impl StoreCombo {
 "#,
         )
         .unwrap();
-        fs::write(
-            app.join("store.rs"),
-            r#"use exact_engine_api::Reply;
-use exact_plan::Value;
-use std::path::PathBuf;
-
-pub struct Store;
-
-impl Store {
-    pub fn open(_root: PathBuf) -> Result<Self, String> {
-        Ok(Self)
-    }
-
-    pub fn call(&mut self, source: &str, _args: &[u8]) -> Reply {
-        if source == "fromStore" {
-            Reply::Called(Ok(Value::from("store:yes").to_bytes()))
-        } else {
-            Reply::Called(Err(exact_engine_api::CallFailure::new(
-                exact_engine_api::CallFailureKind::Unavailable,
-                format!("unknown {source}"),
-            )))
-        }
-    }
-}
-"#,
-        )
-        .unwrap();
+        write_store(app);
         let out = build_folder();
         let product = build_app(
             app,
@@ -567,7 +541,7 @@ component App:
     let resources = product.bundle.join("Contents/Resources");
     let installed = mac_build(&resources.join("delivery.json")).unwrap();
     let roots = RootList::first(installed.root_text.clone()).unwrap();
-    let manifest = mac_manifest(&installed, &resources, &roots).unwrap();
+    let manifest = mac_manifest(&installed, &resources, &resources, &roots).unwrap();
     let time = now();
     let update = fixture.signed_with(
         1,
@@ -819,6 +793,187 @@ export async function* heading(room: string) {
     let texts = probe_texts(&probe);
     for text in ["room-general-1", "room-general-2"] {
         assert!(texts.iter().any(|t| t == text), "{probe}");
+    }
+}
+
+#[path = "../../../app-library/fixtures/combined/cases.rs"]
+mod combined;
+
+#[path = "../../../app-library/fixtures/combined/pixel.rs"]
+mod pixel;
+#[path = "../../../app-library/fixtures/combined/updates.rs"]
+mod updates;
+
+fn write_store(app: &Path) {
+    fs::write(
+        app.join("store.rs"),
+        r#"use exact_engine_api::Reply;
+use exact_plan::Value;
+use std::path::PathBuf;
+
+pub struct Store;
+
+impl Store {
+    pub fn open(_root: PathBuf) -> Result<Self, String> {
+        Ok(Self)
+    }
+
+    pub fn call(&mut self, source: &str, _args: &[u8]) -> Reply {
+        if source == "fromStore" {
+            Reply::Called(Ok(Value::from("store:yes").to_bytes()))
+        } else {
+            Reply::Called(Err(exact_engine_api::CallFailure::new(
+                exact_engine_api::CallFailureKind::Unavailable,
+                format!("unknown {source}"),
+            )))
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+}
+
+fn add_canvas_capture(app: &Path) {
+    let json = app.join("app.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
+    config["grants"] = serde_json::json!(["fs.write app:/data/score.png"]);
+    fs::write(json, config.to_string()).unwrap();
+    let file = app.join("app.contract");
+    let contract = fs::read_to_string(&file)
+        .unwrap()
+        .replace(
+            "  action bump:\n    step = step + 1",
+            r#"  state picture = ""
+  resource fx = exactSurface("score") as shape ShaderState
+  action bump:
+    captureScreenshot("score", "app:/data/score.png")
+  action saved(e: FrameCapture):
+    picture = e.error == "" ? e.path : e.message"#,
+        )
+        .replace("current(score):", "current(score) && fx.ready:")
+        .replace(
+            "canvas surface=",
+            r#"if picture != "":
+        text picture testId="shot"
+      canvas id="score" capture=saved surface="#,
+        );
+    fs::write(file, contract).unwrap();
+}
+
+#[test]
+#[ignore = "builds and launches Swift and Kotlin AppKit releases"]
+fn compiled_releases_run_with_collections_actors_and_signed_updates() {
+    use exact_library_build::Language;
+    let out = tempfile::tempdir().unwrap();
+    let languages = [(Language::Kotlin, "kt"), (Language::Swift, "swift")]
+        .into_iter()
+        .filter(|(lang, _)| exact_library_build::test_compiler(*lang))
+        .collect::<Vec<_>>();
+    for name in ["query", "delivery", "store", "actor", "collection"] {
+        for &(lang, ext) in &languages {
+            eprintln!("{} {name}", lang.id());
+            let dir = tempfile::tempdir().unwrap();
+            let app = dir.path();
+            let tag = lang.id();
+            let expected = match name {
+                "collection" => {
+                    combined::collection(app, ext);
+                    "note:tea".to_owned()
+                }
+                "query" => {
+                    combined::query(app, ext);
+                    add_canvas_capture(app);
+                    format!("{tag}:macos:1:42")
+                }
+                "delivery" => {
+                    updates::prepare(app, ext, "macos-arm64");
+                    format!("{tag}:macos:1:10")
+                }
+                "store" => {
+                    combined::score(app, ext, None);
+                    fs::remove_file(app.join("app.ts")).unwrap();
+                    let json = app.join("app.json");
+                    let mut config: serde_json::Value =
+                        serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
+                    config.as_object_mut().unwrap().remove("dataActor");
+                    config["host"] = serde_json::json!({"macos": {"store": true, "storeSources": ["fromStore"]}});
+                    fs::write(json, config.to_string()).unwrap();
+                    let contract = fs::read_to_string(app.join("app.contract")).unwrap();
+                    fs::write(
+                        app.join("app.contract"),
+                        contract.replace(
+                            "nextScore(step) as shape number",
+                            "fromStore() as shape string",
+                        ),
+                    )
+                    .unwrap();
+                    write_store(app);
+                    format!("{tag}:macos:1:store:yes")
+                }
+                _ => {
+                    combined::score(app, ext, None);
+                    format!("{tag}:macos:2:30")
+                }
+            };
+            let product = build_app(
+                app,
+                &MacosBuildOptions {
+                    release: true,
+                    unsigned: true,
+                    out_dir: Some(out.path().to_owned()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let store = app.join("store");
+            let mut args = vec!["--exact-origin-dir", store.to_str().unwrap()];
+            let window = app.join("window.png");
+            if name == "query" {
+                // Keep the offscreen window drawable. The release app reads its own canvas
+                // with captureScreenshot, since the window snapshot omits Metal pixels.
+                args.extend(["--exact-snapshot-png", window.to_str().unwrap()]);
+            }
+            let script = match name {
+                "query" => "wait-for:status-1:12000;press:bump;wait-for:shot:12000",
+                "collection" => "wait-for:stored:30000",
+                "actor" => "wait-for:status-1:30000;press:bump;wait-for:status-2:30000",
+                _ => "wait-for:status-1:30000",
+            };
+            let probe = run_probe(
+                &product.executable,
+                &app.join("probe.json"),
+                Some(script),
+                &args,
+            );
+            assert!(probe_texts(&probe).contains(&expected), "{name}: {probe}");
+            if name == "query" {
+                assert!(
+                    probe_texts(&probe).contains(&"app:/data/score.png".to_owned()),
+                    "{probe}"
+                );
+                assert!(
+                    pixel::blue_surface(
+                        &fs::read(
+                            app.join(
+                                "Library/Application Support/dev.exact.combined/data/score.png"
+                            )
+                        )
+                        .unwrap()
+                    ),
+                    "shader missing"
+                );
+            }
+            if name == "delivery" {
+                updates::check(
+                    app,
+                    ext,
+                    &product.bundle.join("Contents/Resources"),
+                    "plan.bin",
+                    exact_delivery::MAC_APP_CODE,
+                );
+            }
+        }
     }
 }
 
@@ -1153,6 +1308,8 @@ collection rooms: Room key id origin:
   order (id)
 component App:
   resource caption = transcript("general") as shape string else empty()
+  resource title = title() as shape string else empty()
+  resource tick = ticks() as shape number else empty()
   resource count = updates() as shape number else empty()
   task record when count > 0 key=count:
     change(save)
@@ -1163,6 +1320,7 @@ component App:
       write rooms.set("general", label="published")
   view:
     column:
+      text `${title}-${tick}` testId=`room-${title}-${tick}`
       text caption testId=`caption-${caption}`
       text `${count}` testId=`count-${count}`
       list virtualized=true height=160 estimated-item-height=40:
@@ -1174,17 +1332,21 @@ component App:
     .unwrap();
     fs::write(
         app.join("app.rs"),
+        "mod feed { pub mod captions; }\nexact_app::export!(feed::captions::Rooms: transcript);\n",
+    )
+    .unwrap();
+    fs::create_dir(app.join("feed")).unwrap();
+    fs::write(
+        app.join("feed/captions.rs"),
         r#"use exact_app::{Error, Stream};
 
 #[derive(Default)]
-struct Rooms {
+pub struct Rooms {
     feed: std::sync::Mutex<Option<Stream<String>>>,
 }
 
-exact_app::export!(Rooms: transcript);
-
 impl Rooms {
-    async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
+    pub async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
         out.send(format!("{room}-draft")).await?;
         out.send(format!("{room}-done")).await?;
         *self.feed.lock().unwrap() = Some(out);
@@ -1198,7 +1360,7 @@ impl Rooms {
         app.join("app.swift"),
         r#"import ExactApp
 
-final class Counts {
+class BaseCounts {
   func updates(_ out: EveryStream<Double>) async throws {
     try await out.send(1)
     try await out.send(2)
@@ -1206,7 +1368,26 @@ final class Counts {
   }
 }
 
+final class Counts: BaseCounts {}
 let exactApp = exactExport(Counts.self, "updates")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.cpp"),
+        r#"#include "exact_types.hpp"
+
+struct Rooms {
+    exact::Task<std::string> title() { co_return "Room"; }
+
+    exact::Task<void> ticks(exact::EveryStream<double> out) {
+        co_await out.send(1.0);
+        co_await out.send(2.0);
+        out.close();
+    }
+};
+
+EXACT_EXPORT(Rooms, title, ticks);
 "#,
     )
     .unwrap();
@@ -1224,7 +1405,7 @@ let exactApp = exactExport(Counts.self, "updates")
     let probe = run_probe(
         &product.executable,
         &out.path().join("rooms.json"),
-        Some("wait-for:count-2:10000;wait-for:caption-general-done:10000;wait-for:published:10000"),
+        Some("wait-for:count-2:10000;wait-for:caption-general-done:10000;wait-for:published:10000;wait-for:room-Room-2:10000"),
         &[
             "--exact-origin-dir",
             out.path().join("store").to_str().unwrap(),
@@ -1234,7 +1415,8 @@ let exactApp = exactExport(Counts.self, "updates")
     assert!(
         texts.contains(&"general-done".into())
             && texts.contains(&"2".into())
-            && texts.contains(&"published".into()),
+            && texts.contains(&"published".into())
+            && texts.contains(&"Room-2".into()),
         "{probe}"
     );
 }

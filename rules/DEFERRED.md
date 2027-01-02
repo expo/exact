@@ -126,9 +126,9 @@ than the beta still needs that reason answered.
   (`app.rs`, `app.c`, `app.swift`, `app.kt`): `exact dev` rebuilds the library and restarts the app
   process at the same screen state, and `exact test` loads the native library directly. In-process
   native `dylib` patching is not built. Whole-instance save-carrying reload for Rust games remains
-  on the game track (`LLP 1183.009`, `LLP 1229`). The legacy `rust.module.package` data-crate seam
-  stays only where Canvas 2D drawing (`export_draw!`), Linux and Windows desktop live queries, or
-  secret/file-range queries not yet in `app-library/tables/capabilities.toml` still require it.
+  on the game track (`LLP 1183.009`, `LLP 1229`). The data-crate protocol remains for Canvas 2D
+  drawers, resident iOS calls and tests of process isolation, grant checks and file uploads.
+  Standalone data crates migrate to `app.rs` (LLP 1279.000 D8).
 
 ## Authoring and verification
 
@@ -242,7 +242,9 @@ than the beta still needs that reason answered.
   profile. The owner waiver of 2026-12-23 releases one development profile
   per bundle for WidgetKit, share and compiled iOS extensions. It also releases
   installation, launch and live Contract saves for `exact dev ios --phone`
-  on a registered development device (LLP 1199 D3). Shop’s native modules
+  on a registered development device (LLP 1199 D3), with paired plan and
+  bytecode revisions for an app linked whole, such as one with its own Swift
+  views. Shop’s native modules
   are the beta consumer. Physical iPhone verification is pending. Account
   access, automatic provisioning and device registration remain outside
   this waiver.
@@ -269,17 +271,21 @@ than the beta still needs that reason answered.
 - **One TypeScript data actor per session between navigation resets** (LLP 1192 D1,
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
-  actor in standalone iOS development apps and standalone macOS apps. The owner
+  actor in standalone iOS and macOS apps. The owner
   waiver of 2026-12-23 lets 1 to 256 sources share that actor, and
   `exact test` runs it. Under the same waiver the owner released retained
   sources with grant-scoped HTTP and awaited module calls in standalone
   Android APKs built from source.
-  Development APKs add WebSockets and secrets protected by Android Keystore.
-  Release APKs refuse both grants by name.
+  The owner released WebSockets and secrets protected by Android Keystore
+  under the same waiver, including beside host sign-in and compiled app
+  code. A release APK with both grants, host sign-in and an `app.rs`
+  source ran on an Android 10 emulator. Release APKs require secure
+  WebSockets. A release for Android still requires qualification on a
+  physical phone.
   Under the same waiver the owner released a session actor beside a device-local
   Mac collection, including WebSockets and app-managed Keychain credentials.
-  In macOS account apps and iOS account development builds, the owner
-  released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
+  In macOS and iOS account apps, each window can keep an actor with
+  shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
   WebSockets and async iterators under the same waiver. The account host
   retires the actor on a change of login and keeps it across a token refresh.
@@ -290,8 +296,12 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   The owner waiver of 2026-12-23 opens standalone macOS releases, including
   Mac App Store builds, with this reset requirement and secure WebSockets.
-  Android and both Apple hosts refuse `delivery.json`. A release for iOS or Android
-  still requires qualification on a physical phone.
+  Standalone iOS releases can hold a session actor under the same reset and
+  secure WebSocket requirements, including direct, App Drop and App Store builds
+  made with `--release`.
+  Android and both Apple hosts refuse `delivery.json` because the binary fixes
+  the actor's source list and transports. Direct releases with app.swift and
+  app.kt beside an actor ran on an iPhone SE on 2027-01-01.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at
   a time under the actor’s `net.fetch` grants. In these standalone Apple
   apps the owner also released incremental response reads for chat replies.
@@ -307,11 +317,11 @@ than the beta still needs that reason answered.
   and deferred browser reads in confined native builds under the waiver
   of 2026-12-23 (LLP 1192 D3). This includes confined actors on Android, iOS, macOS and Linux and in `exact test` (LLP 1192.001 D2).
   Under that waiver the owner also released streaming source results.
-  Actor resources can return async iterators on the web, on Linux, in standalone Android APKs, standalone iOS
-  development apps, standalone macOS apps and `exact test` (LLP 1209.001 D1).
+  Actor resources can return async iterators on the web, on Linux, in standalone
+  Android APKs, in the supported Apple builds above and in `exact test` (LLP 1209.001 D1).
   Under the same waiver the owner released reads of app-owned module streams
   in the actor in macOS apps with or without device collections and in iOS
-  development apps without collections (LLP 1172.008.003 D3).
+  apps without collections (LLP 1172.008.003 D3).
   Other new globals, durable state and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,

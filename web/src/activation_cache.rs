@@ -13,9 +13,9 @@ use crate::census::{Census, Records};
 use crate::plan::{Facts, Plan};
 use crate::projection::{styles::LayoutDefaults, Page};
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 
 /// Complete key of every input `resource::script` reads across documents of one publication.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -41,7 +41,7 @@ pub(crate) struct ActivationInput {
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
 #[derive(Default)]
-struct ActivationOutput {
+pub(crate) struct ActivationOutput {
     activation: Arc<String>,
     activation_view: Option<Range<usize>>,
     activation_module: bool,
@@ -136,6 +136,8 @@ struct Bounded {
 pub(crate) struct ActivationCache {
     /// `None` while a worker computes the script.
     entries: HashMap<ActivationInput, Option<Arc<ActivationOutput>>>,
+    /// The scripts that cannot be printed. Whoever tried has recorded why.
+    refused: HashSet<ActivationInput>,
     /// The limits of a check, which keeps no document that could hold the scripts as well.
     bounded: Option<Bounded>,
     #[cfg(test)]
@@ -337,9 +339,16 @@ impl ActivationCache {
         census.press_rules.clear();
         let cache = census.activation_cache.clone();
         let Some(cache) = cache.filter(|_| Self::eligible(plan, census)) else {
+            census.taken_scripts.last = Weak::new();
             return crate::resource::script(plan, page, census);
         };
         let key = Self::key(plan, page, census);
+        if cache.lock().refused.contains(&key) {
+            census.taken_scripts.last = Weak::new();
+            census.refused += 1;
+            return Ok(());
+        }
+        let refused = census.refused;
         let mut claim = match cache.output(key) {
             Ok(output) => {
                 apply_output(plan, page, census, &output);
@@ -347,6 +356,7 @@ impl ActivationCache {
             }
             Err(claim) => claim,
         };
+        census.taken_scripts.last = Weak::new();
         let prev_emitted_handlers = census.emitted_handlers;
         let prev_css_uses = census.css_sheet.snapshot_uses();
         // What the document's own markup selected is not the script's.
@@ -362,8 +372,11 @@ impl ActivationCache {
         let printed = crate::resource::script(plan, page, census);
         let own = std::mem::replace(&mut census.emitted, emitted);
         include(&mut census.emitted, &own);
+        if printed.is_err() || census.refused != refused {
+            cache.lock().refused.insert(claim.key.clone());
+        }
         printed?;
-        if census.refusals.is_empty() {
+        if census.refused == refused {
             claim.output = Some(ActivationOutput {
                 activation: Arc::clone(&page.activation),
                 activation_view: page.activation_view.clone(),
@@ -406,9 +419,18 @@ impl ActivationCache {
     }
 }
 
-/// Adds the records of one script. Each page that repeats a script adds most records of the app
-/// again, so this walks the two sorted tables side by side instead of searching for each record.
-fn include(into: &mut Records, from: &Records) {
+/// Adds the records of one script. A script of the whole app has about as many as the census, so
+/// this walks the two sorted tables side by side. It searches for the few of a single page.
+pub(crate) fn include(into: &mut Records, from: &Records) {
+    if from.len() < into.len() / 16 {
+        for (key, classes) in from {
+            match into.get_mut(key) {
+                Some(own) => own.extend(*classes),
+                None => _ = into.insert(key.clone(), *classes),
+            }
+        }
+        return;
+    }
     let mut known = into.iter_mut().peekable();
     let mut new = Vec::new();
     for (key, classes) in from {
@@ -421,7 +443,30 @@ fn include(into: &mut Records, from: &Records) {
     into.extend(new);
 }
 
-fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &ActivationOutput) {
+/// The shared scripts that a census has taken over. A page that repeats one adds no records.
+#[derive(Default)]
+pub(crate) struct Taken {
+    scripts: Vec<Weak<ActivationOutput>>,
+    /// The script of the last page, unless that page printed its own. Two scripts can select a
+    /// route by the same call, and the later one counts.
+    last: Weak<ActivationOutput>,
+}
+
+impl Taken {
+    /// Whether the census lacks the records of `out`, and whether it lacks the selectors.
+    fn take(&mut self, out: &Arc<ActivationOutput>) -> (bool, bool) {
+        let out = Arc::downgrade(out);
+        let records = !self.scripts.iter().any(|taken| taken.ptr_eq(&out));
+        if records {
+            self.scripts.push(out.clone());
+        }
+        let selectors = !self.last.ptr_eq(&out);
+        self.last = out;
+        (records, selectors)
+    }
+}
+
+fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Arc<ActivationOutput>) {
     page.activation = Arc::clone(&out.activation);
     census.css_sheet.replay_uses(&out.css_uses_delta);
     page.activation_view.clone_from(&out.activation_view);
@@ -441,9 +486,16 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
     if !out.ink_order.is_empty() {
         census.ink_order = out.ink_order;
     }
-    for (k, v) in &out.route_selectors {
-        if census.route_selectors.get(k) != Some(v) {
-            census.route_selectors.insert(k.clone(), *v);
+    let (records, selectors) = census.taken_scripts.take(out);
+    if records {
+        plan.count_shared_visits(out.emitted.len());
+        include(&mut census.emitted, &out.emitted);
+    }
+    if selectors {
+        for (k, v) in &out.route_selectors {
+            if census.route_selectors.get(k) != Some(v) {
+                census.route_selectors.insert(k.clone(), *v);
+            }
         }
     }
     for (k, v) in &out.mode_css {
@@ -451,7 +503,6 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
             census.mode_css.insert(k.clone(), v.clone());
         }
     }
-    include(&mut census.emitted, &out.emitted);
     include(&mut census.document_handlers, &out.document_handlers);
     census.emitted_handlers += out.emitted_handlers;
     census.local_insets |= out.local_insets;

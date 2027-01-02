@@ -76,6 +76,26 @@ fn boot_fixture((plan, code): (exact_plan::Plan, Vec<u8>)) -> Session {
         session.install_app_http(Arc::new(|_, _, _| None), Arc::new(|| {}));
         session
     };
+    // Without requests, the sockets start the worker.
+    #[cfg(all(exact_actor_sockets, not(exact_app_http)))]
+    let session = {
+        let mut session = session;
+        assert!(session
+            .data_actor
+            .as_ref()
+            .unwrap()
+            .worker
+            .as_ref()
+            .unwrap()
+            .idle
+            .is_some());
+        session.install_actor_sockets(ActorSockets {
+            resolve: Arc::new(|_| unreachable!()),
+            open: Arc::new(|_| Err("offline".into())),
+            silence: Duration::MAX,
+        });
+        session
+    };
     session
 }
 
@@ -208,6 +228,7 @@ export { notes };"#;
         }),
         silence: Duration::MAX,
     });
+    #[cfg(exact_app_http)]
     session.install_app_http(Arc::new(|_, _, _| None), Arc::new(|| {}));
     let worker = session
         .data_actor
@@ -336,12 +357,13 @@ fn a_failed_dispatch_retires_earlier_calls_and_discards_this_turn() {
     vm.start_local_call(&instance, &app, "notes", &args)
         .unwrap();
     let mut batch = Vec::new();
-    modules.finish_turn(&mut vm, 0, &mut batch, Ok(()));
+    modules.finish_turn(&BTreeMap::new(), &mut vm, 0, &mut batch, Ok(()));
     assert!(matches!(batch[..], [Event::Request(..)]));
     batch.clear();
     vm.start_local_call(&instance, &app, "notes", &args)
         .unwrap();
     modules.finish_turn(
+        &BTreeMap::new(),
         &mut vm,
         0,
         &mut batch,
@@ -373,4 +395,27 @@ fn a_disconnected_worker_refuses_the_module_reply() {
     worker.jobs = mpsc::channel().0;
     assert!(!session.complete_local_call(ticket, None, 1));
     assert!(session.data_actor.as_ref().unwrap().worker.is_none());
+}
+
+#[cfg(not(exact_no_actor_modules))]
+impl Actor {
+    /// Leave the next pull in the owner's inbox after its worker has gone.
+    pub(crate) fn disconnect_after_pull(&mut self, cancelled: bool) {
+        let worker = self.worker.as_mut().unwrap();
+        let batch = worker.events.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            matches!(&batch[..], [Event::Request(_, request, _)] if request.operation == exact_js_ibex::carrier::NEXT)
+        );
+        if cancelled {
+            worker.operations.clear();
+        }
+        let (tx, events) = mpsc::channel();
+        tx.send(batch).unwrap();
+        worker.events = events;
+        worker.jobs = mpsc::channel().0;
+    }
+
+    pub(crate) fn has_worker(&self) -> bool {
+        self.worker.is_some()
+    }
 }

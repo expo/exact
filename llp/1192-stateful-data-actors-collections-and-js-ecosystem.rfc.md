@@ -64,10 +64,11 @@ uses a thread and the client of `exact:http`. One request may serve several call
 A reset revokes the request immediately. A thread inside a system name lookup
 can exit only once the lookup returns.
 
-Development APKs add WebSockets and `exact:secrets`. Release APKs refuse the
-`net.websocket` and `secret.keep` grants beside `dataActor` by name, until a run on a
-physical phone. Only a development APK whose module asks for
-`net.websocket` links the actor's socket client and checks for silence.
+Development and release APKs support WebSockets and `exact:secrets`.
+A release requires secure WebSockets, including in grants the bundle drops.
+Only a module that keeps a `net.websocket` grant links the actor's socket
+client and checks for silence. Sockets alone link no HTTP client. Compiled
+code gets its own HTTP client only with a `net.fetch` grant in `app.json`.
 Sockets use the WebSocket client of
 compiled libraries, which asks Rust for the addresses and port to dial. Rust resolves the
 name and applies the address check of `exact:http` with the `net.websocket`
@@ -82,8 +83,16 @@ encrypts each saved secret with a key from Android Keystore. Rotation keeps
 the activity, so the session and its actor survive.
 
 Installed hosts, host packs, the Play profile and apps with signed updates
-refuse `dataActor`, because the APK binds the source names. An app with `auth`, compiled
-app code or `rust.module` cannot have WebSockets or secrets in the actor.
+refuse `dataActor`, because the APK binds the source names. An app with `rust.module`
+cannot have WebSockets or secrets in the actor. An app with host sign-in
+or compiled sources can. Android does not add a host login's bearer to
+the actor's WebSocket handshake. Only a grant for compiled code installs
+the compiled socket factory. Each library opening gets its own pool with
+a 64 MiB message limit. Only the actor's pool uses the actor's address
+checks and 1 MiB message limit. Closing a connecting socket removes its
+entry. A late lookup can only name that socket in that pool. The actor
+keeps increasing socket numbers across resets, and a new login cannot
+receive the old reply.
 
 The window owner sends the module calls of the actor to Kotlin, through the
 queue that the other calls of `app.ts` use. A call belongs to the realm, because
@@ -110,8 +119,19 @@ these carry the press that started the mutation, in the actor and in every other
 source. Module initialization runs before that interval. Outside the actor, `fetch` of
 `exact:http` blocks the turn and can take as long as the network does, so calling it
 ends the interval, whether it returns or throws. iOS and macOS give no press to a request
-of TypeScript. The build refuses module streams in the actor’s TypeScript bundle. An
-Android actor built with `exact_no_actor_modules` marks nothing.
+of TypeScript. An Android actor built with `exact_no_actor_modules` marks nothing.
+
+Android supports a session actor alongside a device collection. Each module
+stream keeps one Kotlin ticket across pulls. The iterator opens during
+its first `next()` so a loop before the first `await` belongs to the source
+that started it (LLP 1172.008.003 D3). The last caller
+leaving, a loop closing or a realm ending retires that ticket. A pull carries
+the next promise on the same ticket and admits one sample. If the provider
+ends or fails between pulls, the next pull receives that outcome. When the
+last caller leaves, the worker rejects any pending pull so the loop can run
+its cleanup. The account provider reports sign-out success independently
+of the fields the app reads. A successful sign-out or a refused token refresh
+ends that window’s client without retrying its reads. A cancelled sign-out leaves it running.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the
@@ -120,11 +140,10 @@ generated bindings for `@exact/location` and `@exact/clipboard`, with
 
 #### One Apple actor per session between navigation resets
 
-The owner waiver of 2026-12-23 covers standalone macOS builds, including
-Mac App Store releases, and standalone iOS development builds. An iOS
-release needs a run on a physical iPhone first. Both hosts refuse
+A standalone app can use a session actor on macOS, including Mac App Store
+releases, and in direct, App Drop and App Store builds on iOS. Both hosts refuse
 `delivery.json` because updates do not bind the source list or WebSocket
-transport linked into the binary. Mac releases refuse grants that allow
+transport linked into the binary. Both hosts refuse release grants that allow
 cleartext WebSockets. Run `cargo test -p exact-cli --test all seeded_data_actor`
 to check these product boundaries.
 
@@ -138,7 +157,7 @@ calls between realms, and no app has asked for one.
 
 The first call creates a realm on the session worker. Its key combines the
 session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
-generation. In a macOS account app or an iOS account development build, each window owns one worker
+generation. In a macOS or iOS account app, each window owns one worker
 with its own realm, reply queue and readers. Closing a window drops its worker.
 A login change drops every worker. A navigation reset retires only that
 window’s actor. Check with `account_readers_follow_their_window_and_login`.
@@ -236,8 +255,7 @@ that thread free for other calls of the actor. `exact open` and `exact verify`
 refuse the declaration: they restore a session by replaying its journal, which
 does not record what the module kept.
 
-On the web, on Linux, in standalone macOS apps, standalone iOS
-development apps and in
+On the web, on Linux, in standalone macOS and iOS apps and in
 `exact test`, a resource can read successive answers from an actor's async iterator
 (LLP 1209.001 D1). The wider wire protocol below remains unmeasured.
 LLP 1209.001 D1 specifies the supported operations and

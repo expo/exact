@@ -26,6 +26,7 @@ readings_ms = [2345, 2375, 2596, 2665, 2692]
 gate = true
 package = "exact-macos"
 paths = [
+  "app-library/fixtures/combined",
     "modules/packages/login-item/tests/notes",
     "modules/packages/notifications/swift/MacReminderTap.swift",
     "modules/packages/notifications/tests/rooms",
@@ -70,6 +71,7 @@ paths = [
     "apple/streams",
     "apple/tool/src/build/sounds.rs",
     "apple/transform/PanDirections.swift",
+    "apple/transport/HeaderSecrets.swift",
     "apple/transport/KeptProtection.swift",
     "apple/clipboard/ClipboardCommands.swift",
     "apple/controls/FieldGraphemes.swift",
@@ -164,7 +166,7 @@ paths = [
     "apple/src/mac_calls/save.rs",
     "apple/delivery/swift/ScriptCheck.swift",
     "apple/delivery/swift/StageCheck.swift",
-    "apple/tool/src/build/delivery.rs",
+    "apple/tool/src/build/delivery.rs", "apple/tool/src/build/delivery_record.rs",
     "delivery/tests/common/mod.rs",
     "apple/tool/src/build/images.rs",
     "apple/tool/src/build/images_tests.rs",

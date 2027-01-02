@@ -1,5 +1,5 @@
 //! Single-hop transport and bounded, concurrent reads for a request document.
-use super::{io, public, Answer, Instant, Read, Reply, Request, Resolve};
+use super::{io, public, Answer, Instant, Read, Refusal, Reply, Request, Resolve};
 use exact_core_engine::{Capability, CoreEngine, HttpOwner};
 use exact_engine_api::{FailureKind, Work};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -36,11 +36,8 @@ pub(super) struct Budget<'a> {
     limits: Limits,
     bytes: AtomicUsize,
     now: &'a (dyn Fn() -> Instant + Sync),
+    pub(super) start: Instant,
     end: Instant,
-}
-
-fn timeout() -> Answer {
-    Answer::error(504, "The request deadline expired")
 }
 
 impl<'a> Budget<'a> {
@@ -51,13 +48,18 @@ impl<'a> Budget<'a> {
             limits,
             now,
             bytes: AtomicUsize::new(limits.total_bytes),
+            start,
             end: start.checked_add(limits.render_timeout).unwrap_or(start),
         }
     }
 
-    pub(super) fn check(&self) -> Result<(), Answer> {
+    pub(super) fn check(&self, request: Option<&Request>) -> Result<(), Answer> {
         if (self.now)() >= self.end {
-            Err(timeout())
+            Err(Answer::gateway(
+                504,
+                "The request deadline expired",
+                request.map(Request::target),
+            ))
         } else {
             Ok(())
         }
@@ -69,17 +71,25 @@ impl<'a> Budget<'a> {
         work: &[Request],
         fetch: &(impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync),
     ) -> Result<Vec<Reply>, Answer> {
-        self.check()?;
-        self.limits.waves = self
-            .limits
-            .waves
-            .checked_sub(1)
-            .ok_or_else(|| Answer::error(502, "Read wave limit exceeded"))?;
+        self.check(None)?;
+        self.limits.waves = self.limits.waves.checked_sub(1).ok_or_else(|| {
+            Answer::gateway(
+                502,
+                "Read wave limit exceeded",
+                work.first().map(Request::target),
+            )
+        })?;
         self.limits.requests = self
             .limits
             .requests
             .checked_sub(work.len())
-            .ok_or_else(|| Answer::error(502, "Read request limit exceeded"))?;
+            .ok_or_else(|| {
+                Answer::gateway(
+                    502,
+                    "Read request limit exceeded",
+                    work.get(self.limits.requests).map(Request::target),
+                )
+            })?;
         for request in work {
             if let Request::Get(get) = request {
                 validate(engine, get)?;
@@ -137,20 +147,23 @@ impl<'a> Budget<'a> {
                 .map(|request| {
                     std::thread::Builder::new()
                         .spawn_scoped(scope, move || send(request))
-                        .map_err(|e| Answer::refused(e.to_string()))
+                        .map_err(|e| Answer::refused(Refusal::environment(e.to_string())))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             jobs.into_iter()
                 .map(|job| {
                     job.join()
-                        .map_err(|_| Answer::refused("The host stopped while it answered a read"))?
+                        .map_err(|_| {
+                            Refusal::environment("The host stopped while it answered a read")
+                        })
+                        .map_err(Answer::refused)?
                 })
                 .collect()
         })
     }
 
     fn expired(&self, request: &Request) -> Result<Reply, Answer> {
-        self.check()?;
+        self.check(Some(request))?;
         let error = io::Error::from(io::ErrorKind::TimedOut);
         Ok(match request {
             Request::Get(_) => failure(error),
@@ -187,7 +200,11 @@ impl<'a> Budget<'a> {
                     })
                     .is_err()
             {
-                return Err(Answer::error(502, "Upstream body byte limit exceeded"));
+                return Err(Answer::gateway(
+                    502,
+                    "Upstream body byte limit exceeded",
+                    Some(request.target()),
+                ));
             }
             body.extend_from_slice(&buffer[..count]);
         }
@@ -212,15 +229,16 @@ fn failure(error: io::Error) -> Reply {
 }
 
 fn validate(engine: &CoreEngine, request: &Work<Capability>) -> Result<(), Answer> {
+    let refused = |why: &str| Answer::refused(Refusal::resource(&request.target, why));
     let plan = engine.plan();
     let fetch = match engine.http_owner(&request.capability) {
         Some(HttpOwner::Resource(source)) => plan.fetch_named(source),
         _ => None,
     }
-    .ok_or_else(|| Answer::refused("Use a declared HTTP resource"))?;
-    let url = url::Url::parse(&request.url).map_err(|e| Answer::refused(e.to_string()))?;
+    .ok_or_else(|| refused("Use a declared HTTP resource"))?;
+    let url = url::Url::parse(&request.url).map_err(|e| refused(&e.to_string()))?;
     if request.method != "GET" || !request.body.is_empty() {
-        return Err(Answer::refused("Use a GET without a body"));
+        return Err(refused("Use a GET without a body"));
     }
     // The compiler normalizes host case and default ports. The path and
     // query must already be encoded exactly as the transport will send them.
@@ -242,7 +260,7 @@ fn validate(engine: &CoreEngine, request: &Work<Capability>) -> Result<(), Answe
                 || value.contains(['\r', '\n'])
         })
     {
-        return Err(Answer::refused(
+        return Err(refused(
             "Use the declared origin and an encoded GET destination",
         ));
     }

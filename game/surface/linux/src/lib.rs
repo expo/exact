@@ -9,6 +9,14 @@ pub mod ffi;
 mod game_text;
 #[cfg(all(feature = "games", target_os = "linux"))]
 pub mod games;
+#[cfg(all(feature = "models", target_os = "linux"))]
+mod models;
+#[cfg(all(feature = "sound", target_os = "linux"))]
+mod sound;
+// The Apple hosts keep a game's save by the same rules (LLP 1187.000 A14).
+#[cfg(all(feature = "games", target_os = "linux"))]
+#[path = "../../../../apple/world/src/store.rs"]
+mod store;
 #[cfg(target_os = "linux")]
 mod text;
 #[cfg(windows)]
@@ -181,6 +189,8 @@ impl Canvas {
             format!("surface {name:?} has no drawer. Name its Rust type under \"surfaces\", or its game under \"worlds\", in app.json.")
         })?;
         report.reason = "refused";
+        #[cfg(all(feature = "sound", target_os = "linux"))]
+        let lost = signal.clone();
         let wake = NoticeWake::with_signal(move || signal());
         let (mut drawer, adapter) = match &row.kind {
             Kind::Surface(make) => {
@@ -194,7 +204,14 @@ impl Canvas {
             #[cfg(all(feature = "games", target_os = "linux"))]
             Kind::Game(game) => {
                 let (adapter, granted) = games::adapter().inspect_err(|_| report.no_adapter())?;
-                let playing = games::Playing::open(row.name(), game, row.shaders, granted);
+                let playing = games::Playing::open(
+                    row.name(),
+                    game,
+                    row.shaders,
+                    granted,
+                    #[cfg(feature = "sound")]
+                    lost,
+                );
                 (Drawer::Game(Box::new(playing.map_err(why)?)), adapter)
             }
         };
@@ -227,6 +244,17 @@ impl Canvas {
     /// Passes the arguments that the `canvas` has now.
     pub fn args(&mut self, args: &[u8]) {
         self.link.set_args(args);
+    }
+
+    /// Names the folder where a game keeps its save, and continues the one that is there. Call it
+    /// before the first frame. A surface keeps none.
+    #[cfg(target_os = "linux")]
+    pub fn folder(&mut self, _folder: &std::path::Path) -> Result<(), String> {
+        #[cfg(feature = "games")]
+        if let Drawer::Game(game) = &mut self.drawer {
+            game.keep(_folder).map_err(why)?;
+        }
+        Ok(())
     }
 
     pub fn post(&mut self, at: u64, text: &str) -> Result<(), String> {
@@ -280,11 +308,16 @@ impl Canvas {
                 if std::mem::replace(&mut game.shown, shown) == shown {
                     return Ok(());
                 }
-                games::now()
+                game.now()
             }
         };
         let event = if shown { Event::Show } else { Event::Hide };
-        self.drawer.world().state(event, now).map_err(why)
+        self.drawer.world().state(event, now).map_err(why)?;
+        #[cfg(all(feature = "games", target_os = "linux"))]
+        if let (Drawer::Game(game), false) = (&mut self.drawer, shown) {
+            game.save();
+        }
+        Ok(())
     }
 
     /// Draws if anything asks for it. Without a new picture no pixel leaves the GPU.
@@ -317,6 +350,10 @@ impl Canvas {
             target: HostTime(began.saturating_add(period)),
             period,
         };
+        #[cfg(all(feature = "models", target_os = "linux"))]
+        if let Drawer::Game(game) = &mut self.drawer {
+            game.models.before_frame();
+        }
         let answer = self.drawer.world().frame(clock, &mut frame);
         let answer = answer.map_err(|failed| why(failed.why))?;
         // The host has read the picture before this one.
@@ -352,6 +389,23 @@ impl Canvas {
             Next::Sleep(at) => Again::At(at.0),
             Next::Frame => Again::Frame,
         };
+        #[cfg(all(feature = "sound", target_os = "linux"))]
+        let again = match &self.drawer {
+            Drawer::Game(game) => game.again(again, began),
+            Drawer::Surface(_) => again,
+        };
+        #[cfg(all(feature = "models", target_os = "linux"))]
+        let again = match &mut self.drawer {
+            Drawer::Game(game) => {
+                // The picture of the change has left the GPU.
+                game.models.after_frame();
+                match game.models.busy() && game.shown {
+                    true => Again::Frame,
+                    false => again,
+                }
+            }
+            Drawer::Surface(_) => again,
+        };
         Ok((answer.picture.map(|_| self.pixels.as_slice()), again))
     }
 
@@ -373,6 +427,30 @@ impl Canvas {
             }
         }
         Ok(())
+    }
+
+    /// Names the place (6) that the next model goes to, fills it with `bytes` (7) or empties it (8).
+    #[cfg(all(feature = "models", target_os = "linux"))]
+    pub fn model(&mut self, request: u64, kind: u8, bytes: &[u8]) -> Result<(), String> {
+        if let Drawer::Game(game) = &mut self.drawer {
+            match kind {
+                6 => game
+                    .models
+                    .name(std::str::from_utf8(bytes).map_err(|e| e.to_string())?),
+                7 => game.models.change(request, Some(bytes)),
+                _ => game.models.change(request, None),
+            }
+        }
+        Ok(())
+    }
+
+    /// The oldest answer to a change of a model.
+    #[cfg(all(feature = "models", target_os = "linux"))]
+    pub fn take_model(&mut self) -> Option<String> {
+        match &mut self.drawer {
+            Drawer::Game(game) => game.models.take(),
+            Drawer::Surface(_) => None,
+        }
     }
 
     /// The newest record, if nobody took it.

@@ -602,6 +602,84 @@ impl<
         self.mutations[index] = row;
     }
 
+    /// Remove every old writer before settlement can release a queue head. The normal
+    /// failure path publishes status, keys and refreshes together on the next turn.
+    #[cfg(exact_fenced_sends)]
+    pub(super) fn withdraw_sends(
+        &mut self,
+        plan: &Plan,
+        door: &mut exact_core::door::CompletionDoor,
+    ) -> Vec<usize> {
+        let mut handlers = Vec::new();
+        let mut sends = Vec::new();
+        for (index, row) in self.mutations.iter_mut().enumerate() {
+            if row.follow {
+                let count = row.completions.0.first().map_or(0, VecDeque::len);
+                handlers.extend(core::iter::repeat_n(index, count.max(1)));
+            }
+            if row.active.is_empty() && row.waiting.is_empty() {
+                continue;
+            }
+            for (cap, id) in row.active.drain(..) {
+                let (_, target) = self.live.remove(&cap.ticket).expect("active send");
+                let _ = door.cancel(cap.record);
+                self.retired.insert(cap.ticket);
+                self.cancelled.push(cap.ticket);
+                self.events.cancelled.push(cap.ticket);
+                let sent = !self.http.iter().any(|work| work.capability == cap);
+                sends.push((id.seq, target, sent));
+            }
+            for pending in row.waiting.drain(..) {
+                let target = Target::Mutation {
+                    index,
+                    source: pending.source,
+                    fetch: pending.fetch,
+                };
+                sends.push((pending.id.seq, target, false));
+            }
+            if matches!(row.armed, Some((_, Due::Queue(_)))) {
+                row.armed = None;
+                self.due.set(index, None);
+            }
+            row.deferred = false;
+        }
+        self.http
+            .retain(|w| self.live.contains_key(&w.capability.ticket));
+        self.issued
+            .retain(|w| self.live.contains_key(&w.capability.ticket));
+        if sends.is_empty() {
+            // Nothing can overtake the armed handlers. They keep their own turns.
+            return Vec::new();
+        }
+        sends.sort_unstable_by_key(|s| s.0);
+        for (seq, target, sent) in sends {
+            let Target::Mutation {
+                index,
+                source,
+                fetch,
+            } = target
+            else {
+                unreachable!()
+            };
+            let failure = if plan.str(source) == exact_plan::SHARE_SEND {
+                Failure::retired()
+            } else {
+                if seq != DETACHED && plan.failure_action(self.declaration(index)).is_some() {
+                    handlers.push(index);
+                }
+                let code = match fetch {
+                    None => "error",
+                    Some(i) if plan.str(plan.fetches[i].method) == "socket" => "error",
+                    Some(_) if sent => "unknown",
+                    Some(_) => "offline",
+                };
+                Failure::new(code, "Login changed", "")
+            };
+            self.pending_failures.push((target, seq, failure));
+        }
+        handlers
+    }
+
     pub fn mutations(
         &self,
         plan: &Plan,
@@ -651,7 +729,8 @@ impl<
                 .waiting
                 .pop_front()
                 .ok_or(CoreFault::InvalidPlan)?;
-            result.start(self, plan, index, candidate, Rc::unwrap_or_clone(next))?;
+            let pending = Rc::unwrap_or_clone(next);
+            result.start(self, plan, index, candidate, pending, false)?;
         }
         for Send {
             index,
@@ -772,7 +851,7 @@ impl<
                 _ => {}
             }
             result.adjust_refreshes(self, plan, index, delta, None)?;
-            result.start(self, plan, index, candidate, pending)?;
+            result.start(self, plan, index, candidate, pending, synthetic)?;
         }
         // The server may have taken a send that was in flight before this turn, so its
         // cancellation refreshes. A send of this turn never left and only stops counting.
@@ -882,12 +961,16 @@ impl<const F: usize> MutationChanges<F> {
         index: usize,
         candidate: &mut Mutation<F>,
         pending: Pending,
+        kept_reply: bool,
     ) -> Result<(), CoreFault> {
         let cause = match &pending.work {
             Ok(_) => {
-                // A send that starts clears the failure an earlier one left.
                 if OWNERS == 0 || pending.id.seq != DETACHED {
-                    candidate.failure = None;
+                    // A kept send cleared its failure when it created the operation.
+                    // Reserving its reply can come after a different write was refused.
+                    if !kept_reply {
+                        candidate.failure = None;
+                    }
                     *self.opening.entry(index).or_default() += 1;
                 }
                 self.opens.push((index, pending));

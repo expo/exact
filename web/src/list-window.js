@@ -35,7 +35,7 @@ function windowRows(node,row){
       }
       queue();
     };
-    state={rail,node,port,pitch,/*widgets{*/widget:row.windowWidget,/*}else{*//*}widgets*//*sections{*/sectionInset:row.sectionInset||0,/*section-gaps{*/sectionGap:row.sectionGap,sectionBare:row.sectionBare,/*section-headers{*/sectionHeader:row.sectionHeader,/*}else{*//*}section-headers*//*}else{*//*}section-gaps*//*}else{*//*}sections*/slots:/*staged{*/node._bakedSlots||/*}else{*//*}staged*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*either-items{*/patchItems:row.windowPatch,/*}else{*//*}either-items*//*either-images{*/fetches:row.windowImages,/*}else{*//*}either-images*//*either-rows{*/imageRows:row.windowImageRows,/*}else{*//*}either-rows*//*exact{*/exact:row.windowShare||row.windowSnap!==undefined/*loose{*/&&!row.windowLoose/*}else{*//*}loose*/,share:row.windowShare,leant:0,/*}else{*//*}exact*//*snaps{*/snap:row.windowSnap,marks:row.windowSnap!==undefined&&document.createElement('div'),/*}else{*//*}snaps*//*recycle{*//*either-recycle{*/recycle:row.windowRecycle,/*}else{*//*}either-recycle*/pool:[],/*}else{*//*}recycle*//*padded{*/padded:row.windowPadded,/*}else{*//*}padded*/
+    state={rail,node,port,pitch,/*height-field{*/heightField:row.windowHeightField,/*}else{*//*}height-field*//*widgets{*/widget:row.windowWidget,/*}else{*//*}widgets*//*sections{*/sectionInset:row.sectionInset||0,/*section-gaps{*/sectionGap:row.sectionGap,sectionBare:row.sectionBare,/*section-headers{*/sectionHeader:row.sectionHeader,/*}else{*//*}section-headers*//*}else{*//*}section-gaps*//*}else{*//*}sections*/slots:/*staged{*/node._bakedSlots||/*}else{*//*}staged*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*either-items{*/patchItems:row.windowPatch,/*}else{*//*}either-items*//*either-images{*/fetches:row.windowImages,/*}else{*//*}either-images*//*either-rows{*/imageRows:row.windowImageRows,/*}else{*//*}either-rows*//*exact{*/exact:row.windowShare||row.windowSnap!==undefined/*loose{*/&&!row.windowLoose/*}else{*//*}loose*/,share:row.windowShare,leant:0,/*}else{*//*}exact*//*snaps{*/snap:row.windowSnap,marks:row.windowSnap!==undefined&&document.createElement('div'),/*}else{*//*}snaps*//*recycle{*//*either-recycle{*/recycle:row.windowRecycle,/*}else{*//*}either-recycle*/pool:[],/*}else{*//*}recycle*//*padded{*/padded:row.windowPadded,/*}else{*//*}padded*/
       /*proven{*/offsetAt:i=>i*pitch,rowAt:y=>Math.max(0,Math.floor(y/pitch)),/*}else{*//*}proven*//*scroll{*/scrollRecord:row.windowScroll,/*}else{*//*}scroll*//*holds-end{*/hold:row.windowHold,stays:row.windowHold&1,seenAt:0,/*}else{*//*}holds-end*//*either-margin{*/edgeMargin:row.windowMargin,/*}else{*//*}either-margin*/
       close(){/*window-kept{*//*either-extent{*/if(state.heights)/*}else{*//*}either-extent*/for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key)/*section-gaps{*/,state.heights.lacks?.delete(key)/*}else{*//*}section-gaps*/;/*row-content{*/
         // A row can lose its height before its key leaves the list.
@@ -96,17 +96,39 @@ function windowRows(node,row){
     if(state.widget==='grid'&&!Object.hasOwn(row.attrs,'aria-rowcount')&&node.getAttribute('aria-rowcount')!==String(rows.length))
       node.setAttribute('aria-rowcount',rows.length);
   }
-  /*}else{*//*}widgets*//*resize-pitch{*/state.nextPitch=pitch;if(state.next===rows&&pitch!==state.pitch)state.queue();/*}else{*//*}resize-pitch*//*keep{*/if(row.windowKeep)windowKeep(state,rows,row.windowKeep);/*}else{*//*}keep*//*covered{*/if(state.covered)state.queue();/*}else{*//*}covered*/if(state.next===rows)return;/*snaps{*/
+  /*}else{*//*}widgets*//*resize-pitch{*/state.nextPitch=pitch;
+  /*across{*/// A strip reads its gap from the new style when placing its items.
+  /*}else{*//*}across*/if(state.next===rows&&(pitch!==state.pitch/*across{*/||state.across/*}else{*//*}across*/))state.queue();
+  /*}else{*//*}resize-pitch*//*keep{*/if(row.windowKeep)windowKeep(state,rows,row.windowKeep);/*}else{*//*}keep*//*covered{*/if(state.covered)state.queue();/*}else{*//*}covered*/if(state.next===rows)return;/*snaps{*/
   // The browser follows the item it stopped at, so read the offset before that item moves.
   if(state.marks)state.was??=state.port.scrollTop;/*}else{*//*}snaps*/
-  const before=state.next||[],keys=state.keys,changed=[];
-  /*discovers{*/if(!(rows._same&&before._same===rows._same)){/*}else{*//*}discovers*/for(let i=/*pages{*/rows._publish?.(before)??/*}else{*//*}pages*/0;i<rows.length;i++){
+  const before=state.next||[],changed=[];
+  let keys=state.keys;
+  /*discovers{*/if(!(rows._same&&before._same===rows._same)){/*}else{*//*}discovers*//*lazy{*/
+  const direct=rows._same?.index,prior=before._same?.index;
+  if(direct){
+    // An empty list with no saved layout has no measured positions to move.
+    if(before.length||state.rows?.length||state.reuse||state.indexed?.length||state.heights?.size){
+      const numeric=prior?.head===direct.head;
+      for(let i=0;i<Math.max(rows.length,before.length);i++){
+        if(numeric?prior.idAt(i)!==direct.idAt(i):before[i]?.key!==rows[i]?.key)changed.push(i);
+      }
+    }
+    /*work{*/node.windowRowWork.discovered+=rows.length;/*}else{*//*}work*/
+    keys=state.keys=direct;
+  }else{
+  /*}else{*//*}lazy*/for(let i=/*pages{*/rows._publish?.(before)??/*}else{*//*}pages*/0;i<rows.length;i++){
     /*work{*/node.windowRowWork.discovered++;/*}else{*//*}work*/
     if(keys.get(rows[i].key)!==i)changed.push(i);
   }
   for(let i=rows.length;i<before.length;i++)changed.push(i);
-  for(const i of changed)if(i<before.length)keys.delete(before[i].key);
-  for(const i of changed)if(i<rows.length)keys.set(rows[i].key,i);/*discovers{*/}/*}else{*//*}discovers*/
+  /*lazy{*/if(prior){
+    // Switching to general keys also needs entries for the positions that stayed put.
+    keys=state.keys=new Map();
+    for(let i=0;i<rows.length;i++)keys.set(rows[i].key,i);
+  }else{
+  /*}else{*//*}lazy*/for(const i of changed)if(i<before.length)keys.delete(before[i].key);
+  for(const i of changed)if(i<rows.length)keys.set(rows[i].key,i);/*lazy{*/}}/*}else{*//*}lazy*//*discovers{*/}/*}else{*//*}discovers*/
   state.next=rows;
   /*end{*/const len=rows.length;if(!len||keys.get(before.at(-1)?.key)<len-(len<=before.length))state.arm=true;/*}else{*//*}end*//*measured{*/state.markKeys/*either-extent{*/?./*}else{*//*}either-extent*/(changed);/*}else{*//*}measured*//*window-kept{*/if(state.reuse){state.reuse=0;state.revise(rows);}/*}else{*//*}window-kept*/
   state.shorter||=rows.length<before.length;

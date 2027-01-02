@@ -353,12 +353,6 @@ impl PreparedRef<'_> {
         properties.map_or(LayoutUnit::ZERO, |it| it.line_room)
     }
 
-    fn preserved_newline(self, end: usize) -> bool {
-        end > 0
-            && self.flow.cells[end - 1].ch() == '\n'
-            && !whitespace::collapses(self.styles[self.flow.style(end - 1)].white_space)
-    }
-
     fn trims_ink(self, i: usize, end: usize) -> bool {
         let cell = self.flow.cells[i];
         if cell.is_forced_break()
@@ -912,7 +906,7 @@ impl Measure {
         let mut fit_end = p.trim_end_at(end).max(self.start).min(end);
         if p.filter == BreakFilter::Layout
             && fit_end + 1 < end
-            && (p.hangs_at(end - 1) || p.preserved_newline(end))
+            && (p.hangs_at(end - 1) || p.wrapping_newline(end))
         {
             fit_end = p.measured_end(fit_end, end);
         }
@@ -929,8 +923,7 @@ impl Measure {
         {
             fit_end = end - 1;
         }
-        // Fit the separator before a preserved newline, even if paint trims it.
-        if !soft && !p.preserved_newline(end) || end + 1 == cells.len() && cells[end].is_place() {
+        if !soft && !p.wrapping_newline(end) || end + 1 == cells.len() && cells[end].is_place() {
             fit_end = p.before_ending_places(self.start, fit_end);
         }
         self.advance_tabs(p, fit_end, budget)?;
@@ -977,6 +970,7 @@ pub struct LineJob {
     pub continuation: bool,
     break_cursor: usize,
     filtering_band: bool,
+    stays: Option<usize>,
     /// Regular choices first, then emergency choices, as in `Scan::seen`.
     choices: [Vec<BreakPoint>; 2],
     paint_scratch: paint::PaintScratch,
@@ -1246,6 +1240,7 @@ impl LineJob {
         self.start = end;
         self.block = self.block.add(height);
         self.continuation = true;
+        self.stays = None;
     }
 
     fn scan_line(
@@ -1257,6 +1252,7 @@ impl LineJob {
         if self.render.is_some() {
             return Poll::Ready(());
         }
+        let (start, mut leading) = (self.start, None);
         while self.scan.is_none() {
             if !budget.charge(1) {
                 return Poll::Pending;
@@ -1283,9 +1279,13 @@ impl LineJob {
             };
             let mut segment = (LayoutUnit::ZERO, p.settings.width);
             if let Some(bands) = bands {
-                // A float band needs the first accepted break before it
-                // can choose a width. Resume past each rejected opportunity.
-                let Some(first_b) = p.filter_break(p.breaks[next], p.filter) else {
+                // A float band needs the first accepted break before it can choose a width.
+                // A break inside the line's removed leading spaces ends no line. Resume
+                // past each rejected opportunity.
+                let Some(first_b) = p.filter_break(p.breaks[next], p.filter).filter(|b| {
+                    b.kind != BreakKind::Soft
+                        || p.flow.index(b.byte()) > *leading.get_or_insert_with(|| p.leading(start))
+                }) else {
                     self.break_cursor = next + 1;
                     self.filtering_band = true;
                     continue;
@@ -1296,7 +1296,7 @@ impl LineJob {
                 self.probe_height = h;
                 let available = bands(self.block, self.block.add(h));
                 let end = p.flow.index(first_b.byte());
-                if let Some(b) = available.iter().copied().find(|&(left, right)| {
+                let holds = |(left, right): (LayoutUnit, LayoutUnit), end| {
                     let width = right.to_f64() - left.to_f64();
                     width >= p.settings.width.to_f64()
                         || fits(
@@ -1306,8 +1306,12 @@ impl LineJob {
                                 + indent,
                             width,
                         )
-                }) {
+                };
+                let beside = |gap: &&_| self.stays.is_some_and(|float| holds(**gap, float));
+                if let Some(b) = available.iter().copied().find(|&gap| holds(gap, end)) {
                     segment = b
+                } else if let Some(&first) = available.first().filter(beside) {
+                    segment = first
                 } else {
                     // Empty inline positions can stand beside the exclusion
                     // even when the first word must move below it.
@@ -1346,6 +1350,7 @@ impl LineJob {
                         return Poll::Ready(());
                     }
                     self.block = self.block.add(h);
+                    self.stays = None;
                     self.break_cursor = next;
                     self.filtering_band = true;
                     continue;

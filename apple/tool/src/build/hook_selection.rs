@@ -114,7 +114,9 @@ impl SwiftHooks {
         self.recycled_glass_groups = self.ordered_materials
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
-        self.popover_toggle = reloadable || selection::popover_toggle(plan);
+        let (panels, menus) = selection::popover_toggles(plan);
+        self.popover_toggle = reloadable || panels;
+        self.menu_toggle = reloadable || menus;
         self.alert_default = reloadable || selection::alert_default(plan);
         self.shortcut_only = reloadable
             || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut");
@@ -192,14 +194,18 @@ impl SwiftHooks {
         simulator_checks: bool,
         sources: &mut Vec<PathBuf>,
     ) {
-        sources.swift(
-            app == "notebook-scenes"
-                && simulator_checks
-                && self.local_collection
-                && self.account_windows
-                && self.test_identifiers,
-            "tool/tests/origin/Scenes",
-        );
+        if simulator_checks
+            && self.local_collection
+            && self.account_windows
+            && self.test_identifiers
+        {
+            let fixture = match app {
+                "notebook-scenes" => "Scenes",
+                "compiled-stream-scenes" | "module-stream-scenes" => "StreamScenes",
+                _ => return,
+            };
+            sources.group("tool/tests/origin", &["SceneDriver", fixture]);
+        }
     }
 
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
@@ -254,7 +260,7 @@ impl SwiftHooks {
         if self.resident {
             sources.group(
                 "development",
-                &["Input", "Listener", "LiveReload", "FrameSpan"],
+                &["Input", "Listener", "LiveReload", "LiveServer", "FrameSpan"],
             );
         }
         sources.swift(self.tabs_acceptance, "development/Input");
@@ -360,6 +366,7 @@ impl SwiftHooks {
             sources.group("swift", &["BarMenu", "BarSelection"]);
         }
         sources.swift(menus, "swift/ButtonMenu");
+        sources.swift(menus && self.menu_toggle, "controls/MenuToggle");
         sources.swift(menus && contexts, "swift/LinkMenu");
         swift_sources! { out;
             chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) {\n  BarPop.settle(host, accepted)\n  refreshBarMenus(host)\n}\n"];

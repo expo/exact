@@ -4,6 +4,7 @@ use super::*;
 
 mod checks;
 mod origins;
+mod written_rows;
 
 use crate::button_spinner::is_progress;
 use crate::class::omitted_style_rows;
@@ -11,10 +12,11 @@ use crate::state_looks::StateLooks;
 use origins::WrittenRows;
 
 /// [`ElementStep::rows`] of a grouped list: its sections stand between it and its rows.
-const GROUPED: u8 = 3;
+pub(super) const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
+    pub(super) first_child: usize,
     pub(super) radio_group: bool,
     /// The rows that its children take where they have none: a group's control size, or how the
     /// caption of a button that Exact draws fits.
@@ -36,26 +38,6 @@ pub(super) struct ElementStep<'n> {
 }
 
 impl Lowerer<'_> {
-    pub(super) fn swiped_rows(
-        &self,
-        children: &[Node],
-        cells: bool,
-        cards: impl FnOnce() -> bool,
-    ) -> Option<Vec<Node>> {
-        if !children.iter().any(swipe_rows::says) {
-            None
-        } else if cells {
-            Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
-        } else if cards() {
-            let class =
-                |attrs: &[Attr], fixed: &[_]| Some(self.class_rows_over(attrs, fixed).ok()??.1);
-            let card = |node: &Node| swipe_rows::card(node, &class);
-            Some(swipe_rows::in_swipes(children, &card))
-        } else {
-            None
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(super) fn prepare_element<'n>(
@@ -651,18 +633,7 @@ impl Lowerer<'_> {
                 let reorder = self.reorder_sections(expanded, children, scope)?;
                 let given = reorder.as_deref().unwrap_or(children);
                 listed = grouped::list_rows(list, *span, cover, expanded, given);
-                sections = Some(grouped::sections(
-                    list,
-                    given,
-                    grouped::ClassRows {
-                        inspect: self.sites.is_some(),
-                        rows: &|a| self.class_rows(a),
-                        without_inherited: &|a| self.without_inherited(a),
-                        cx: Some(&self.cx),
-                        follow: grouped::Follow::Never,
-                    },
-                    &self.declaration_arms,
-                )?);
+                sections = Some(self.sections_in(list, given)?);
                 (
                     listed.as_slice(),
                     sections.as_deref().expect("sections just set"),
@@ -753,7 +724,14 @@ impl Lowerer<'_> {
         let expanded = spaced.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
-        let grouped_page = self.nav_place.grouped_page(tag, expanded, children, *span);
+        let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
+        let components = (
+            &self.file.components[..],
+            &style as &dyn Fn(&str) -> _,
+            &self.scrolling,
+        );
+        let page = &self.nav_place;
+        let grouped_page = page.grouped_page(tag, expanded, children, components, *span);
         let expanded = grouped_page.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.009 D3 — and a sheet is never transparent.
         let sheet_page = self.nav_place.sheet_page(expanded, *span);
@@ -1260,10 +1238,6 @@ impl Lowerer<'_> {
             &mut origins,
             self.authored_choices.is_some(),
         );
-        let handler_refs: Vec<(EventKind, exact_plan::ActionsId, &[Code])> = handlers
-            .iter()
-            .map(|(e, a, c)| (*e, *a, c.as_slice()))
-            .collect();
         self.check_holds_children(tag, &t, children)?;
         if t.node_type.is_text_leaf() {
             text_children::check(
@@ -1299,8 +1273,22 @@ impl Lowerer<'_> {
         } else {
             None
         };
+        let container = self.text_container(
+            (tag, t.node_type),
+            run,
+            expanded,
+            &mut bindings,
+            &mut origins,
+            (scope, locals),
+        )?;
+        let has_words = container.as_ref().is_some_and(|c| c.words.is_some());
+        let (word_handlers, handler_refs): (Vec<_>, Vec<_>) = handlers
+            .iter()
+            .map(|(e, a, c)| (*e, *a, c.as_slice()))
+            .partition(|(e, _, _)| has_words && text_children::observes_words(*e));
+        let items = container.as_ref().is_some_and(|c| c.items);
         let id = self.b.node(
-            t.node_type as u8,
+            container.as_ref().map_or(t.node_type, |c| c.kind) as u8,
             parent,
             arm,
             order,
@@ -1375,9 +1363,30 @@ impl Lowerer<'_> {
                 sites.required_segments.push((id.0, at));
             }
             sites.nodes.push(site);
+        }
+        let child = container.and_then(|c| c.words).map(|w| {
+            self.word_node(
+                id,
+                arm,
+                w,
+                &word_handlers,
+                attrs,
+                *span,
+                *instance,
+                &competing,
+            )
+        });
+        if let Some(sites) = &mut self.sites {
             for (row, choice) in row_choices {
+                let owner = child
+                    .filter(|_| {
+                        !bindings
+                            .iter()
+                            .any(|b| b.kind == BindingKind::Style && b.id == row)
+                    })
+                    .unwrap_or(id);
                 sites.pending.push(crate::selection::Pending {
-                    key: ((id.0 as u64) << 32) | row as u64,
+                    key: (u64::from(owner.0) << 32) | row as u64,
                     choice,
                     scope: scope.clone(),
                     locals,
@@ -1422,12 +1431,13 @@ impl Lowerer<'_> {
         let radio_group = self.radio_picker(expanded, &children, control_size.as_deref());
         carried.extend(control_size.map(|size| *size));
         Ok(ElementStep {
-            id,
+            id: if items { id } else { child.unwrap_or(id) },
+            first_child: usize::from(items && child.is_some()),
             radio_group,
             carried,
             group,
             children,
-            tag,
+            tag: if items { "view" } else { tag },
             enters: tag == "svg",
             positioned: parent_tag.is_none()
                 || expanded

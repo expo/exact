@@ -1324,7 +1324,7 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
 iOS alarms, scenes, watch-pulse
 watchOS watch-workout
-iOS/Android face-tracking, gallery
+iOS/Android face-tracking, gallery, image-cache
 Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
@@ -1451,7 +1451,7 @@ Its result, when it passes:
 ```text
 exact check: Check Contract and hosts.
 
-Usage: exact check [host] [path] [--variant <string>] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
+Usage: exact check [host] [path] [--variant <string>] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--progress] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
 
 Preview with --strict. Check buffers with --stdin --stdin-as.
 
@@ -1466,6 +1466,7 @@ Optional arguments:
   --stdin-as <string>  Virtual path for relative imports.
 Flags:
   --release             Check release providers, streams and packaging. Compile app.ts for release.
+  --progress            Write compiler progress and provisional web findings to stderr.
   --unsigned            Unsigned device build.
   --stdin               Contract on stdin.
   --overlays-stdin      Web buffers as JSON on stdin.
@@ -5699,13 +5700,17 @@ Its result, when it passes:
         "path": {
           "type": "string"
         },
+        "places": {
+          "type": "string"
+        },
         "sha256": {
           "type": "string"
         }
       },
       "required": [
         "path",
-        "sha256"
+        "sha256",
+        "places"
       ],
       "type": "object"
     },
@@ -6268,6 +6273,27 @@ Its result, when it passes:
     },
     "fleet_sha256": {
       "type": "string"
+    },
+    "ios_compiled": {
+      "description": "An older record cannot establish which functions the installed library supplies.",
+      "properties": {
+        "routes": {
+          "description": "Routes whose compiled functions the record cannot confirm.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
     },
     "ios_expressions": {
       "properties": {

@@ -191,6 +191,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-pointer`](#record-clicks-in-other-apps) | Standalone macOS, Windows | `device.global-pointer` | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
+| [`image-cache`](#clear-the-pictures-kept-on-disk) | iOS, Android | None | None |
 | [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
@@ -350,7 +351,8 @@ call fails or the user declines.
   image decodes at thumbnail size. This can miss damage elsewhere in the file.
   The result is `"saved"` after publication, `"refused"` if the system denies
   access or `"failed"` if the image cannot be read or written. The module
-  never asks to read the library.
+  never asks to read the library. The call needs no press, so a Save button
+  can download the picture first and call `saveImage` when the file is written.
 - `findContacts(query="Lin")` returns up to 50 matching `AddressEntry`
   values with an identifier, name, first phone number and first email.
   An absent phone number or address is an empty string.
@@ -2784,6 +2786,35 @@ queue item and reopening the app. Verify that both items and the saved
 photo survive before retiring the old files. A reinstall that removes
 the old sandbox needs an export or backup.
 
+## Clear the pictures kept on disk
+
+On iOS and Android, Exact saves pictures on disk for the next launch.
+To offer a button that clears the picture cache for all accounts, run
+`exact module install image-cache`:
+
+```text
+use clearImageCache from "local/image-cache"
+component App:
+  mutation freed as shape number
+  action clear:
+    send freed = clearImageCache()
+  view:
+    column:
+      button "Clear image cache" press=clear
+      match freed:
+        Ok(bytes):
+          text `Freed ${(bytes / 1000000).toFixed(1)} MB`
+        _:
+          box
+```
+
+The answer is the size of the removed files in bytes. Clearing the cache
+leaves pictures on the screen and downloads in progress alone. Android also
+keeps the list of picture addresses it checks at launch. The web has no
+such call, because a page cannot clear the browser's cache. In an app that also
+builds for the web, put the button in a component that only phones show, under
+`if page.platform == "ios":` and `"android"`.
+
 ## Edit documents in place on Android
 
 Run `exact module install documents` and add `"storage.documents"` to
@@ -4699,10 +4730,10 @@ component App:
 
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
-Contract cannot hold. On macOS you can use a device collection alongside the
-stream. On iOS use an app without collections. Apple account collections
+Contract cannot hold. On Android, iOS and macOS you can use a device collection alongside
+the stream. On iOS omit `dataActor` in that case. Apple account collections
 cannot read module streams in `app.ts`.
-On Android use an app without `dataActor`.
+On Android, [a session client and a page](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise) can each open a reader. A successful `exactSignOut` closes the client’s readers in that window.
 
 Declare the packets in `modules/link/module.contract` and put the Rust provider
 in `modules/link/rust/lib.rs`. List `"local/link"` in `packages` in `app.json`.
@@ -4866,7 +4897,7 @@ The function goes on after the page has the value. When it returns, the resource
 keeps the last one. It fails if it throws, or returns before the first `yield`.
 When the resource closes or its arguments change, its streams close too.
 
-In a macOS app with or without a device collection or an iOS development app without collections, the
+In an Android or macOS app with or without a device collection, or an iOS app without collections, the
 reader can share TypeScript state with other calls. For the example above,
 add `dataActor` to `app.json` and list the functions that share the state.
 
@@ -4884,8 +4915,10 @@ Start the loop before the first `await`, as `received` does, and the
 subscription ends as soon as its reader closes. Any call in the shared state
 can have opened a later one, so while another call waits or reads on, it can
 stay open until the next value after its reader closes.
-On sign-out, reset navigation to discard the shared state and close all its
-subscriptions. Closing the window also ends the session.
+On iOS and macOS, a change of host login closes the client’s subscriptions
+in every window. On Android, a successful `exactSignOut` closes them in
+the window that signed out. If your app manages its own login, reset
+navigation on sign-out in each window. Closing a window ends its session.
 
 On the web, Exact aborts the module read before it calls `return()` on the iterator.
 Use `finally` for cleanup in `app.ts`. If the generator awaits something else,

@@ -245,10 +245,10 @@ action follow(url: string):
 
 On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` only if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Each window keeps its own actor under the shared login. Keep private records in the account collection.
 
-In a Mac app with a local collection, a [compiled stream](rust.md#stream-values-to-a-screen) can update a transcript beside the room list. Declare the resource in the component that shows the room.
+In a standalone iOS or macOS app with a local or account collection, a [compiled stream](rust.md#stream-values-to-a-screen) can update a transcript beside the room list. In an account app, use the [sign-in state](sign-in.md#keep-records-per-account) to start reading when the person signs in. In a local app, omit `when signedIn`.
 
 ```text
-resource caption = transcript("general") as shape string else empty()
+resource caption = transcript("general") when signedIn as shape string else empty()
 ```
 
 In `app.rs`, send partial captions as they arrive. Each window shows the latest caption on its next frame. This example sends two captions and keeps the stream open for the next one.
@@ -258,7 +258,7 @@ use exact_app::{Error, Stream};
 
 #[derive(Default)]
 struct Rooms {
-    feed: std::sync::Mutex<Option<Stream<String>>>,
+    feeds: std::sync::Mutex<Vec<Stream<String>>>,
 }
 
 exact_app::export!(Rooms: transcript);
@@ -267,7 +267,9 @@ impl Rooms {
     async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
         out.send(format!("{room}-draft")).await?;
         out.send(format!("{room}-done")).await?;
-        *self.feed.lock().unwrap() = Some(out);
+        let mut feeds = self.feeds.lock().unwrap();
+        feeds.retain(|feed| !feed.is_closed());
+        feeds.push(out);
         Ok(())
     }
 }
@@ -277,11 +279,15 @@ Use `EveryStream<T>` if the reader needs every update in order. The [Mac collect
 
 In an iOS or Mac account app, export compiled sources and call them from Contract instead of importing `exact:app` or `exact:table` in `app.ts`. On macOS, the check and build refuse either import. On iOS, `exact check ios` accepts them, but calls through `app.ts` fail in the built app.
 
-A Mac account collection can call a compiled source that returns one value, even when another source in the same library streams. If `transcript` opens a stream, the host cancels it before showing a sample. The resource fails once at run time with this message.
+The same library can also answer a request once. For example, to request a caption only while the draft has text, export a compiled `caption` function that returns a string and bind it in the room view.
 
-> Streams of compiled code do not reach an account collection yet. Return one value from `transcript` or stream from a TypeScript dataActor.
+```text
+resource preview = caption(draftText) when draftText != "" as shape string else empty()
+```
 
-For a live feed in an account collection, return an async iterator from the window’s [TypeScript actor](typescript.md#share-typescript-state-across-calls).
+If you clear the draft or close the window before the host starts the call, the library never receives it. If the call is already running, the host cancels it on its next pass. Another window can keep waiting for its own caption.
+
+Each call has its own sender. Closing a window closes its senders. Refreshing the access token keeps them open. Signing out or switching logins closes them in every window and discards any pending captions.
 
 For a chat app on the web and Mac, keep the selected room in the root and [choose the list by platform](contract.md#use-another-file-on-one-platform). Put the shared view in `app.contract`.
 
@@ -324,17 +330,17 @@ export async function statusCode(): Promise<number> {
 }
 ```
 
-The actor gives the request five seconds, including redirects. If time runs out, the promise rejects with `kind` set to `"Timeout"`. The local collection cannot fill a Contract `{secret:chat.session}` header. On the web, use an [`auth.web` cookie session](sign-in.md#sign-in-on-the-web) and let the same-origin backend add the bearer.
+The actor gives the request five seconds, including redirects. If time runs out, the promise rejects with `kind` set to `"Timeout"`. For a [Contract request](sign-in.md#send-the-token-with-a-request) beside a local Mac collection, reserve a separate Keychain name for the header. A name in a header is unavailable to `exact:secrets`. On the web, use an [`auth.web` cookie session](sign-in.md#sign-in-on-the-web) and let the same-origin backend add the bearer.
 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |
-| Authenticated requests | A static site can use a [public OAuth client](sign-in.md#sign-in-from-a-static-site). For a cookie session, set [`auth.web.origin`](sign-in.md#sign-in-on-the-web) to a separate account server. The iOS and macOS account builds can fill a `{secret:name}` header from the data protection Keychain. On an iPad and on macOS, the windows of an account app [share the sign-in](windows.md#share-an-account-between-windows). macOS sign-in is unverified for distribution. Besides streams, a Linux account app can only `GET` one address at the issuer. After sign-in, [Android](sign-in.md#sign-in-on-android) can send a bearer header to the HTTPS origin of `auth.resource`. If the provider issues a refresh token, Android renews an expired access token and can restore the sign-in after the app restarts. Without one, the person must sign in again after the access token expires or the activity is recreated. For two APIs, see [paired Apple clients](sign-in.md#sign-in-to-two-apis-on-apple-hosts) or [browser PKCE](sign-in.md#sign-in-from-a-static-site). |
-| A live feed | The web, iOS, macOS, Android, Linux and Windows support [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream), [NDJSON](../../@main/web/DATA.md#read-a-json-value-from-each-line) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can send JSON messages. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. On the web, on Linux, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a [session actor](typescript.md#share-typescript-state-across-calls) in `app.ts` can open a `WebSocket` of its own. iOS release builds and Windows refuse session actors, and a session actor on Android cannot open a `WebSocket`, so use a declared WebSocket stream there. |
+| Authenticated requests | A static site can use a [public OAuth client](sign-in.md#sign-in-from-a-static-site). For a cookie session, set [`auth.web.origin`](sign-in.md#sign-in-on-the-web) to a separate account server. The iOS and macOS account builds and a [local Mac collection](sign-in.md#send-the-token-with-a-request) can fill a `{secret:name}` header from the data protection Keychain. Local iOS collections lack the HTTP carrier. On an iPad and on macOS, the windows of an account app [share the sign-in](windows.md#share-an-account-between-windows). macOS sign-in is unverified for distribution. Besides streams, a Linux account app can only `GET` one address at the issuer. After sign-in, [Android](sign-in.md#sign-in-on-android) can send a bearer header to the HTTPS origin of `auth.resource`. If the provider issues a refresh token, Android renews an expired access token and can restore the sign-in after the app restarts. Without one, the person must sign in again after the access token expires or the activity is recreated. For two APIs, see [paired Apple clients](sign-in.md#sign-in-to-two-apis-on-apple-hosts) or [browser PKCE](sign-in.md#sign-in-from-a-static-site). |
+| A live feed | The web, iOS, macOS, Android, Linux and Windows support [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream), [NDJSON](../../@main/web/DATA.md#read-a-json-value-from-each-line) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can send JSON messages. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. On the web, on Linux, and in a standalone macOS or iOS app, including an [account app](sign-in.md#keep-records-per-account), a [session actor](typescript.md#share-typescript-state-across-calls) in `app.ts` can open a `WebSocket` of its own. Windows refuses session actors, and one on Android cannot open a `WebSocket`, so use a declared WebSocket stream there. |
 | Mac message attachments | With a local collection, use [file transfers](typescript.md#send-an-app-file), [`resizeImage`](../../@main/modules/PACKAGES.md#make-a-photo-small-enough-to-upload), [`copyImage`](../../@main/modules/BUILTINS.md#copy-a-picture) and [`DataTransfer`](interactions.md#drag-and-drop). |
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
 | A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS, Linux and Windows can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
 | `persist window`, or a choice kept for one tab | Declare [root state with `restore`](data.md#keep-a-value-with-its-window). |
-| Durable rows | Android, standalone iOS, macOS and Linux support local collections. iOS, Linux and macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. The web and Windows refuse both forms, and Android refuses account collections. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
+| Durable rows | The web, Android, standalone iOS, macOS and Linux support local collections. iOS, Linux and macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. Windows refuses both forms, and the web and Android refuse account collections. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for what a browser keeps. |
 | `pinch` and `pinchrelease` on a container | Keep both handlers and add `gesture="pinch(min-delta=0.05)"` to the element. The actions get the scale and the midpoint, as before. They run on the web, Android, iOS and macOS. See [Pinch a grid or a map](motion.md#pinch-a-grid-or-a-map). |
 
 For a Mac chat app with a local collection, save each attachment once. The host creates missing directories and replaces the file when the whole successful reply has arrived. Send a separate mutation for each part. Use the returned end offset as progress so retrying a part never counts it twice.

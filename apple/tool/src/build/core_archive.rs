@@ -193,6 +193,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             "exact_delivery_check",
         ),
         (plan.uikit.simulator_saves, "exact_phone_saves"),
+        (plan.uikit.phone_revisions, "exact_phone_revisions"),
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
@@ -613,6 +614,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
     pub(super) simulator_saves: bool,
+    pub(super) phone_revisions: bool,
     pub(super) image_events: bool,
     pub(super) remote_tab_icons: bool,
     pub(super) tab_placement: bool,
@@ -754,6 +756,7 @@ pub struct CoreArchivePlan {
     pub mac_swipes: bool,
     pub font_smoothing: bool,
     pub list_strip: bool,
+    pub list_marks: bool,
     pub list_pins: bool,
     pub list_selection: bool,
     pub list_primary: bool,
@@ -1237,6 +1240,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_strip, "exact_list_strip"),
+        (plan.list_marks, "exact_list_marks"),
         (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
         (plan.list_primary, "exact_list_primary"),

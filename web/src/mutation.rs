@@ -478,7 +478,7 @@ pub(crate) fn script(
     js.push(';');
     let preparation_failures = preparation_failures(plan);
     if crate::resource::sources::extended(plan) {
-        let mut helpers = crate::resource::sources::helpers(plan);
+        let mut helpers = crate::resource::sources::common_helpers(plan);
         if preparation_failures {
             helpers.patch(
                 "would have a line break');",
@@ -518,7 +518,7 @@ pub(crate) fn script(
     for flag in [
         &f.view_each,
         &f.range_selection,
-        &f.fixed_text_range,
+        &f.mapped_range,
         &f.range_prior,
         &f.filtered_text,
         &f.filtered_rows,
@@ -561,7 +561,7 @@ pub(crate) fn script(
     let view_functions = census.view_functions.take();
     let mut view = view?;
     let direct_ranges = plan.facts.range_selection.get()
-        || plan.facts.fixed_text_range.get()
+        || plan.facts.mapped_range.get()
         || plan.facts.fixed_buttons.get().is_some()
         || plan.facts.filtered_text.get();
     let ranges_only = if f.tx_split {
@@ -659,6 +659,14 @@ pub(crate) fn script(
             delivery,
             [bare, draft, preparation_failures, has_kept],
         );
+        if crate::local_collection::writable(plan).next().is_some() {
+            template.before(
+                "/*paths.turn-enter*/",
+                "const outerEdit=localEdit;try{localEdit=[];",
+            )?;
+            template.after("/*paths.turn-leave*/", "}finally{localEdit=outerEdit}")?;
+            template.before("/*persist.commit*/", "localCommit();")?;
+        }
         let cached_paths = paths.as_ref().is_some_and(|paths| paths.cache);
         template.patch(
             "/*paths.turn-enter*/",
@@ -760,7 +768,7 @@ pub(crate) fn script(
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
         && !sheet
-        && (!platform || plan.regions.len() == 1 && plan.facts.fixed_text_range.get());
+        && (!platform || plan.regions.len() == 1 && plan.facts.mapped_range.get());
     let cold_rows = !development
         && !variable_address
         && !ordered
@@ -1097,7 +1105,7 @@ pub(crate) fn script(
         page.rebind_controls = true;
     }
     head.push_str(&row_hooks.binding);
-    let plain = plan.facts.fixed_text_range.get()
+    let plain = plan.facts.mapped_range.get()
         && pins.is_empty()
         && !retire
         && row_hooks.mount.is_empty()
@@ -1191,6 +1199,7 @@ pub(crate) fn script(
             stages::press_door(&mut windows, &row_hooks, retire)?;
         }
         crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
+        crate::local_collection::windows(plan, &mut windows)?;
         js.push_str(&windows);
     }
     js = crate::leaf_updates::wire(plan, js)?;
@@ -1206,7 +1215,7 @@ pub(crate) fn script(
         window_pins,
     ));
     stages::development(plan, &mut js, development, local, read_only, routed);
-    if let Some(paths) = paths.filter(|_| census.refusals.is_empty()) {
+    if let Some(paths) = paths.filter(|_| !census.refuses_document()) {
         view = crate::routes::instances(
             plan,
             (&mut head, &mut js),

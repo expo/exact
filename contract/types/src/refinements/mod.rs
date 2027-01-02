@@ -29,7 +29,7 @@ pub(crate) fn check(
 
     // 1. Validate base types for every declared refinement (`type-refinement-type`).
     for r in refinements {
-        if let Some(ty) = target_ty(file, types, &r.target) {
+        if let Some(ty) = target_ty(file, types, &expanded.root, &r.target) {
             if !kind_matches_ty(&r.kind, &ty) {
                 sink.push(TypeError::new(
                     "type-refinement-type",
@@ -129,10 +129,6 @@ pub(crate) fn check(
     // owner, where the sink leaves it out.
     for (store, ct) in file.stores().iter().zip(&types.stores) {
         checker.check_component(store, ct, &types.component_scope(store, ct));
-        // A reply can be any value of its type.
-        for (action, span) in store.mutations.iter().flat_map(|m| m.continuations()) {
-            checker.check_whole_call(store, action, 0, *span);
-        }
     }
 
     // 6. Check every component's states, derives, actions, and views.
@@ -155,10 +151,18 @@ fn kind_matches_ty(kind: &RefinementKind, ty: &Ty) -> bool {
     }
 }
 
-fn target_ty(file: &File, types: &Types, target: &RefinementTarget) -> Option<Ty> {
+fn target_ty(
+    file: &File,
+    types: &Types,
+    root: &Component,
+    target: &RefinementTarget,
+) -> Option<Ty> {
     // The component or the store of this name, with its types.
     let declared = |name: &str| {
-        let components = file.components.iter().zip(&types.components);
+        // The router and other synthesized slots are in the expanded root.
+        let components = std::iter::once(root)
+            .chain(file.components.iter().skip(1))
+            .zip(&types.components);
         let mut all = components.chain(file.stores().iter().zip(&types.stores));
         all.find(|(c, _)| c.name == name)
     };
@@ -443,7 +447,7 @@ impl<'a> Checker<'a, '_> {
         }
 
         // Check state initializers (using props + previously declared states) and seed states.
-        for (i, st) in c.states.iter().enumerate() {
+        for st in &c.states {
             self.check_expr(&st.expr, &env, scope, Some(c));
             let target = RefinementTarget::State {
                 component: c.name.clone(),
@@ -453,7 +457,7 @@ impl<'a> Checker<'a, '_> {
                 self.verify_expr(&st.expr, r, &env, scope);
                 VarFact::from_kind(&r.kind)
             } else {
-                VarFact::from_ty(ct.slots.get(i).unwrap_or(&Ty::Unit))
+                VarFact::from_ty(scope.lookup(&st.name).map_or(&Ty::Unit, |(_, ty)| ty))
             };
             env.remove(&st.name);
             self.states.insert(st.name.clone(), base);
@@ -483,7 +487,7 @@ impl<'a> Checker<'a, '_> {
             self.check_resource(r, &env, scope, c);
         }
 
-        for used in &c.stores.lifted {
+        for used in c.stores.written() {
             let store = self.file.stores().iter().find(|s| s.name == used.store);
             let params = store.into_iter().flat_map(|s| &s.props);
             for arg in &used.args {
@@ -534,11 +538,15 @@ impl<'a> Checker<'a, '_> {
 
         // Check view tree.
         self.check_nodes(&c.view, &env, scope, c);
-        // A store's action under another name. The store's own bindings (`desk.edit`) keep its
+        // A reply can be any value of its type.
+        for (action, span) in c.mutations.iter().flat_map(|m| m.continuations()) {
+            self.check_whole_call(c, action, 0, *span);
+        }
+        // An action under another name. The store's own bindings (`desk.edit`) keep its
         // `where`, which holds for the calls of each reader.
         for b in c.provider_bindings().filter(|b| !b.name.contains('.')) {
             if let Expr::Ident(name, _) | Expr::Call(name, ..) = &b.expr {
-                if name.contains('.') && self.action_of(c, name).is_some() {
+                if self.action_of(c, name).is_some() {
                     self.check_expr(&b.expr, &env, scope, Some(c));
                 }
             }
@@ -982,10 +990,7 @@ impl<'a> Checker<'a, '_> {
                 // 3. Component action call (e.g. in a handler `press=setAge(x)`).
                 if let Some(c) = comp {
                     self.check_action_call_args(name, args, env, scope, c);
-                    // Only a store's member has a dot in its name.
-                    if name.contains('.') {
-                        self.check_whole_call(c, name, args.len(), *span);
-                    }
+                    self.check_whole_call(c, name, args.len(), *span);
                 }
             }
             Expr::RecordUpdate { base, fields, span } => {
@@ -1030,14 +1035,16 @@ impl<'a> Checker<'a, '_> {
             Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(..) | Expr::Hole(..) => {
             }
             Expr::Ident(name, span) => {
-                if let Some(c) = comp.filter(|_| name.contains('.')) {
+                if let Some(c) = comp.filter(|_| {
+                    name.contains('.') || matches!(scope.lookup(name), Some((_, Ty::Action(_))))
+                }) {
                     self.check_whole_call(c, name, 0, *span);
                 }
             }
         }
     }
 
-    /// Refuse a use of a store's action that gives `given` of its arguments and leaves others open,
+    /// Refuse a use of an action that gives `given` of its arguments and leaves others open,
     /// if a parameter has a `where`: the call that follows can bring any value.
     fn check_whole_call(&mut self, c: &Component, name: &str, given: usize, span: Span) {
         let Some((of, action)) = self.action_of(c, name) else {

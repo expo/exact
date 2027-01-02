@@ -383,7 +383,7 @@ pub fn compile(
             let langs = app_code::detect_all_for(app, app_code::Host::Watchos)?;
             let Some(&(lang, _)) = langs.first() else {
                 return Err(
-                    "To answer locally on Apple Watch, export the watch sources from watchos.ts or compiled app code (app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift)."
+                    "To answer locally on Apple Watch, export the watch sources from watchos.ts or compiled app code (app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, app.swift, or app.kt)."
                         .into(),
                 );
             };
@@ -395,7 +395,7 @@ pub fn compile(
                 Some(app_code::Host::Watchos),
             )?;
             let needed = exact_core_plan::app_sources(plan);
-            let exported: Vec<String> = app_code::check_all_sources(app, &needed)?
+            let exported: Vec<String> = app_code::check_all_sources_for(app, &needed, "aarch64-apple-watchos")?
                 .into_iter()
                 .flat_map(|(_, srcs)| srcs)
                 .collect();

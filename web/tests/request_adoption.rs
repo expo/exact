@@ -122,6 +122,24 @@ fn write_policies(out: &Path, name: &str, result: &serde_json::Value) {
     .unwrap();
 }
 
+fn check_drawers(site: &Path, private: &Path) {
+    let archive: serde_json::Value = serde_json::from_slice(&fs::read(private).unwrap()).unwrap();
+    let drawings = &archive["drawings"];
+    let stem = drawings["carrier"].as_str().unwrap();
+    let script = fs::read_to_string(site.join(format!("{stem}.js"))).unwrap();
+    let mut layouts = String::from("drawLayouts=[");
+    for (index, (name, pixels)) in [("bar", false), ("pixels", true)].into_iter().enumerate() {
+        let drawer = &drawings["by_name"][name];
+        assert_eq!(drawer["index"], index);
+        assert_eq!(drawer["pixels"], pixels);
+        assert!(site.join(format!("{stem}{index}.wasm")).is_file());
+        let layout = drawer["layout"].as_str().unwrap();
+        let mode = if pixels { ",true" } else { "" };
+        layouts.push_str(&format!(r#"["{name}",{layout}{mode}],"#));
+    }
+    assert!(script.contains(&layouts));
+}
+
 #[test]
 fn publish_request_adoption() {
     let temp = tempfile::tempdir().unwrap();
@@ -130,6 +148,22 @@ fn publish_request_adoption() {
     let origin = std::env::var("EXACT_REQUEST_ADOPTION_ORIGIN");
     let origin = origin.unwrap_or_else(|_| "https://shop.example".into());
     let long = "long ".repeat(110_000);
+    let submitted = |source: &str| source.replace("input=edit", "input=edit submit=keep");
+    let draft = |source: &str| drafts(source, "").replace("kept = draft", "kept = kept + draft");
+    let pending = replace(
+        &draft(FIXTURE),
+        &[
+            ("  state draft", "  state note = \"\"\n  state draft"),
+            (
+                r#"        SaveButton()
+        button press=again testId="again":
+          text "Refresh""#,
+                r#"        input bind=note aria-label="Note"
+        text note testId="note""#,
+            ),
+            ("if item.name != \"\":", "if !pending(item):"),
+        ],
+    );
     for (name, source) in [
         ("component", FIXTURE.to_owned()),
         ("words", FIXTURE.to_owned()),
@@ -149,11 +183,21 @@ fn publish_request_adoption() {
         ),
         ("root", root_state()),
         ("controls", controls()),
+        ("pending", submitted(&pending)),
+        (
+            "disabled",
+            replace(
+                &submitted(&pending),
+                &[
+                    ("if !pending(item):", "column:"),
+                    ("submit=keep", "submit=keep disabled=pending(item)"),
+                    ("press=keep", "press=keep disabled=pending(item)"),
+                ],
+            ),
+        ),
         (
             "shared-edits",
-            drafts(&mutation(FIXTURE), "")
-                .replace("input=edit", "input=edit submit=keep")
-                .replace("kept = draft", "kept = kept + draft")
+            submitted(&draft(&mutation(FIXTURE)))
                 .replace(r#"button press=see testId="see":"#, "column:"),
         ),
         ("stored", drafts(FIXTURE, " persist")),
@@ -213,9 +257,12 @@ fn publish_request_adoption() {
             manifest["grants"] = json!(["clipboard.write"]);
         }
         if name == "drawing" {
-            manifest["web_drawers"] = json!({"bar":{"wasm":"bar.wasm","memory_pages":1}});
-            let module = super::commit_window_drawing::drawer(BAR);
-            fs::write(app.join("bar.wasm"), module).unwrap();
+            use super::commit_window_drawing::{drawer, PIXELS};
+            for (key, draw) in [("bar", BAR), ("pixels", PIXELS)] {
+                let file = format!("{key}.wasm");
+                manifest["web_drawers"][key] = json!({"wasm":file,"memory_pages":1});
+                fs::write(app.join(file), drawer(draw)).unwrap();
+            }
         }
         if name == "markdown" {
             manifest["web_live_markdown"] = json!(true);
@@ -228,9 +275,14 @@ fn publish_request_adoption() {
         }
         fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         let site = out.join(name);
+        let drawing = name == "drawing";
         let options = Build {
             app: app.clone(),
-            out: site.clone(),
+            out: if drawing {
+                temp.path().join("published")
+            } else {
+                site.clone()
+            },
             development: false,
             fragment: None,
         };
@@ -248,7 +300,8 @@ fn publish_request_adoption() {
                 | "linked-words"
                 | "shell-guarded-split"
         );
-        let built = if files || words {
+        let export = files || words || drawing;
+        let built = if export {
             request::build_public(&options, None, &[])
         } else {
             build(&options)
@@ -258,15 +311,17 @@ fn publish_request_adoption() {
             assert_eq!(built.result["regions"]["single_session"], true);
         }
         write_policies(&out, name, &built.result);
-        let server = if files || words {
+        let server = if export {
             let archive = &built.result["request_server"];
-            request::load_public(
-                &site,
-                archive["path"].as_str().unwrap().as_ref(),
-                archive["sha256"].as_str().unwrap(),
-                &[],
-            )
-            .unwrap()
+            let mut private = PathBuf::from(archive["path"].as_str().unwrap());
+            if drawing {
+                fs::rename(&options.out, &site).unwrap();
+                let moved = out.join("private.json");
+                fs::rename(private, &moved).unwrap();
+                private = moved;
+                check_drawers(&site, &private);
+            }
+            request::load_public(&site, &private, archive["sha256"].as_str().unwrap(), &[]).unwrap()
         } else {
             request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"))
         };
@@ -307,7 +362,7 @@ fn publish_request_adoption() {
                 url,
                 languages: if localized { &["de-AT"] } else { &[] },
             };
-            let answer = request::render_interactive(&server, target, LIMITS, |get| {
+            let fetch = |get: request::Get<'_>| {
                 let (status, body) = match page {
                     "failed" if get.url.ends_with("/stock/7") => {
                         (503, json!({"reason": "Sold out"}).to_string())
@@ -331,9 +386,14 @@ fn publish_request_adoption() {
                     headers,
                     body: Cursor::new(body.into_bytes()),
                 })
-            })
-            .unwrap();
+            };
+            let answer = request::render_interactive(&server, target, LIMITS, fetch).unwrap();
             assert_eq!((answer.status, &answer.refusal), (200, &None), "{name}");
+            if drawing {
+                let prepared = request::prepare(&app).unwrap();
+                let original = request::render_interactive(&prepared, url, LIMITS, fetch).unwrap();
+                assert_eq!(answer.html, original.html);
+            }
             // The browser asks for the three resources that depend on the window.
             assert_eq!(
                 answer.left_out.len(),
@@ -910,6 +970,68 @@ fn request_site(temp: &tempfile::TempDir, source: &str) -> Build {
     options
 }
 
+#[test]
+fn request_actions_respect_fixed_ancestors() {
+    let source = r#"routes nav:
+  home "/" render=build:
+    item "/items/:id" render=request
+source read(id: string) -> string:
+  url "https://shop.example/api/read/{id}"
+component App:
+  resource item = read(top(nav).params.id) as shape string else empty()
+  state draft = ""
+  state kept = ""
+  action keep:
+    kept = draft
+  view:
+    main:
+      fieldset disabled=true:
+        button "Keep" press=keep
+      column inert=true:
+        input bind=draft submit=keep aria-label="Draft"
+      text item
+      text kept
+"#;
+    for (closed, value) in [(true, "true"), (false, "pending(item)")] {
+        let temp = tempfile::tempdir().unwrap();
+        let options = request_site(&temp, &source.replace("=true", &format!("={value}")));
+        let built = build(&options);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let html = fs::read_to_string(options.out.join("routes/1.html")).unwrap();
+        assert_eq!(html.contains("r.onclick="), !closed, "{value}");
+        assert_eq!(html.contains("r.onsubmit="), !closed, "{value}");
+    }
+}
+
+#[test]
+fn a_waiting_label_in_place_of_a_button_needs_no_extra_adoption() {
+    let temp = tempfile::tempdir().unwrap();
+    let options = request_site(
+        &temp,
+        r#"source read() -> string:
+  url "https://shop.example/api/read"
+component App:
+  resource item = read() as shape string else empty()
+  state draft = ""
+  state kept = ""
+  action keep:
+    kept = draft
+  view:
+    main:
+      input bind=draft aria-label="Draft"
+      if pending(item):
+        text "Waiting"
+      else:
+        button "Keep" press=keep
+      text kept
+"#,
+    );
+    let built = build(&options);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = fs::read_to_string(options.out.join("index.html")).unwrap();
+    assert!(html.contains("adopt(r,view());"));
+}
+
 fn compare_request_markup(source: &str, marker: &str) {
     let temp = tempfile::tempdir().unwrap();
     let options = request_site(&temp, source);
@@ -1112,4 +1234,40 @@ fn a_request_page_of_a_client_shell_has_the_guard_script_of_the_shell() {
     let published = |file: &str| fs::read_to_string(options.out.join(file)).unwrap();
     assert!(published("index.html").contains(&script), "{script}");
     assert!(!published("head/1.html").contains(&script));
+}
+
+#[test]
+fn local_collection_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = format!(
+        "routes nav:\n  home \"/book\" render=build\n  detail \"/book/note/7\" render=build\n  entry \"/book/entry/:id\" render=request\n  notfound render=build\n\n{}",
+        include_str!("../../apps/notes/fixtures/local/app.contract")
+            .replace("component Notebook:", r#"source heading() -> Note:
+  url "https://feed.example/heading"
+
+component Notebook:
+  resource banner = heading() as shape Note else empty()"#)
+            .replace("      if failed(notes):", "      text banner.title\n      if failed(notes):")
+    );
+    let site = request_site(&temp, &source);
+    fs::write(
+        site.app.join("app.json"),
+        include_str!("../../apps/notes/fixtures/local/app.json"),
+    )
+    .unwrap();
+    let server = request::prepare(&site.app).unwrap();
+    let answer = request::render_interactive(&server, "/book/entry/7", LIMITS, |_| {
+        Ok(request::Upstream {
+            status: 200,
+            headers: vec![],
+            body: Cursor::new(br#"{"id":"title","title":"On this device","updatedAt":0}"#),
+        })
+    })
+    .unwrap();
+    assert_eq!(answer.status, 200, "{}", answer.html);
+    assert!(answer.html.contains("On this device"));
+    assert!(answer.html.contains("localBase=\"/book/\""));
+    if let Some(file) = std::env::var_os("EXACT_LOCAL_REQUEST") {
+        fs::write(file, answer.html).unwrap();
+    }
 }

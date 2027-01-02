@@ -1,5 +1,5 @@
 //! Identity ranges have one frame per number and no duplicate keys.
-//! A fixed text range shares its cache entry. When each read of a selector
+//! Passive rows share a cache entry. When each read of a selector
 //! compares it with the item, only the old and new keys can change.
 use super::{slots, Census, Checked, Plan, Scope};
 use crate::control_emission::pick;
@@ -199,6 +199,7 @@ fn selector(plan: &Plan, slot: u32) -> Option<usize> {
 enum Rows {
     Selection(usize),
     Text(Vec<Code>),
+    Views(Vec<Code>),
     Buttons(bool),
     Filtered,
     Compared(Vec<usize>),
@@ -269,6 +270,10 @@ pub(crate) fn viewport_text(plan: &Plan, id: usize) -> bool {
         && !crate::expr::indexed(plan)
         && plan.sole_children(r.parent, None) == Some((&[], &[id]))
         && matches!(eligible(plan, id), Some((_, Rows::Text(_))))
+}
+
+pub(crate) fn passive_views(plan: &Plan, id: usize) -> bool {
+    plan.regions.len() == 1 && matches!(eligible(plan, id), Some((_, Rows::Views(_))))
 }
 
 fn simple_inputs(plan: &Plan, arm: ArmsId) -> Option<Vec<Code>> {
@@ -664,7 +669,7 @@ fn classify_rows(
         // Nested rows already required a numeric first instruction.
         return Some((arm, display(plan, arm)?));
     }
-    let inputs = simple_inputs(plan, arm)?;
+    let mut inputs = simple_inputs(plan, arm)?;
     if count.op == Opcode::Number {
         if node.handlers.len == 1 && r.arm.is_none() {
             sole_text(plan, NodesId(index as u32), &node)?;
@@ -693,10 +698,32 @@ fn classify_rows(
         && !crate::projection::nodes::controlled(plan))
     .then_some(())?;
     let mut selected = None;
-    for code in inputs {
-        dependencies(plan, code, &mut selected)?;
+    if inputs
+        .iter()
+        .all(|&code| dependencies(plan, code, &mut selected).is_some())
+    {
+        return Some((arm, Rows::Selection(selector(plan, selected?)?)));
     }
-    Some((arm, Rows::Selection(selector(plan, selected?)?)))
+    // An identity range of empty views can keep one group, just like a
+    // fixed range of labels. Its length can change without a style change.
+    (node.node_type == NodeType::View as u8
+        && node.handlers.len == 0
+        && plan.regions.len() == 1
+        && plan.resources.is_empty()
+        && plan.fetches.is_empty()
+        && plan.mutations.is_empty()
+        && !crate::routes::joined(plan)
+        && plan.component_uses.is_empty()
+        && root_data(plan)
+        && !crate::expr::indexed(plan)
+        && matches!(
+            plan.sole_children(Some(NodesId(index as u32)), Some(arm)),
+            Some(([], []))
+        )
+        && crate::plan::bindings(plan, &node).all(|b| b.kind == BindingKind::Style))
+    .then_some(())?;
+    inputs.push(r.subject);
+    Some((arm, Rows::Views(inputs)))
 }
 
 // The previous descriptor belongs to this same fixed index. Its metadata
@@ -844,7 +871,7 @@ pub(super) fn emit(
             let entry = crate::viewport_list::region(plan, id, scope, rows, census, inputs)?;
             return Ok(Some(Output::Entry(entry)));
         }
-        Rows::Text(codes) => {
+        Rows::Text(codes) | Rows::Views(codes) => {
             let Some(count) = count else {
                 return Ok(None);
             };
@@ -853,7 +880,7 @@ pub(super) fn emit(
             let reads = crate::expr::RangeReads::default();
             inner.range_reads = Some(reads.clone());
             let body = numeric(census, &inner)?;
-            plan.facts.fixed_text_range.set(true);
+            plan.facts.mapped_range.set(true);
             helpers.set(helpers.get().with_mapped_range());
             let setup = crate::expr::range_locals(&reads);
             let mapped = if setup.is_empty() && !inner.fixed_fields {
@@ -925,6 +952,83 @@ fn output(plan: &Plan, id: usize, rows: String) -> Output {
     }
 }
 
+// The range has a single template. Site::live emits its declarations in binding order.
+fn positions(plan: &Plan) -> Option<Vec<&'static str>> {
+    if !passive_views(plan, 0) {
+        return None;
+    }
+    let (_, _, node) = crate::list_window::single_row(plan, &plan.regions[0])?;
+    let mut live: Vec<_> = crate::plan::bindings(plan, &node)
+        .filter(|b| !exact_plan::bytecode::is_literal(plan, plan.code(b.expr)))
+        .map(|b| b.id)
+        .collect();
+    live.sort_unstable();
+    let mut names = Vec::new();
+    for bit in live {
+        let id = StyleId::from_bit(bit.into())?;
+        match id {
+            StyleId::Left
+            | StyleId::Right
+            | StyleId::Top
+            | StyleId::Bottom
+            | StyleId::Translate => {
+                names.push(crate::projection::styles::css_name(id));
+            }
+            StyleId::TranslatePercent | StyleId::TranslateZ if !plan.facts.motion.enabled() => {}
+            _ => return None,
+        }
+    }
+    (!names.is_empty()).then_some(names)
+}
+
+// Keep the checked values produced by numeric_css. A new node or one with
+// unexpected inline properties still needs the whole attribute, in order.
+pub(crate) fn position_values(plan: &Plan, live: &[String], census: &mut Census) -> Option<String> {
+    let names = positions(plan)?;
+    if names.len() != live.len() {
+        return None;
+    }
+    let mut fields = Vec::new();
+    let mut text = Vec::new();
+    for (name, css) in names.iter().zip(live) {
+        let js = css.strip_prefix(&format!("('{name}:'+"))?;
+        let raw = if *name == "translate" {
+            js.strip_suffix("+';')")?.to_owned()
+        } else {
+            format!("{}+'px'", js.strip_suffix("+'px;')")?)
+        };
+        fields.push(format!("{name}:{raw}"));
+        text.push(format!("'{name}:'+this.{name}+';'"));
+    }
+    let print = census
+        .view_functions
+        .declare("", &format!("return {}", text.join("+")));
+    Some(format!("{{{},toString:{print}}}", fields.join(",")))
+}
+
+// Only a range of empty, style-only views produces a position object.
+// On a key match, the node already has the right parent and place. Leave
+// unexpected children and extra declarations to the full patch.
+fn positioned_leaf(plan: &Plan) -> Option<String> {
+    let names = positions(plan)?;
+    let support = pick(names.contains(&"translate"), "&&'translate' in node.style");
+    let mut changes = Vec::new();
+    let mut writes = String::new();
+    for name in &names {
+        changes.push(format!("prev?.{name}!==value.{name}"));
+        writes.push_str(&format!("css.{name}=value.{name};"));
+    }
+    let count = names.len();
+    let changed = changes.join("||");
+    Some(format!(
+        "else if(node&&node._row!==row&&typeof row.attrs.style==='object'&&!node.firstChild{support}){{\
+         const value=row.attrs.style,prev=node._row.attrs.style;if({changed}){{\
+         const css=node.style;{writes}if(css.length==={count}){{\
+         const cls=row.attrs.class;if(cls&&node.getAttribute('class')!==cls)node.setAttribute('class',cls);\
+         node._row=row;node.onclick=null;cursor=node.nextElementSibling;continue;}}}}}}"
+    ))
+}
+
 pub(crate) const OWN_ATTRIBUTES: &str =
     "for(const name in row.attrs){if(!Object.hasOwn(row.attrs,name))continue;const value=row.attrs[name];";
 
@@ -966,20 +1070,20 @@ pub(crate) fn ordered_dom(
     }
     // A fixed text row has no handlers or children. Once its text node
     // exists, change it in place and let the normal cursor step run.
+    let leaf = if plain { positioned_leaf(plan) } else { None }.unwrap_or_default();
     let matched = pick(plan.facts.range_prior.get() && !crate::leaf_updates::text_preview(plan), "else if(node?._text&&node._row?.attrs===row.attrs&&Object.hasOwn(row,'path')){const value=String(row.text);if(node._text.data!==value)node._text.data=value;node._row=row;}");
     source.patch_all(&[
         (
             "let node=old.get(row.key);const fresh=!node;old.delete(row.key);",
-            &format!("let node=cursor;if(old||node&&node._row?.key!==row.key){{if(!old){{old=remainingRows(parent,node,rows);cursor=old.values().next().value;}}node=old.get(row.key);old.delete(row.key);}}{matched}const fresh=!node;"),
+            &format!("let node=cursor;if(old||node&&node._row?.key!==row.key){{if(!old){{old=remainingRows(parent,node,rows);cursor=old.values().next().value;}}node=old.get(row.key);old.delete(row.key);}}{matched}{leaf}const fresh=!node;"),
         ),
         ATTRIBUTE_KEYS,
     ])?;
     let end = hooks.walk_end(&source)?;
     source.insert_str(end, "if(cursor&&!old)remainingRows(parent,cursor);");
-    if plan.facts.fixed_text_range.get() {
-        let attrs = ATTRIBUTE_KEYS.1;
+    if plan.facts.mapped_range.get() {
         source.patch(
-            attrs,
+            ATTRIBUTE_KEYS.1,
             &format!("if(node._row?.attrs!==row.attrs){OWN_ATTRIBUTES}"),
         )?;
     }

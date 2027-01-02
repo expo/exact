@@ -138,6 +138,9 @@ fn build_with_products(
     }
     own.select_companions(&action, &manifest)?;
     if own.watch.is_some() {
+        if action.links_phone() {
+            return Err(actor::signs_only_the_app("a watch app"));
+        }
         watch::require_target(options.simulator)?;
     }
     let versions = manifest_id
@@ -189,10 +192,11 @@ fn build_with_products(
     // A shared host links both before it has seen an app's code.
     let resident_live = resident.is_some_and(|(_, _, recipe)| recipe.live);
     let live = own.module_host || resident_live;
-    let app_code_present = !shared_host
-        && compiled
-            .as_ref()
-            .is_some_and(|((plan, _), ..)| app_code::uses_any(app_dir, plan));
+    let app_code_plan = compiled
+        .as_ref()
+        .map(|((plan, _), ..)| plan)
+        .filter(|plan| !shared_host && app_code::uses_any(app_dir, plan));
+    let app_code_present = app_code_plan.is_some();
     let app_code = app_code_present || resident_live;
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
     let app_direct = resident_live
@@ -203,8 +207,8 @@ fn build_with_products(
         || app_code_present && app_code::sends(&manifest.json);
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
     let app_download = live || app_http && app_download(app_bytecode.as_deref());
-    let mut app_services = if app_code_present {
-        exact_library_build::services_need(app_dir, &manifest.json)
+    let mut app_services = if let Some(plan) = app_code_plan {
+        app_code::services_for_plan(app_dir, &manifest.json, plan, catalogue::target(simulator))?
     } else {
         Default::default()
     };
@@ -272,7 +276,16 @@ fn build_with_products(
         BuildAction::SignPath { out, dsym, prepare } => {
             actor::signed_product(inputs, out, dsym, prepare).map(Some)
         }
-        _ => product_build::link(inputs, action),
+        _ => {
+            if let BuildAction::LinkPhone {
+                ready: Some(ready), ..
+            } = &action
+            {
+                let (app, extensions) = actor::signing(&inputs, simulator)?;
+                ready(&app, extensions)?;
+            }
+            product_build::link(inputs, action)
+        }
     }
 }
 

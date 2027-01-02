@@ -145,7 +145,7 @@ pub(crate) fn compile_mapped(
             .or_else(|| contract::Manifest::read(dir).ok().map(|m| m.json))
             .unwrap_or(serde_json::Value::Null);
         app_code::check_service_grants(dir, &manifest_json, Some(app_code::Host::Macos))?;
-        let by_lang = app_code::check_all_sources(dir, &all_sources)?;
+        let by_lang = app_code::check_all_sources_for(dir, &all_sources, "aarch64-apple-darwin")?;
         if config.store {
             if let Some((owner, overlap)) = config.store_sources.iter().find_map(|name| {
                 by_lang
@@ -459,6 +459,9 @@ void exact_mac_calls_close(void *);
         }
         if account_calls && archive.app_code {
             app_code::account_links(archive.development, archive.app_http, header, swift);
+            if archive.app_services.streams {
+                header.push_str(app_code::ACCOUNT_STREAM_HEADER);
+            }
         }
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");
         swift_sources!(swift; archive.app_modules => ["@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"]

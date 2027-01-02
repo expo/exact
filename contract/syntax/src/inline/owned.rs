@@ -1,17 +1,12 @@
 //! Component-owned requests (LLP 1172.013 E9, LLP 1191 S4b).
 //!
-//! An explicitly keyed call keeps its tasks in the component frame.
-//! Each inlined use gets its own request and task rows at the root,
-//! renamed apart as its states are (`feed#3`), so
-//! two uses of one component never share a request, an answer or a pending
-//! send. A resource whose use sits under `if` arms or view `match` arms is
-//! gated on what shows them: hiding an arm unmounts the instance and lets
-//! its request go, and a reply to a request let go lands nowhere; showing
-//! the arm again asks afresh. The session owns accepted sends. The
-//! arm owns their result slots and handlers. A task under `if` and view
-//! `match` arms is gated on what shows them, as a resource is. Its timer
-//! fires outside every arm's frame, so the use's state lives in root slots
-//! the timer can write, and keeps its value while the arm is hidden.
+//! Each expanded use gets distinct request rows, named as its states are
+//! (`feed#3`). Hiding a use under `if` or view `match` arms retires its reads.
+//! The session keeps accepted sends. The arm owns their results and handlers.
+//!
+//! A keyed call mounts one row for its state, requests and timer frame.
+//! An unkeyed conditional task runs at the root while its arm is shown.
+//! Its state lives in root slots and keeps its value while the arm is hidden.
 //!
 //! Boot settlement asks a resource before the states of instances outside
 //! every region start (they may read what it settles): the states a
@@ -52,7 +47,7 @@ pub(super) fn inline_each(
     };
     let keyed_use = node.is_keyed_use();
     let tag = ctx.tag();
-    let list = subst_expr(list, subst);
+    let mut list = subst_expr(list, subst);
     let tabs = ctx.tabs;
     let mut source = &list;
     while let Expr::Call(name, args, _) = source {
@@ -69,7 +64,7 @@ pub(super) fn inline_each(
     if stack && ctx.declared_router.is_some() {
         ctx.tabs = false;
     }
-    let key = subst_expr(key, subst);
+    let mut key = subst_expr(key, subst);
     let mut index = index.clone();
     let receiver = ctx.fill.as_ref().is_some_and(|fill| fill.local_ids);
     let (capture, source) = if receiver {
@@ -89,13 +84,32 @@ pub(super) fn inline_each(
     } else {
         (None, None)
     };
-    let can_own = !keyed_use && ctx.gates.is_empty() && !ctx.row_blocked && vnext::mounts(body);
+    // A keyed call has one row while its arm shows and none while hidden.
+    // Removing the row retires the answer even if the next mount has the same key.
+    let mount = if keyed_use && !ctx.fixed_panel() {
+        placement(ctx, *span)
+    } else {
+        ctx.gates.is_empty().then_some(None)
+    };
+    let can_own = mount.is_some() && !ctx.row_blocked && vnext::mounts(body);
     if can_own {
+        let (items, by) = if keyed_use {
+            (
+                Expr::List(vec![key.clone()].into(), *span),
+                Expr::Ident(var.clone(), key.span()),
+            )
+        } else {
+            (list.clone(), key.clone())
+        };
+        let mut items = with_lets(items, &ctx.lets);
+        if let Some(Some(shown)) = mount {
+            items = Expr::choice(shown, items, Expr::List(Default::default(), *span), *span);
+        }
         ctx.row = Some(Box::new(Row {
             each: ResourceEach {
                 item: var.clone(),
-                list: with_lets(list.clone(), &ctx.lets),
-                key: Some(with_lets(key.clone(), &ctx.lets)),
+                list: items,
+                key: Some(with_lets(by, &ctx.lets)),
                 span: *span,
             },
             key: key.clone(),
@@ -121,6 +135,13 @@ pub(super) fn inline_each(
     }
     if can_own {
         index = ctx.row.take().and_then(|row| row.index);
+        // A request can read this mount's state before rendering the next
+        // turn. Give the mounted row the same item as the request family.
+        if keyed_use && index.is_some() {
+            let at = key.span();
+            list = Expr::List(vec![key].into(), *span);
+            key = Expr::Ident(var.clone(), at);
+        }
     }
     ctx.tabs = tabs;
     local_ids::bind_key(&mut body, capture);
@@ -186,9 +207,14 @@ impl Ctx<'_> {
     }
 
     pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
+        let whole = match self.gates.as_slice() {
+            [outer @ .., Gate::Keyed] => outer.iter().all(|g| matches!(g, Gate::Shown(_))),
+            [_] => c.tasks.is_empty(),
+            _ => false,
+        };
         self.row
             .as_deref_mut()
-            .filter(|_| self.gates.len() == 1 && !self.row_blocked && c.tasks.is_empty())
+            .filter(|_| whole && !self.row_blocked)
     }
 }
 
@@ -203,26 +229,8 @@ impl Row {
         span: crate::Span,
     ) -> Expr {
         let index = self.index.get_or_insert_with(|| "@rowIndex".into());
-        if matches!(shape, crate::TypeExpr::Option(..)) {
-            let index = Expr::Ident(index.clone(), span);
-            return super::routes::optional_row_answer(name, index, shape, span);
-        }
-        let at = Expr::Call(
-            "at".into(),
-            vec![
-                Expr::Ident(name.into(), span),
-                Expr::Ident(index.clone(), span),
-            ]
-            .into(),
-            span,
-        );
-        Expr::Match {
-            subject: Box::new(at),
-            var: "@answer".into(),
-            some: Box::new(Expr::Ident("@answer".into(), span)),
-            none: Box::new(fallback),
-            span,
-        }
+        let index = Expr::Ident(index.clone(), span);
+        super::routes::row_answer(name, index, shape, fallback, span)
     }
 }
 
@@ -502,9 +510,11 @@ impl Ctx<'_> {
         );
     }
 
-    /// How many requests, mutations and tasks are lifted so far.
+    /// How many requests, mutations and tasks are lifted so far, also for places that hold those
+    /// of another.
     pub(super) fn lifted_work(&self) -> usize {
-        self.owned.len() + self.visits.len() + self.extra_mutations.len() + self.extra_tasks.len()
+        let lifted = self.owned.len() + self.visits.len() + self.extra_mutations.len();
+        lifted + self.extra_tasks.len() + self.held_work.len()
     }
 
     pub(super) fn too_many_sites(&self) -> bool {
@@ -552,22 +562,29 @@ impl Ctx<'_> {
             })
     }
 
-    // Lift an inlined child's state and mutations under the arms around
-    // `children`, where each instance mounts (LLP 1191 S4b).
-    pub(super) fn lifts_state(&self, children: &[Node], rows: bool) -> bool {
+    /// What the `children` of a retained call declare, and whether the call can mount them.
+    /// An inlined child's state and mutations lift under the arms around `children`, where
+    /// each instance mounts (LLP 1191 S4b).
+    pub(super) fn fill_declares(&self, name: &str, children: &[Node], rows: bool) -> Declares {
         if children.is_empty() {
-            return false;
+            return Declares::Nothing;
         }
-        let mut pending = vec![(children, self.popover_child)];
+        // Only a component that draws its fill at several places multiplies it. The checks read
+        // each place. The arm of a fill owns state alone, because a request or a timer has one
+        // row at the root.
+        let mounts = self.checked.is_some() && !rows && self.draws_again(name);
+        let (mut state, mut work) = (false, false);
+        let here = self.fill.as_deref().filter(|fill| !fill.unknown);
+        let mut pending = vec![(children, self.popover_child, Some(here))];
         let mut seen = BTreeSet::new();
-        while let Some((nodes, popover)) = pending.pop() {
+        while let Some((nodes, popover, around)) = pending.pop() {
             for node in nodes {
                 let child_popover = match node {
                     Node::Element { attrs, .. } => is_popover(attrs),
                     _ => popover,
                 };
                 for list in node.child_lists().filter(|list| !list.is_empty()) {
-                    pending.push((list, child_popover));
+                    pending.push((list, child_popover, around));
                 }
                 match node {
                     Node::Use { name, span, .. } if !self.retained(name, *span, popover) => {
@@ -576,26 +593,60 @@ impl Ctx<'_> {
                         };
                         if seen.insert((index, popover)) {
                             let c = &self.file.components[index];
-                            if !c.states.is_empty() && !rows
-                                || !c.mutations.is_empty()
-                                || (!c.tasks.is_empty() && keyed_mount(self))
+                            if !c.mutations.is_empty() || (!c.tasks.is_empty() && keyed_mount(self))
                             {
-                                return true;
+                                return Declares::Copies;
                             }
-                            pending.push((&c.view, popover));
+                            state |= !c.states.is_empty() && !rows;
+                            work |= !c.tasks.is_empty()
+                                || c.resources.iter().any(|r| !reads_device(r))
+                                || c.states.iter().any(|s| s.name.starts_with('@'));
+                            // `children` in this view are those of a call already in the list.
+                            pending.push((&c.view, popover, None));
                         }
                     }
-                    Node::Children { .. } | Node::Slot { .. }
-                        if self.fill.as_ref().is_some_and(|fill| !fill.unknown) =>
-                    {
-                        return true
-                    }
+                    Node::Children { .. } | Node::Slot { .. } => match around {
+                        // Each place of a fill with a `localId` needs an id of its own.
+                        Some(Some(fill)) if mounts && !fill.local_ids => {
+                            let outer = fill.outer.as_deref().filter(|fill| !fill.unknown);
+                            let lists = fill.named.values().chain([&fill.nodes]);
+                            pending
+                                .extend(lists.map(|list| (list.as_slice(), popover, Some(outer))));
+                        }
+                        Some(Some(_)) => return Declares::Copies,
+                        None if !mounts && here.is_some() => return Declares::Copies,
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
         }
-        false
+        match state {
+            false => Declares::Nothing,
+            true if mounts && !work => Declares::State,
+            true => Declares::Copies,
+        }
     }
+
+    /// Whether a component draws its `children` at more than one place.
+    fn draws_again(&self, name: &str) -> bool {
+        self.component_index.get(name).is_some_and(|&i| {
+            let view = &self.file.components[i].view;
+            let mut drawn = Node::walk(view).filter(|n| matches!(n, Node::Children { .. }));
+            drawn.nth(1).is_some()
+        })
+    }
+}
+
+/// What the `children` of a retained call declare ([`Ctx::fill_declares`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Declares {
+    /// Nothing that needs an owner.
+    Nothing,
+    /// State that each mount of the fill owns.
+    State,
+    /// Something that needs a copy of the body around each place.
+    Copies,
 }
 
 /// A root expression can show an `if` or view `match` arm. A component key
@@ -761,7 +812,7 @@ pub(super) fn lift(
     c: &Component,
     n: u32,
     owned: &BTreeMap<String, String>,
-    inputs: Option<&status::Inputs>,
+    asked: &super::subst::Resources,
     subst: &BTreeMap<String, Expr>,
     value_names: &BTreeSet<String>,
     span: crate::Span,
@@ -778,8 +829,8 @@ pub(super) fn lift(
     } else if let Some(shown) = placement(ctx, span) {
         shown
     } else {
-        let message = if keyed_mount(ctx) {
-            format!("`{name}` owns a resource, so its call cannot have a `key=`. Without one, `{name}` keeps its state when its arguments change. To start it again for each item, put the call in a row of its own outside any `if`, as in `for id in [selected] key=id:`. An empty list shows nothing.")
+        let mut message = if keyed_mount(ctx) {
+            format!("`{name}` cannot own a read here. Put `key=` on one call outside any loop or other keyed call and keep the reader mounted for that whole call.")
         } else if let Some(row) = ctx
             .row
             .as_ref()
@@ -790,6 +841,11 @@ pub(super) fn lift(
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
+        // The refusal is at the call, which shows neither the read nor its `store` line.
+        let read = c.resources.iter().find(|r| owned.contains_key(&r.name));
+        if let Some(r) = read {
+            message = ctx.file.misplaced(c, &r.name, message, "");
+        }
         ctx.refuse("syntax-child-request-place", message, span);
         return None;
     };
@@ -800,28 +856,38 @@ pub(super) fn lift(
         has_list = true;
         ctx.refuse(
             "syntax-child-request-place",
-            format!(
-                "Declare the list resource `{}` and its input list in the root component `{}`. Pass the results to `{}` as a prop.",
-                r.name,
-                ctx.file.components[0].declared_name(),
-                c.declared_name()
-            ),
+            match r.name.contains('.') {
+                true => format!(
+                    "`{}` asks for each item of a list, which only a resource of the root component `{}` can.",
+                    r.name,
+                    ctx.file.components[0].declared_name()
+                ),
+                false => format!(
+                    "Declare the list resource `{}` and its input list in the root component `{}`. Pass the results to `{}` as a prop.",
+                    r.name,
+                    ctx.file.components[0].declared_name(),
+                    c.declared_name()
+                ),
+            },
             r.span,
         );
     }
     if has_list {
         return None;
     }
-    // A state an arm instance owns, and a name a `match` arm binds, has no
-    // value at the root, where a resource's arguments and gate are read.
+    // The root can borrow inputs from the keyed row that asks, but cannot
+    // see other arms' state or a name bound by a `match` arm.
+    let keyed = row.is_some() && matches!(ctx.gates.last(), Some(Gate::Keyed));
     let mut framed: BTreeSet<String> = ctx
         .extra_states
         .iter()
-        .filter(|(_, owner, _)| matches!(owner, Owner::Arm { .. }))
+        .filter(|(_, owner, _)| {
+            matches!(owner, Owner::Arm { .. }) && !(keyed && *owner == state_owner)
+        })
         .map(|(b, _, _)| b.name.clone())
         .chain(ctx.binders.iter().cloned())
         .collect();
-    if matches!(state_owner, Owner::Arm { .. }) {
+    if !keyed && matches!(state_owner, Owner::Arm { .. }) {
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     framed.extend(arm_mutations(&ctx.extra_mutations, &ctx.requests).cloned());
@@ -829,11 +895,22 @@ pub(super) fn lift(
         framed.extend(c.mutations.iter().map(|m| owned[&m.name].clone()));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
+    if keyed {
+        // A status belongs to the key. Only an answer needs the row's place in the view.
+        renamed = renamed.with_resources(asked);
+    }
+    // A keyed call has one row, so a request finds an earlier answer without the view's index.
+    let index = row.as_ref().and_then(|row| row.index.clone());
+    let only = (index.iter().filter(|_| keyed))
+        .map(|index| (index.clone(), Expr::Number(0.0, span)))
+        .collect();
+    let mut first = Subst::new(&only, ctx.records);
     let mut resources = Vec::new();
     for r in c.resources.iter().filter(|r| owned.contains_key(&r.name)) {
         let (mut args, mut pages) = super::subst::subst_request(r, &mut renamed);
         for arg in &mut args {
             hold_lets(arg, &ctx.lets);
+            *arg = subst_expr(arg, &mut first);
         }
         if let Some(pages) = &mut pages {
             hold_lets(&mut pages.next, &ctx.lets);
@@ -841,7 +918,8 @@ pub(super) fn lift(
         let own = r
             .gate
             .as_ref()
-            .map(|g| with_lets(subst_expr(g, &mut renamed), &ctx.lets));
+            .map(|g| with_lets(subst_expr(g, &mut renamed), &ctx.lets))
+            .map(|g| subst_expr(&g, &mut first));
         let gate = gated(&shown, own, span);
         let mut lifted = ResourceDecl {
             name: owned[&r.name].clone(),
@@ -872,15 +950,10 @@ pub(super) fn lift(
             lifted.placeholder = None;
         }
         let reads = lifted.request_reads();
-        if let Some(index) = row.as_ref().and_then(|row| row.index.as_ref()) {
-            if reads.contains(index) {
-                ctx.refuse(
-                    "syntax-child-request-state",
-                    format!("Row resource `{}` needs a key and inputs from the row item or the root. Use the item instead of the row index or another row answer.", r.name),
-                    r.span,
-                );
-                return None;
-            }
+        if index.as_ref().is_some_and(|index| reads.contains(index)) {
+            let message = format!("Row resource `{}` needs a key and inputs from the row item or the root. Use the item instead of the row index or another row answer.", r.name);
+            ctx.refuse("syntax-child-request-state", message, r.span);
+            return None;
         }
         let read = reads.into_iter().find(|id| framed.contains(id));
         if let Some(state) = read {
@@ -925,7 +998,7 @@ pub(super) fn lift(
             } else if routed && ctx.visits.contains_key(&lifted(r, n)) {
                 lifted(r, n)
             } else if c.props.iter().chain(&c.injects).any(|p| &p.name == r) {
-                match inputs.and_then(|args| args.get(r)) {
+                match asked.inputs.as_deref().and_then(|args| args.get(r)) {
                     // A mutation refreshes every visit of a screen (LLP 1212 D2).
                     // A row input names just one answer of its list.
                     Some(status::Request::Read(target, Some(_)))
@@ -937,16 +1010,7 @@ pub(super) fn lift(
                         ), *at);
                         continue;
                     }
-                    Some(status::Request::Read(target, _)) => {
-                        // Only a store's member has a dot in its name.
-                        if let Some((alias, _)) = target.split_once('.') {
-                            let written = format!("refreshes {r}");
-                            let e = crate::stores::outside(&written, alias, true, *at);
-                            ctx.refuse(e.id, e.message, e.span);
-                            continue;
-                        }
-                        target.clone()
-                    }
+                    Some(status::Request::Read(target, _)) => target.clone(),
                     value => {
                         let at = match value {
                             Some(status::Request::Value(_, at)) => *at,
@@ -1105,6 +1169,30 @@ impl Component {
                 .iter()
                 .all(|t| t.options.is_empty() && (kept || t.kind != crate::TaskKind::Change))
     }
+
+    /// What the author changes so that a frame that keeps its tasks can run them. Empty when
+    /// `supports_frame_tasks(true)`.
+    pub fn frame_task_steps(&self) -> String {
+        let name = self.declared_name();
+        let mut steps = Vec::new();
+        if self.states.is_empty() {
+            steps.push(format!("declare a `state` in `{name}`"));
+        }
+        let mut names = Vec::new();
+        for (option, ..) in self.tasks.iter().flat_map(|t| &t.options) {
+            let option = format!("`{option}=`");
+            if !names.contains(&option) {
+                names.push(option);
+            }
+        }
+        if !names.is_empty() {
+            steps.push(format!(
+                "remove {} from all tasks in `{name}`",
+                names.join(", ")
+            ));
+        }
+        steps.join(" and ")
+    }
 }
 
 /// Both the root timer and the checks on a framed task read its inputs outside the view.
@@ -1127,7 +1215,6 @@ pub(super) fn lift_tasks(
     child: &mut Subst<'_, Expr>,
     span: crate::Span,
     routed: bool,
-    visit_mount: bool,
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let shown = placement(ctx, span).filter(|_| !routed);
@@ -1141,36 +1228,16 @@ pub(super) fn lift_tasks(
         let task = &timer.name;
         let page = ctx.route_entry.is_some();
         let mut frame = String::new();
-        if visit_mount || (framed_row(ctx) && c.frame_blocker().is_none()) {
-            let mut steps = Vec::new();
-            if c.states.is_empty() {
-                steps.push(format!("declare a `state` in `{name}`"));
-            }
-            if !timer.options.is_empty() {
-                let mut names = Vec::new();
-                for (option, ..) in c.tasks.iter().flat_map(|t| &t.options) {
-                    let option = format!("`{option}=`");
-                    if !names.contains(&option) {
-                        names.push(option);
-                    }
-                }
-                steps.push(format!(
-                    "remove {} from all tasks in `{name}`",
-                    names.join(", ")
-                ));
-            }
-            let condition = if visit_mount {
-                "To run tasks on this visit"
-            } else {
-                "If this call can keep a component frame"
-            };
-            frame = format!(" {condition}, {}.", steps.join(" and "));
+        if framed_row(ctx) && c.frame_blocker().is_none() {
+            let steps = c.frame_task_steps();
+            frame = format!(" If this call can keep a component frame, {steps}.");
         }
         let rule = match page {
             true => format!("`{name}` owns task `{task}`, which cannot run on this route screen. Move the task and the state that it uses to the root component, `provide` them there and take them in `{name}` with `inject` (`contract vocab task`)."),
             false => format!("`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`)."),
         };
-        ctx.refuse("syntax-child-request-place", rule + &frame, span);
+        let message = ctx.file.misplaced(c, task, rule + &frame, "");
+        ctx.refuse("syntax-child-request-place", message, span);
         return None;
     };
     let mut wrappers = Vec::new();
@@ -1270,7 +1337,7 @@ pub(super) fn check_task_actions(
     root: &Component,
     owners: &[Owner],
     requests: &BTreeMap<String, (Owner, u32)>,
-    errors: &mut Vec<SyntaxError>,
+    refused: &mut super::Refused,
 ) {
     if root.tasks.is_empty() {
         return;
@@ -1310,13 +1377,14 @@ pub(super) fn check_task_actions(
                 "Declare the task in the component that owns `{used}`, which then keeps its value while the arm is hidden. To start over each time the arm shows, also add `key=` to the call of that component."
             )
         };
-        errors.push(SyntaxError {
+        let error = SyntaxError {
             id: "syntax-child-request-state",
             message: format!(
                 "The action for task `{task_name}` uses `{used}` from an enclosing arm. {remedy}"
             ),
             span: task.span,
-        });
+        };
+        refused.push((task.name.clone(), error));
     }
 }
 
@@ -1361,7 +1429,8 @@ pub(super) fn early_states(
     root: &Component,
     owners: &[Owner],
     owned: &[OwnedRow],
-    errors: &mut Vec<SyntaxError>,
+    errors: &[SyntaxError],
+    refused: &mut super::Refused,
 ) -> BTreeSet<usize> {
     let mut early = BTreeSet::new();
     if owned.is_empty() {
@@ -1401,14 +1470,16 @@ pub(super) fn early_states(
         for id in reads(&state.expr) {
             if settled.contains(id.as_str()) {
                 let (resource, st, read) = (shown(resource), shown(&state.name), shown(&id));
-                if !errors.iter().any(|e| e.span == state.span) {
-                    errors.push(SyntaxError {
+                let mut known = errors.iter().chain(refused.iter().map(|(_, e)| e));
+                if !known.any(|e| e.span == state.span) {
+                    let error = SyntaxError {
                         id: "syntax-child-request-state",
                         message: format!(
                             "resource `{resource}` reads state `{st}` when its component mounts, before anything settles, and `{st}` starts from `{read}`, which has no value until then: start `{st}` from a prop or a value that reads no resource, derive or mutation, or pass `{resource}`'s argument as a prop"
                         ),
                         span: state.span,
-                    });
+                    };
+                    refused.push((state.name.clone(), error));
                 }
             } else if let Some(&j) = index.get(id.as_str()) {
                 work.push((j, resource));

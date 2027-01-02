@@ -38,6 +38,8 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
+`exact check` checks computed values even in styles no element uses. In `width=w`, `w` must be a style parameter. An expression such as `width=(w + GAP)` can also read a file-level `data` value. To use a component's state or prop, pass it as an argument. Reading it directly in the style gives `type-unknown-name`.
+
 ### Leave a property to the class
 
 Pass a `number?` or `string?` to a CSS property that takes that kind of value. With `some(64)`, the card below is 64 pixels wide. With `none`, the class supplies its width of 120 pixels. If neither a class nor an earlier declaration sets the property, the element keeps its usual value.
@@ -61,9 +63,29 @@ component App:
 
 You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
+On the web, a row can choose its colour from a list of fields with different string enums. Every member of both enums must be a colour, including members the initial state leaves unused.
+
+```contract
+type A = {first: enum<"red", "blue">}
+type B = {second: enum<"green", "gold">}
+component App:
+  state a = A(first="red")
+  state b = B(second="green")
+  view:
+    column:
+      for x, i in [a.first, b.second] key=i:
+        text "Colour" color=x
+```
+
 A choice can give a property a number in one arm and `"unset"` in another. For example, given `enum Status = Ready | Busy`, use `opacity=(match status { case Ready => "unset", case Busy => 0.5 })` to dim a busy control and restore its usual opacity when ready.
 
-A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. For content that scrolls, use a `scroll`. To remember the choice with `persist`, save the `bool` and not the keyword.
+Use `display=(shown ? "block" : "none")` to show or hide a paragraph, a button with one caption, an input, a text area, a progress bar, an image or an SVG. For example, `input aria-label="Name" display=(hidden ? "none" : "block")` hides the field when `hidden` is true. Keep the button and its caption in normal flow. Omit `flex-basis` and use numeric sizes if you set them.
+
+A state can also clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. To remember the choice with `persist`, save the `bool`.
+
+To scroll a text, give it a size and set `overflow="auto"`, as in `text "A long passage" width=160 height=60 padding=8 overflow="auto"`. The padding scrolls with the words. You can also set `overflow-x` or `overflow-y` to `"auto"` or `"scroll"`. To switch between scrolling and clipping, put the two versions under an `if`.
+
+With `display="flex"` or `display="inline-flex"`, the words of a text form one item. For example, `text "AB" display="flex" width=80 height=80 align-items="center" justify-content="center"` centres the letters in the square. With `display="grid"`, the words go in the first available cell. Each child is a separate item. When only the children hold words, give each child its own paragraph styles such as `line-clamp` and `text-decoration`. Write the keyword in the attribute, also in a choice such as `display=(open ? "flex" : "none")`. On a native host, a text whose `display` is only the name of a state or a `derive` keeps its words in a block.
 
 A `scroll` or a virtualized list inside a part that `display="none"` hides keeps its place on the web, iOS, macOS and Android. A person who switches between two such parts finds each where they left it.
 
@@ -690,7 +712,8 @@ component App:
         button "More" buttonStyle="glass" press=turn width="5.5rem" height=44
 ```
 
-- The shape stays in one piece while Previous is disabled or pressed. When Next goes on the last page, the shape shrinks to Previous in one animated move.
+- The shape stays in one piece while Previous is disabled or pressed. On the last page, Next disappears and the glass shrinks to fit Previous. Press Previous and the glass expands to cover both buttons again.
+- The glass animates when a button joins or leaves. With Reduce Motion on, it changes size immediately. A change in layout, such as turning the row into a column with More, always takes effect immediately.
 - The gap plays no part, so More stays apart at the same distance.
 - Each button keeps its own action, disabled look and VoiceOver element.
 - The name joins only children of the same element. Every row of a list can use `"pages"` again.
@@ -834,7 +857,7 @@ On the web, Android and Linux it changes at once unless the element has a [`tran
 The table describes the default renderer and leaves out Windows:
 
 - **With either renderer,** Windows draws `:disabled`, `:checked` and `:destructive`. It refuses `:has(:active)`, and `#name:` in `:active`.
-- **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them, and refuses `:active`.
+- **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them. In `:active` it draws `opacity` and `scale`, and a `transition` eases both. It refuses the other rows of `:active`, also `background-color`.
 - **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, also under `#name:`. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows. A `transition` eases the background, the opacity and the scale.
 
 To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
@@ -1120,19 +1143,31 @@ component Price:
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. The caption of a `button` stands on the underline of the button in the same way.
 
-An inner `text` with an underline of its own shows both lines, each with its own colour and offset. Its own line is on top. Give the two different offsets, or one covers the other:
+If a `column`, a `button` or another `text` underlines the words inside it, an inner `text` can add a second line. Each underline keeps the colour, font size and offset of the element that declares it. Give them different offsets so the inner line leaves the outer one visible.
 
 ```contract
 component Reply:
   view:
-    column padding=16:
-      text font-size=20 line-height=2 text-decoration="underline #245c46" text-underline-offset="4px":
+    column padding=16 font-size=20 text-decoration="underline #245c46" text-underline-offset="4px":
+      text line-height=2:
         text "Please read "
         text "the last point" text-decoration="underline #c0392b" text-underline-offset="9px"
         text " again."
 ```
 
-iOS and macOS draw only the inner line there. Android draws both where one `text` holds the other, and only the inner one where the outer line belongs to a `column`, a `button` or another box. In an Android app where no line has a colour or an offset, an inner underline under letters of another size also shows alone.
+In this example the green line runs under the whole sentence. The red line starts under “the” and ends under “point”.
+
+On iOS, macOS and Android, a strike through a label keeps the colour and size of the element that declares it. A smaller word can add its own underline. The green strike in this example continues across both words, even when they wrap. The blue underline belongs to “today” alone.
+
+```contract
+component Offer:
+  view:
+    text font-size=24 color="#245c46" text-decoration="line-through":
+      text "Ends "
+      text "today" font-size=18 color="#222222" text-decoration="underline #245bcc"
+```
+
+On Linux and Windows, set the strike colour explicitly if the letters change colour. Each run places the strike using its own font and shows only the innermost strike.
 
 A box with `position="absolute"` or `position="fixed"` shows its own underline and none of the boxes around it.
 

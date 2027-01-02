@@ -61,15 +61,21 @@ fn seeded_an_app_draws_beside_its_queries() {
     use exact_linux_api::{decode, encode, live, Provider};
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
-    let describe = |canvas: &str| {
+    let describe = |name: &str| {
+        let canvas = format!("canvas surface={name} width=100 height=40");
+        let asked = name.split('(').next().unwrap();
         let source = format!(
             r#"type Seen = {{ level: number }}
 component App:
   resource status = status() as shape string else empty()
   resource level = exactSurface("meter") as shape Seen
+  mutation answer as shape string
+  action ask:
+    send answer = requestPermission("accelerometer", "{asked}")
   view:
     column:
       text status
+      button "Shake" press=ask
       {canvas}
 "#
         );
@@ -78,7 +84,7 @@ component App:
         let plan = contract::compile_path(&entry).unwrap();
         (live::describe(root, &plan, false, "meter-logic"), plan)
     };
-    let canvas = "canvas surface=meter(1, 2) width=100 height=40";
+    let canvas = "meter(1, 2)";
     let manifest = |more| {
         let app = format!(r#"{{"app":{{"id":"org.example.meter","name":"Meter"}}{more}}}"#);
         fs::write(root.join("app.json"), app).unwrap();
@@ -88,7 +94,7 @@ component App:
     let refused = describe(canvas).0.unwrap_err();
     assert!(refused.contains("drawing surfaces"), "{refused}");
     manifest(METER);
-    let refused = describe("canvas surface=log width=100 height=40").0;
+    let refused = describe("log").0;
     assert!(refused.unwrap_err().contains("\"log\" has no drawer"));
 
     let (app, plan) = describe(canvas);
@@ -150,6 +156,26 @@ component App:
         .replace("postMessage(\"level\", \"meter\")", "said = \"\"");
     let refused = describe(&without, METER).unwrap_err();
     assert!(refused.contains("has no canvas"), "{refused}");
+    // The canvas has no row either when the app asks it for nothing but the sensor.
+    let asking = source
+        .replace(
+            "  resource level = exactSurface(\"meter\") as shape Seen\n",
+            "",
+        )
+        .replace(
+            "  state said",
+            "  mutation answer as shape string\n  state said",
+        )
+        .replace(
+            "postMessage(\"level\", \"meter\")",
+            "send answer = requestPermission(\"accelerometer\", \"meter\")",
+        );
+    let refused = describe(&asking, "").unwrap_err();
+    assert!(
+        refused.contains("requestPermission() asks for a game"),
+        "{refused}"
+    );
+    describe(&asking, METER).unwrap();
     let (app, plan) = describe(source, METER).unwrap();
     let (read, _) = origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     assert!(read.surfaces.unwrap().names.contains("meter"));
@@ -240,6 +266,47 @@ fn seeded_an_app_brings_its_own_games() {
     assert!(refused.is_err());
 }
 
+/// A page that changes the models of its game needs more of the presenter than one that does not.
+#[cfg(feature = "surfaces")]
+#[test]
+fn seeded_a_page_with_models_needs_the_presenter_for_them() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.own","name":"Own"},"worlds":{"arena":"my-game"}}"#;
+    fs::write(root.path().join("app.json"), manifest).unwrap();
+    let page = |call: &str| {
+        let source = format!(
+            r#"type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  state opened = false
+  mutation model as shape bool
+  action change:
+    {call}
+  view:
+    column:
+      canvas surface=arena() width=100 height=40
+      button "Change" press=change
+"#
+        );
+        describe(root.path(), &contract::compile(&source).unwrap(), false)
+    };
+    assert!(!surfaces::models(&page("opened = true").unwrap()));
+    let elsewhere = r#"if page.platform == "web":
+      send model = unloadModel("arena", "stage")"#;
+    assert!(!surfaces::models(&page(elsewhere).unwrap()));
+    for call in [
+        r#"send model = loadModel("arena", "stage", "https://example.org/fox.model")"#,
+        r#"send model = unloadModel("arena", "stage")"#,
+    ] {
+        let app = page(call);
+        if cfg!(feature = "surface-models") {
+            assert!(surfaces::models(&app.unwrap()));
+        } else {
+            assert_eq!(app.unwrap_err(), surfaces::MODELS_REPAIR);
+        }
+    }
+}
+
 /// `app.json` serves every host, and the Linux entry can leave the canvas out.
 #[test]
 fn seeded_an_entry_without_a_canvas_has_no_surfaces() {
@@ -256,6 +323,7 @@ fn seeded_the_library_of_another_build_is_refused() {
     let mut surfaces = surfaces::Surfaces {
         names: Default::default(),
         sha256: String::new(),
+        models: false,
     };
     surfaces.seal(&file).unwrap();
     surfaces.check(&file).unwrap();

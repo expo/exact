@@ -16,7 +16,7 @@ use memo::*;
 pub use metrics::*;
 pub use simple::{
     is_image_in_flow, is_image_of_given_width, is_simple_absolute_image, is_simple_leaf,
-    measure_simple_leaf,
+    measure_open_image, measure_simple_leaf, natural_image_width,
 };
 
 type U = LayoutUnit;
@@ -370,9 +370,34 @@ pub fn measure_leaf_cached(
 /// natural size and no width or height in its style whose ratio is not that of its rounded size: it
 /// takes its width back from its height.
 #[cold]
-pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U; 2]> {
+pub fn measure_image(
+    s: &BoxStyle,
+    src: &dyn MeasureLeaf,
+    known: [Option<U>; 2],
+    edges: [U; 2],
+) -> Option<[U; 2]> {
     let natural = src.measure([None; 2]).ok()?;
     let size = natural.size;
+    if let Some(ratio) = s.own_image_ratio().ok()? {
+        let is_plain = natural.valid([None; 2])
+            && (natural.has_natural_size || known != [None; 2])
+            && natural.baseline.is_none()
+            && natural.contributions == size.map(MinMaxSizes::fixed);
+        let across = |to: usize, from: U| {
+            let border = s.transfer_border_size(ratio, edges, to, from + edges[1 - to]);
+            (border - edges[to]).max(ZERO)
+        };
+        return match known {
+            _ if !is_plain => None,
+            [None, Some(h)] => Some([across(0, h), h]),
+            [Some(w), h] => Some([w, h.unwrap_or_else(|| across(1, w))]),
+            // A natural width takes itself back from its height, which can round it.
+            [None, None] => {
+                let h = across(1, size[0]);
+                (across(0, h) == size[0]).then_some([size[0], h])
+            }
+        };
+    }
     let Some(ratio) = natural.ratio else {
         // Neither size gives the other. An image that has not loaded is empty, and a video 300px by
         // 150px.
@@ -401,23 +426,6 @@ pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2])
         [None, Some(h)] => [transfer(1, h)?, h],
         [Some(w), Some(h)] => [w, h],
     })
-}
-
-/// The answer for an image with an automatic size, or a height that is a percentage of an unknown
-/// one. The general solver has to find what the natural size of an image with two sizes decides.
-#[cold]
-#[inline(never)]
-pub fn measure_open_image(
-    s: &BoxStyle,
-    src: &dyn MeasureLeaf,
-    known: [Option<U>; 2],
-) -> Option<(U, U, U, Option<U>)> {
-    let open = s.size.contains(&LengthValue::Auto) || s.size[1].is_percentage();
-    if !s.leaf_sizing.is_replaced() || !open {
-        return None;
-    }
-    let [w, h] = measure_image(s, src, known)?;
-    Some((w, w, h, None))
 }
 
 /// A `natural_block_is_final()` leaf's unconstrained `(min_w, max_w, nat_h, baseline)`,
@@ -483,7 +491,7 @@ impl LeafConstraints {
                     resolve_length(values[a], space.percent_basis[a], calc)?
                         .map(|v| style.specified_border_size(v, a, edges[a]))
                 };
-                out[a] = size.map(|v| v - edges[a]);
+                out[a] = size.map(|v| (v - edges[a]).max(ZERO));
             }
             Ok(out)
         };
@@ -502,7 +510,7 @@ impl LeafConstraints {
                 if min[a].is_none() {
                     min[a] = space
                         .border_minimum(style, a, edges[a], calc)?
-                        .map(|v| v - edges[a]);
+                        .map(|v| (v - edges[a]).max(ZERO));
                 }
             }
             min.map(Option::unwrap_or_default)
@@ -701,7 +709,7 @@ fn answer(
     let calc = ctx.tree.calc_table();
     let padding = resolve_nonneg_edges(&style.padding, space.padding_basis(), calc)?;
     let mut edges = edge_extents(style.writing, padding, style.padding_edge_inset());
-    space.fit_edges(style, &mut edges);
+    space.fit_edges(style, &mut edges, calc)?;
     let content =
         if style.has_content_block_limits() && !intrinsic_query && !space.ignore_own_bounds[1] {
             Some(content_block(source, space, ctx, epoch, memos.as_deref_mut(), budget)? - edges[1])

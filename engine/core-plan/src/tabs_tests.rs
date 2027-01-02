@@ -1142,3 +1142,152 @@ fn editing_one_label_keeps_the_other_tab_rows() {
     };
     assert_eq!(edits(128), edits(512));
 }
+
+#[test]
+fn fixed_views_survive_opening_a_panel_in_a_new_window() {
+    for head in ["", r#"view height=17 testId="head""#] {
+        let source = KEPT_GROUP_PANELS
+            .replace("groups = [1, 2]", "groups = [2]")
+            .replace("if i == 50", "if i == 0")
+            .replace(
+                r#"testId="first""#,
+                &format!("listStyle=\"none\" testId=\"first\"\n                {head}"),
+            )
+            .replace(
+                r#"testId="body-b""#,
+                "testId=\"body-b\"\n                view height=23 testId=\"foot\"",
+            );
+        let mut s = panel_windows(&contract::compile(&source).unwrap());
+        assert!(s.target("body-a").is_some());
+        s.action(exact_plan::ActionsId(0), &[]).unwrap();
+        let first = s.target("first").unwrap();
+        assert!(s.target("body-b").is_some());
+        let foot = s.target("foot").unwrap();
+        s.report_window(first, 1200.).unwrap();
+        let children = s.reader().child_order(first);
+        if !head.is_empty() {
+            assert_eq!(children.get(0), Some(s.target("head").unwrap()));
+        }
+        assert_eq!(children.get(children.len() - 1), Some(foot));
+    }
+}
+
+#[test]
+fn fixed_views_stay_in_an_empty_panel_window() {
+    let source = KEPT_GROUP_PANELS
+        .replace("groups = [1, 2]", "groups = [2]\n  state count = 0")
+        .replace(
+            "groups = [1]",
+            "groups = [1]\n  action toggle\n    count = 3 - count",
+        )
+        .replace("range(100)", "range(count)")
+        .replace("if i == 50", "if i == 0")
+        .replace(
+            r#"testId="first""#,
+            "listStyle=\"none\" testId=\"first\"\n                view height=17 testId=\"head\"",
+        )
+        .replace(
+            r#"testId="body-b""#,
+            "testId=\"body-b\"\n                view height=23 testId=\"foot\"",
+        );
+    let mut s = panel_windows(&contract::compile(&source).unwrap());
+    for (action, rows) in [(0, 0), (1, 3), (1, 0)] {
+        s.action(exact_plan::ActionsId(action), &[]).unwrap();
+        let id = s.target("first").unwrap();
+        s.report_window(id, 0.).unwrap();
+        assert_eq!(s.target("body-b").is_some(), rows != 0);
+        let children = s.reader().child_order(id);
+        assert_eq!(children.len(), rows + 2);
+        assert_eq!(children.get(0), s.target("head"));
+        assert_eq!(children.get(rows + 1), s.target("foot"));
+    }
+}
+
+#[test]
+fn a_shared_list_opens_the_tab_panel_in_its_callers_row() {
+    let source = r#"component App:
+  state selected = false
+  action pick:
+    selected = true
+  view:
+    main navigationKey=(selected ? "b" : "a") navigationBack="back":
+      row role="tablist":
+        button role="tab" aria-controls="a" aria-selected=(!selected) aria-label="A" height=24
+        button role="tab" aria-controls="b" aria-selected=selected aria-label="B" press=pick height=24
+      column role="tabpanel" id="a" position="static":
+        view navigationKey="a" height=12 testId="body-a"
+      Feed(name="first"):
+        for i in range(100) key=i:
+          view height=24
+      Feed(name="second"):
+        for i in range(100) key=i:
+          column height=24:
+            if i == 50:
+              column role="tabpanel" id="b" testId="panel-b" height=12:
+                view height=12 testId="body-b"
+component Feed(name: string):
+  slot
+  view:
+    list testId=name virtualized=true listStyle="none" estimated-item-height=24 height=96:
+      view height=17
+      children
+"#;
+    for source in [
+        source.to_owned(),
+        source.replace("      view height=17\n", ""),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(plan.component_uses.len(), 2);
+        let mut links = DYNAMIC;
+        links.property_mask |= COMPONENTS;
+        let mut s = panel_windows_with(&plan, links);
+        let port = s.target("second").unwrap();
+        s.report_window(port, 1200.).unwrap();
+        assert!(s.target("panel-b").is_some());
+        assert_eq!(bodies(&s), [true, false]);
+        s.action(exact_plan::ActionsId(0), &[]).unwrap();
+        assert!(s.target("body-b").is_some());
+    }
+}
+
+#[test]
+fn saving_a_list_and_its_sibling_keeps_the_next_tab_selectable() {
+    let source = r#"component App:
+  state selected = 0
+  action pick:
+    selected = 1
+  view:
+    main navigationKey=`${selected}` navigationBack="back":
+      row role="tablist":
+        button height=24 role="tab" aria-controls="panel-a" aria-selected=(selected == 0) aria-label="A"
+        button height=24 role="tab" aria-controls="panel-b" aria-selected=(selected == 1) press=pick aria-label="B"
+      for j in [2] key=j:
+        text (j == 2 ? "Two outside" : "Other") testId="outer"
+      list height=96 virtualized=true estimated-item-height=24:
+        for i in range(100) key=i:
+          text (i == 2 ? "Two inside" : "Row") height=24 testId=`row-${i}`
+      column position="static" role="tabpanel" id="panel-a" height=12:
+        view navigationKey="0" height=12 testId="body-a"
+      column position="static" role="tabpanel" id="panel-b" height=12:
+        view navigationKey="1" height=12 testId="body-b"
+"#;
+    let mut s = panel_windows(&contract::compile(source).unwrap());
+    let saved = contract::compile(&source.replace("Two", "Second")).unwrap();
+    let links = Links {
+        regions: Some(TAB_REGIONS),
+        columns: Some(&TAB_COLUMNS),
+        ..DYNAMIC
+    };
+    s.save_presentation(
+        PlanRef::new(saved),
+        links,
+        &[exact_core::SlotId::initial(0)],
+    )
+    .unwrap();
+    for (id, label) in [("outer", "Second outside"), ("row-2", "Second inside")] {
+        assert_eq!(s.reader().get(s.target(id).unwrap()).unwrap().text, label);
+    }
+    assert_eq!(bodies(&s), [true, false]);
+    s.action(exact_plan::ActionsId(0), &[]).unwrap();
+    assert_eq!(bodies(&s), [true, true]);
+}

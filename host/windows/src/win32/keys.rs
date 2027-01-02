@@ -53,6 +53,20 @@ pub fn layout(key: u16, held: Held, graph: bool) -> Option<Value> {
     character.map(Value::Character)
 }
 
+/// Whether the right Alt is down for the message that the window hears now.
+#[cfg(feature = "forms")]
+pub fn right_alt() -> bool {
+    unsafe { GetKeyState(VK_RMENU.into()) < 0 }
+}
+
+/// Whether a key types something with AltGr in the keyboard's layout.
+#[cfg(feature = "forms")]
+pub fn has_graph() -> bool {
+    // The digits and letters, then the keys with signs, whose places differ between layouts.
+    let mut keys = (VK_0..=VK_Z).chain(VK_OEM_1..=VK_OEM_102);
+    keys.any(|key| layout(key, Held::default(), true).is_some())
+}
+
 /// What a key that goes to a field is, before the field has it. None for a key that stays with the
 /// system or an input method, for a modifier alone and for an accent that waits for its letter.
 #[cfg(feature = "forms")]
@@ -136,4 +150,34 @@ pub fn name(message: u32, key: u16, held: Held) -> Option<&'static str> {
         }
         _ => return None,
     })
+}
+
+/// Snapshot modifiers and toggles together on the thread that took the message.
+pub unsafe fn message_keys() -> Held {
+    let mut state = [0; 256];
+    let ready = GetKeyboardState(state.as_mut_ptr()) != 0;
+    let key = |vk: u16| {
+        if ready {
+            state[usize::from(vk)]
+        } else {
+            let value = GetKeyState(vk.into());
+            (value as u8 & 1) | if value < 0 { 0x80 } else { 0 }
+        }
+    };
+    let down = |vk| key(vk) & 0x80 != 0;
+    let held = Held {
+        shift: down(VK_SHIFT),
+        control: down(VK_CONTROL),
+        alt: down(VK_MENU),
+        meta: down(VK_LWIN) || down(VK_RWIN),
+        locks: 0,
+    };
+    crate::turns::with_locks(held, key(VK_CAPITAL), key(VK_NUMLOCK), key(VK_SCROLL))
+}
+
+pub unsafe fn modifiers() -> Held {
+    Held {
+        locks: 0,
+        ..message_keys()
+    }
 }

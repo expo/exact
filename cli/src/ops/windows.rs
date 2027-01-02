@@ -137,7 +137,7 @@ fn streams(root: &Path, plan: &Plan, dev: bool) -> Result<String, String> {
 
 pub(super) fn select_scroll_views(root: &Path, map: &contract::SourceMap, plan: &mut Plan) {
     let app = api::describe(root, false).unwrap_or_default();
-    map.select_scroll_views(plan, |plan| api::scrolling(plan, &app));
+    map.select_scroll_views(plan, |plan, site| api::scrolling(plan, &app, site));
 }
 
 /// The bytecode of app.ts.
@@ -395,6 +395,7 @@ fn compile_in(
     };
     let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan)?;
     let mut app = api::describe(root, dev)?;
+    app.script = super::linux::has_script(&map, &plan);
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
         if portable && root.join("app.swift").is_file() {
             return Err("app.swift needs the Swift runtime DLLs beside the program. Choose a folder for --out so the release includes them.".into());

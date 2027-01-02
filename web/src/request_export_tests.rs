@@ -183,11 +183,6 @@ fn request_export_names_unsupported_features_before_publishing() {
             json!({"surfaces":{"meter":"m::Meter"}}),
             surface,
         ),
-        (
-            "drawing surfaces",
-            json!({"web_drawers":{"meter":{"wasm":"drawer.wasm","memory_pages":1}}}),
-            surface,
-        ),
     ];
     for (name, mut manifest, view) in cases {
         manifest["app"] = json!({"id":"dev.exact.web.export","name":"Export"});
@@ -204,18 +199,6 @@ fn request_export_names_unsupported_features_before_publishing() {
             source
         };
         let app = app_of(&manifest.to_string(), &source, &[]);
-        if name == "drawing surfaces" {
-            let drawer = wat::parse_str(
-                r#"(module
-                (@custom "exact.drawer.layout" "{\"version\":3,\"args\":[]}")
-                (memory (export "memory") 1 1)
-                (global (export "__heap_base") i32 (i32.const 8))
-                (func (export "draw_layout") (result i32) i32.const 1826105702)
-                (func (export "draw_run") (param i32 i32 i32) (result i32) i32.const 0))"#,
-            )
-            .unwrap();
-            std::fs::write(app.path().join("drawer.wasm"), drawer).unwrap();
-        }
         let site = release_at(app.path(), app.path().join("site"));
         let recording = crate::build_record::Recording {
             toolchain: "test",
@@ -363,7 +346,9 @@ fn request_export_rollback_leaves_a_completed_sibling_loadable() {
         .unwrap()
         .archive(&census, &prepared.plan)
         .unwrap();
-    let pending = archive.stage(parent.path(), &digests).unwrap();
+    let pending = archive
+        .stage(parent.path(), &digests, &prepared.files)
+        .unwrap();
     let built = build_public(&second, None, &["lookup"]);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let error = output::publish_with_measure(&first.out, prepared.files, crate::Measure::RawOnly)
@@ -379,7 +364,7 @@ fn request_export_rollback_leaves_a_completed_sibling_loadable() {
     let file = Path::new(private["path"].as_str().unwrap());
     let pin = private["sha256"].as_str().unwrap();
     seven(&load_public(&second.out, file, pin, &["lookup"]).unwrap());
-    assert_eq!(parent.path().read_dir().unwrap().count(), 3);
+    assert_eq!(parent.path().read_dir().unwrap().count(), 4);
 }
 
 #[cfg(unix)]
@@ -624,4 +609,93 @@ fn request_markup_keeps_the_row_targets_of_the_published_script() {
     for name in ["entry", "anchor", "tip"] {
         assert_eq!(page.html.matches(&format!(r#"id="{name}@"#)).count(), 2);
     }
+}
+
+#[test]
+fn request_export_checks_the_staged_server_before_publishing() {
+    let app = app_of(MANIFEST, FIXTURE, &[("app.ts", APP)]);
+    let parent = tempfile::tempdir().unwrap();
+    let site = release_at(app.path(), parent.path().join("site"));
+    let mut census = Census::default();
+    census.offline = true;
+    census.prepare_requests = Some(Preparation::for_export(&["lookup"]));
+    let mut prepared = crate::prepare_recorded(&site, &mut census).unwrap();
+    let server = prepared
+        .server
+        .unwrap()
+        .archive(&census, &prepared.plan)
+        .unwrap();
+
+    // The file's digest will match. Only projecting the archived plan can catch this change.
+    let html = prepared.files.get_mut("routes/1.html").unwrap();
+    let original = std::str::from_utf8(html).unwrap();
+    *html = original.replacen("<main ", "<main hidden ", 1).into_bytes();
+    let error = output::publish_recorded(
+        &site.out,
+        prepared.files,
+        prepared.receipt,
+        &mut prepared.assets,
+        crate::Measure::RawOnly,
+        Some(server),
+    )
+    .err()
+    .expect("a mismatched document was published");
+    assert!(error.message.contains("routes/1.html"), "{error:?}");
+    assert_eq!(parent.path().read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn a_deployed_server_logs_where_the_app_declares_what_it_refused() {
+    let source = edit(&[(
+        "link href=\"/\" testId=\"back\"",
+        "link href=item.title testId=\"back\"",
+    )]);
+    let app = app_of(MANIFEST, &source, &[("app.ts", APP)]);
+    let site = release_at(app.path(), app.path().join("site"));
+    let built = build_public(&site, None, &["lookup"]);
+    let private = &built.result["request_server"];
+    let file = Path::new(private["path"].as_str().unwrap());
+    let places = file.with_extension("places");
+    let bytes = std::fs::read(&places).unwrap();
+    let second = app_of(MANIFEST, &format!("\n{source}"), &[("app.ts", APP)]);
+    let built_again = build_public(
+        &release_at(second.path(), second.path().join("site")),
+        None,
+        &["lookup"],
+    );
+    let sibling = &built_again.result["request_server"]["places"];
+    let load = || {
+        load_public(
+            &site.out,
+            file,
+            private["sha256"].as_str().unwrap(),
+            &["lookup"],
+        )
+        .unwrap()
+    };
+    let refuse = |server: &Server| ask(server, LIMITS, |_| Ok(json!({"title": "/vault"})));
+    let server = load();
+    let valid = ask(&server, LIMITS, |_| Ok(json!({"title": "/"})));
+    assert_eq!(valid.status, 200);
+    std::fs::copy(sibling.as_str().unwrap(), &places).unwrap();
+    assert_ne!(std::fs::read(&places).unwrap(), bytes);
+    let unavailable = "source locations unavailable";
+    assert!(refuse(&server).log.unwrap().contains(unavailable));
+    std::fs::remove_file(&places).unwrap();
+    let missing = load();
+    assert!(refuse(&missing).log.unwrap().contains(unavailable));
+    std::fs::write(&places, bytes).unwrap();
+    assert!(refuse(&missing).log.unwrap().contains(unavailable));
+    assert!(refuse(&server).log.unwrap().contains(unavailable));
+    let server = load();
+    let page = refuse(&server);
+    std::fs::remove_file(&places).unwrap();
+    assert_eq!(refuse(&server).log, page.log);
+    assert_eq!(page.status, 500, "{page:?}");
+    let line = source.lines().position(|l| l.contains("\"back\"")).unwrap();
+    let place = format!("app.contract:{}:14: web.static-required", line + 1);
+    let log = page.log.unwrap();
+    assert!(log.starts_with("Cannot serve /details/:id: "), "{log}");
+    assert!(log.ends_with(&place), "{log} {place}");
+    assert!(!page.html.contains("vault"));
 }
