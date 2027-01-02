@@ -38,4 +38,5 @@ raw = 69183
 # The same replace: +36 Brotli bytes.
 # Back to a recorded visit, a dialog that opens again with its page and the menu column: +126
 # Brotli bytes.
-brotli = 17121
+# The page that a `reset` opens takes the focus: +4 Brotli bytes.
+brotli = 17125

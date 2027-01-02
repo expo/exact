@@ -7,9 +7,11 @@ use exact_kernel_style::{
     Color, PropId, StyleId,
 };
 use exact_plan::{BindingKind, BindingsRow, Code, Operand, Plan, StrId, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     ops::Range,
+    path::Path,
     sync::Arc,
 };
 
@@ -36,6 +38,63 @@ pub(crate) struct Preparation {
     pub seed: Seed,
     #[cfg(test)]
     pub fallback: Option<&'static str>,
+}
+
+/// The digest of the inputs that no change of paint can answer for.
+pub(crate) fn environment(
+    inputs: &BTreeMap<String, Vec<u8>>,
+    editable: &BTreeSet<&Path>,
+    assets: &crate::assets::Cache,
+    wasm: Option<&str>,
+) -> String {
+    let mut digest = Sha256::new();
+    for (name, bytes) in inputs {
+        if !editable.contains(Path::new(name)) {
+            digest.update((name.len() as u64).to_le_bytes());
+            digest.update(name);
+            digest.update((bytes.len() as u64).to_le_bytes());
+            digest.update(bytes);
+        }
+    }
+    crate::assets::fingerprint(&mut digest, assets, inputs);
+    digest.update(wasm.unwrap_or("").as_bytes());
+    format!("{:x}", digest.finalize())
+}
+
+impl Preparation {
+    /// Answers the replaced literal from the publication on screen if it can, and keeps this
+    /// plan as the draft of the next one.
+    pub fn prepare(
+        &mut self,
+        plan: &WebPlan,
+        compiled: &Plan,
+        environment: String,
+        pointer: &str,
+        snapshot: bool,
+    ) {
+        let delta = (|| {
+            let current = self.current.as_ref().ok_or("no retained paint baseline")?;
+            let shift = (self.shift.take()).ok_or("edit does not replace one fixed literal")?;
+            if snapshot {
+                return Err("snapshot inputs need settlement");
+            }
+            current.delta(
+                plan,
+                (&environment, pointer),
+                self.token,
+                self.author_color.as_deref(),
+                shift,
+                #[cfg(test)]
+                self.seed,
+            )
+        })();
+        #[cfg(test)]
+        {
+            self.fallback = delta.as_ref().err().copied();
+        }
+        self.delta = delta.ok();
+        self.draft = Some((compiled.clone(), environment, pointer.to_owned()));
+    }
 }
 
 #[cfg(test)]

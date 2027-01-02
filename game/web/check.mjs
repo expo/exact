@@ -64,6 +64,7 @@ const outcome = await owner.run(async () => {
   // The layered example: a page's frames are a window's, and the ring draws them (LLP 1183.006 lane 0).
   await run([process.execPath, 'game/2d/tests/layered.mjs']);
   await run([process.execPath, 'game/post/tests/lit.mjs']);
+  await run([process.execPath, 'test', 'game/3d/tests/upload-order.test.mjs']);
   await run([process.execPath, 'game/3d/tests/page.mjs']);
   // The mixer the sounding page loads for each way its sounds reach it, and what its audio thread then plays: a case is a build.
   for (const name of Object.keys(banks)) await run([process.execPath, 'game/web/tests/banks.mjs', name]);
