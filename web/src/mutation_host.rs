@@ -408,6 +408,20 @@ pub(super) fn page_request_template(
         );
         template.push_str(&crate::events::compact_script(&script));
     }
+    if writes && sources::fences_sends(plan) {
+        let choices = [
+            ("refresh", !plan.mutation_refreshes.is_empty()),
+            ("kept", !plan.kept_mutations.is_empty()),
+            ("shares", crate::commands::sends_share(plan)),
+            ("owners", owners),
+            ("keys", keys),
+            ("handlers", handlers),
+            ("queues", !newest),
+        ];
+        let share = format!("'{}'", exact_plan::SHARE_SEND);
+        let fence = include_str!("mutation-fence.js").replace("/*share*/", &share);
+        template.push_str(&crate::events::compact_script(&select(&fence, &choices)));
+    }
     super::kept::select(plan, &template)
 }
 
@@ -578,6 +592,7 @@ pub(super) fn install_inspector(
 ) -> Option<std::ops::Range<usize>> {
     let inspector = census.inspector.get_or_insert_with(|| {
         if stateful
+            && !census.unpublished
             && census.dev_site.is_some()
             && !census.data_regions
             && !census.edit_only

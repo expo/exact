@@ -633,10 +633,11 @@ component Sort:
 
 The Sort menu works on the web, iOS, macOS, Android, Linux and Windows. On iOS and macOS, the Sort button opens a native pull-down in the page body.
 
-The web and Android draw the menu in the page's own style: below its button and inside the window, with padded items. A `role="menuitemradio"` or `role="menuitemcheckbox"` shows a check mark while its `aria-checked` is true. Your own styles replace this look one element at a time:
+On the web and Android, the menu opens below its button and stays inside the window. A `position-area`, `position` or inset on the menu puts it where you specify. Use `role="menuitemradio"` or `role="menuitemcheckbox"` with `aria-checked` to show a check mark while the value is true.
 
-- A menu with a `position-area`, a `position` or an inset of its own stays where you put it.
-- A menu or an item with any other style, a `class` or a `style` gets no look from Exact, so write all of it. An item can have a `color` and a font of its own and keep the look.
+On the web, a menu with a checkable button reserves space for the mark at the start of every row, before any image. The space moves to the right in right-to-left text. Your styles override individual defaults. For example, changing a row’s padding keeps its check mark.
+
+On Android, a menu or item with its own look, `class` or `style` needs all its styling. An item can keep the defaults when you change just its `color` or font.
 
 On iOS and macOS, set `-exact-menu-indicator="visible"` on a native page button that opens a `role="menu"` popover by its literal ID. A chevron follows the title and takes the button's one symbol slot. With `"hidden"` the chevron takes no space. Omit the attribute or use `"automatic"` for the platform default.
 
@@ -1560,7 +1561,9 @@ component App:
 
 On iOS and macOS, put the bar and the list in the same relative column. The list fills the column, so rows can scroll behind the bar. On the bar, `-exact-scroll-content-inset="bottom #books 8px"` reserves the bar’s height for the list with `id="books"` and its vertical scroll indicator. The last row gets another 8 points of space. Omit `8px` for no extra gap.
 
-If a bar stays mounted as the pane changes, use the same condition for the list’s `id=(compact ? "books" : "detail-books")` and the bar’s `-exact-scroll-content-inset=(compact ? "bottom #books 8px" : "bottom #detail-books 8px")`. Both choices must be literal declarations. The previous list loses the bar’s inset as the new list gains it.
+If a bar stays mounted as the pane changes, use the same condition for the list’s `id=(compact ? "books" : "detail-books")` and the bar’s `-exact-scroll-content-inset=(compact ? "bottom #books 8px" : "bottom #detail-books 8px")`. Write a whole declaration for each choice. The previous list loses the bar’s inset as the new list gains it.
+
+When two visits of a route are on screen at once, or a view repeats, give each list its own ID with a template. With `` id=`books-${visit}` `` on the list, write `` -exact-scroll-content-inset=`bottom #books-${visit} 8px` `` on the bar. Only the ID can vary at runtime. Keep the gap fixed.
 
 ```contract
 component App:
@@ -2970,6 +2973,24 @@ component App:
 
 ### Confirm before removing a row
 
+If you only need the button the person chose, open the dialog with `command="show-modal"` and leave out `bind`. Give its `close` action one `string` parameter. A button inside the dialog with `command="close"` passes its `value`. Use the same ID for `commandfor` and the dialog.
+
+```contract
+component App:
+  state result = ""
+  action finish(choice: string):
+    result = choice
+  view:
+    column:
+      text result
+      button "Ask" commandfor="d" command="show-modal"
+      dialog id="d" close=finish aria-label="Confirm" closedby="any":
+        button "Archive" commandfor="d" command="close" value="archive"
+        button "Cancel" commandfor="d" command="close"
+```
+
+Cancel, Escape, Back, a press outside that dismisses the dialog and `close("d")` all pass `""`, even after an earlier Archive. Give the action no parameters if you only need to know that the dialog closed.
+
 Bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Both can be on a page or in an `if`, and a row can be a component that gets `ask` as a prop. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
 
 ```contract
@@ -2995,7 +3016,7 @@ component Orders:
 
 When the dialog closes, including on Cancel or Escape, Exact clears `pending` and runs `finish` in one turn. `finish` still reads the opening item. If that order is already gone, the filter removes nothing. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
 
-The `value` of the button that closed the dialog is the argument of `finish`. With several buttons, such as Archive and Always Archive, give each its own `value`. The parameter is optional: Cancel, Escape and `close("remove")` pass `none`. To let `exact check` catch a misspelled value, declare `enum Choice = *"once" | "always"` and `choice: Choice?`. A `value` needs `command="close"` and takes the place of `press`. A dialog without `bind` passes none.
+The `value` of the button that closed the dialog is the argument of `finish`. With several buttons, such as Archive and Always Archive, give each its own `value`. The parameter is optional: Cancel, Escape and `close("remove")` pass `none`. To let `exact check` catch a misspelled value, declare `enum Choice = *"once" | "always"` and `choice: Choice?`. A `value` needs `command="close"` and takes the place of `press`.
 
 Assigning a different item closes the first dialog and opens a fresh one, which starts without a value. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`.
 
@@ -3861,7 +3882,7 @@ An element that an `if` removes during a hold hears nothing more, so end the hol
 
 On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. A second finger neither ends the hold nor sends events. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A scroll bar inside the element keeps its own press, unless a container around it has `pointerdowncapture`: then the press and its end are heard as in Chromium. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself. A `dialog` also hears a press on its backdrop. As on the web, `offsetX` and `offsetY` are then measured from the dialog and can be negative. With `pointer-events="none"` it hears only the children that set `pointer-events="auto"`.
 
-On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game can't use them on Linux yet. An app with native modules, local reminders or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can use them, and so can an app with a collection.
+On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, and an element inside a button or a link. A [word of a text](controls.md#press-one-control-inside-another) hears them. An app with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game can't use them on Linux yet. An app with native modules, local reminders or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can use them, and so can an app with a collection.
 
 This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on every host:
 

@@ -282,7 +282,7 @@ pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES, POINTE
 pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 #[cfg(exact_list_text)]
 pub use state::{HeldRows, RowText};
-#[cfg(feature = "choice-rows")]
+#[cfg(any(feature = "choice-rows", exact_choice_keys))]
 pub use state::{RowItem, BOUNDARIES, OFF};
 
 /// Internal command carrying the dialog that follows a committed blur.
@@ -675,6 +675,8 @@ pub fn gesture_edges(plan: &Plan) -> bool {
 
 mod bar_properties;
 pub use bar_properties::*;
+mod bar_target;
+pub use bar_target::{bar_over_native_view, bar_reaches_native_view, has_bottom_bar};
 mod control_properties;
 pub use control_properties::*;
 mod host_properties;
@@ -1261,6 +1263,30 @@ impl Links {
         site: impl FnMut(AdmissionSite, &str),
     ) -> Result<Admission, String> {
         self.admit_linked_on::<true, { u32::MAX }>(host, p, site)
+    }
+
+    /// Inspect a plan as an iOS archive compiled with the flags that `linked` accepts.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub fn admit_archive(
+        self,
+        p: &Plan,
+        linked: impl Fn(&str) -> bool,
+        site: impl FnMut(AdmissionSite, &str),
+    ) -> Result<Admission, String> {
+        let host = AdmissionHost::UIKit;
+        let lookup = self.target_lookup::<{ u32::MAX }>(host);
+        let apart = |key: &str| {
+            let mut rows = support::TOOL_ROWS.iter();
+            rows.any(|(flag, keys)| keys.iter().any(|own| *own == key) && !linked(flag))
+        };
+        inspect_selected::<true, { u32::MAX }, false>(
+            p.into(),
+            |key| lookup(key).filter(|_| !apart(key)),
+            |_| host,
+            &mut code::Scan::default(),
+            self,
+            site,
+        )
     }
 
     /// Inspect a plan as `host` does in a product with this selection.
