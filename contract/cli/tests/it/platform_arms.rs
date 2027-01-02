@@ -2,6 +2,7 @@
 //! (LLP 1258.003 D4). `cli/tests/table/platform.rs` has the hosts' own findings.
 
 use crate::folder::Folder;
+use exact_core_plan::BindingKey;
 use exact_plan::Plan;
 
 const APP: &str = "app App uses [http(\"https://one.example\"), http(\"https://two.example\")]
@@ -377,20 +378,21 @@ component App:
     }
 }
 
+const DIRECTORY: &str = r#"component App:
+  state groups: string[2] = ["A", "B"]
+  view:
+    column height=180:
+      list listStyle="plain" virtualized=true height=180 searchSectionIndex=false:
+        for g in groups key=g:
+          section sectionIndexLabel=g:
+            text g height=200
+"#;
+
 #[test]
 fn section_index_is_an_ios_projection() {
     let dir = Folder::new();
     let path = dir.join("app.contract");
-    let src = r#"component App:
-  state groups: string[3] = ["", "A", "B"]
-  view:
-    column height=180:
-      list id="words" listStyle="plain" virtualized=true height=180 searchSectionIndex=true:
-        for g in groups key=g:
-          section sectionIndexLabel=g:
-            text g height=150
-"#;
-    std::fs::write(&path, src).unwrap();
+    std::fs::write(&path, DIRECTORY).unwrap();
     for host in HOSTS {
         let mut session = contract::CompileSession::new();
         let compiled = session
@@ -435,5 +437,90 @@ fn a_section_index_preserves_a_single_root() {
       section sectionIndexLabel="B":
         text "Berry"
 "#;
-    assert_eq!(refused(app, Some("ios")), []);
+    for host in HOSTS {
+        assert_eq!(refused(app, Some(host)), []);
+        let repeated = app.replace("Label=\"B\"", "Label=\"A\"");
+        assert!(refused(&repeated, Some(host))[0]
+            .1
+            .contains("different `sectionIndexLabel`"));
+    }
+    let margin = app.replace("list height", "list margin-right=10 height");
+    assert!(refused(&margin, Some("ios"))[0]
+        .1
+        .contains("margin-inline-end"));
+}
+
+#[test]
+fn section_index_reads_the_local_bindings_at_the_list() {
+    let (head, list) = DIRECTORY.split_once("      list").unwrap();
+    let list = format!("list{list}").replace("Label=g", "Label=(first + g)");
+    for (start, spaces, end) in [
+        ("let first = \"Z\"", 6, ""),
+        ("for first in groups key=first:", 8, ""),
+        (
+            "match groups.at(0):\n        case some(first):",
+            10,
+            "        case none:\n          empty\n",
+        ),
+    ] {
+        let mut source = format!("{head}      {start}\n");
+        for line in list.lines() {
+            let line = line.strip_prefix("      ").unwrap_or(line);
+            source.push_str(&format!("{}{line}\n", " ".repeat(spaces)));
+        }
+        source.push_str(end);
+        assert_eq!(refused(&source, Some("ios")), [], "{source}");
+    }
+}
+
+#[test]
+fn section_index_checks_the_declarations_even_where_the_index_is_absent() {
+    for (from, to, remedy) in [
+        ("Label=g", "Label=123", "sectionIndexLabel"),
+        ("Index=false", "Index=groups.length", "searchSectionIndex"),
+        (" sectionIndexLabel=g", "", "sectionIndexLabel"),
+        ("listStyle=\"plain\"", "listStyle=\"none\"", "listStyle"),
+        ("listStyle=\"plain\"", "", "listStyle"),
+        (
+            "section sectionIndexLabel=g:\n            text",
+            "if true:\n            section sectionIndexLabel=g:\n              text",
+            "direct",
+        ),
+    ] {
+        let app = DIRECTORY.replace(from, to);
+        for host in HOSTS {
+            let errors = refused(&app, Some(host));
+            assert!(
+                errors.iter().any(|(_, msg)| msg.contains(remedy)),
+                "{host} {app} {errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn section_index_keeps_test_ids_and_english_defaults_out_of_authored_content() {
+    let dir = Folder::new();
+    for lang in ["en", "de"] {
+        dir.write(&format!("strings/{lang}.json"), r#"{"save":"A"}"#);
+    }
+    dir.write("app.contract", DIRECTORY);
+    let path = dir.at("app.contract");
+    let mut session = contract::CompileSession::new();
+    let report = session.check_path_source_for_target(&path, DIRECTORY, Some("ios"));
+    assert!(report.ok, "{:?}", report.diagnostics);
+    let compiled = session
+        .check_target(&path, Some("ios"), &mut Default::default())
+        .unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!()
+    };
+    assert!(!plan
+        .bindings
+        .iter()
+        .any(|b| b.is_prop(exact_kernel_style::PropId::TestId)));
+    assert!(!report
+        .diagnostics
+        .iter()
+        .any(|d| d.error.id == "lower-text-untranslated"));
 }

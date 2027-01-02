@@ -1299,3 +1299,89 @@ fn required_segments_resolve_overflow_on_both_axes() {
         }
     }
 }
+
+#[test]
+fn section_index_adjusts_the_value_and_reveals_the_matching_section() {
+    for sections in [
+        r#"        section sectionIndexLabel="" testId="first":
+          text "Find" height=240
+        section sectionIndexLabel="B" testId="second":
+          text "Berry" height=240"#,
+        r#"        for g, i in groups key=g:
+          section sectionIndexLabel=g testId=(i == 0 ? "first" : "second"):
+            text g height=240"#,
+    ] {
+        let src = format!(
+            r#"component App:
+  state groups: string[2] = ["", "B"]
+  view:
+    column height=180:
+      list testId="port" height=180 listStyle="plain" searchSectionIndex=true:
+{sections}
+"#
+        );
+        let dir = crate::folder::Folder::new();
+        dir.write("app.contract", &src);
+        let mut r = run(contract::compile_path(&dir.at("app.contract")).unwrap());
+        let rail = view_of(&r, "portIndex");
+        let value = |r: &Runner<_>| prop(r, "portIndex", PropId::AccessibilityValueText).unwrap();
+        assert_eq!(value(&r), "Search");
+        for (key, text, target) in [("ArrowUp", "B", "second"), ("ArrowDown", "Search", "first")] {
+            r.dispatch(rail, Event::key(key)).unwrap();
+            assert_eq!(value(&r), text);
+            let dest = prop(&r, target, PropId::Id).unwrap();
+            let commands = r.take_commands();
+            assert!(
+                commands
+                    .iter()
+                    .any(|c| c.name == "scrollIntoView"
+                        && c.args.first() == Some(&Value::str(&dest))),
+                "{commands:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn section_index_stays_in_its_panel_and_waits_for_its_first_measurement() {
+    use exact_kernel_style::{Dimension, Direction, PositionType};
+    let source = r#"component App:
+  state sectionRail0Height = 180
+  state groups: string[2] = ["A", "B"]
+  view:
+    column height=sectionRail0Height testId="panel":
+      if sectionRail0Height > 0:
+        match groups.at(0):
+          case some(first):
+            list testId="port" height=180 margin-inline-end=10 listStyle="plain" virtualized=true:
+              for g, i in groups key=i:
+                section sectionIndexLabel=(g + first):
+                  text g height=240
+          case none:
+            empty
+"#;
+    let file = crate::folder::Folder::app(&[("app.contract", source)]);
+    let mut r = run(contract::compile_path(&file).unwrap());
+    let style = |name| r.kernel().node(view_of(&r, name)).unwrap().style.clone();
+    assert_eq!(style("panel").position_type, PositionType::Relative);
+    assert_eq!(
+        style("port").margin_rows(Direction::Ltr)[1],
+        &Dimension::Points(34.)
+    );
+    let rail = view_of(&r, "portIndex");
+    let value = |r: &Runner<_>| prop(r, "portIndex", PropId::AccessibilityValueText).unwrap();
+    assert_eq!(value(&r), "AA");
+    let mut fields = vec![Value::Number(0.); 9];
+    fields[1] = Value::Number(80.);
+    fields[5] = Value::str("touch");
+    fields.extend(vec![Value::Bool(false); 4]);
+    let pointer = Value::record(fields);
+    r.dispatch(
+        rail,
+        Event::Custom(exact_plan::EventKind::Pointerdown, vec![pointer]),
+    )
+    .unwrap();
+    assert_eq!(value(&r), "AA");
+    r.dispatch(rail, Event::key("ArrowUp")).unwrap();
+    assert_eq!(value(&r), "BA");
+}

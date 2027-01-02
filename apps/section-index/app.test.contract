@@ -1,17 +1,17 @@
 test "The index reaches a section outside the window and returns to Search":
   clock settle
   expect tree missing "s1"
-  expect layout "port" right <= layout "sectionRail0Index" left
-  tap "sectionRail0Index" drag 0 18 from 12 120
+  expect layout "port" right <= layout "portIndex" left
+  tap "portIndex" drag 0 18 from 12 120
   expect layout "s1" top == layout "port" top
-  tap "sectionRail0Index" drag 0 -54 from 12 138
+  tap "portIndex" drag 0 -54 from 12 138
   expect layout "search" top == layout "port" top
   tap "archive"
   tap "filter"
   clock settle
-  tap "sectionRail0Index" drag 0 18 from 12 111
+  tap "portIndex" drag 0 18 from 12 111
   expect layout "s2" top == layout "port" top
   expect tree missing "s1"
-  tap "sectionRail0Index" drag 0 -36 from 12 129
+  tap "portIndex" drag 0 -36 from 12 129
   expect layout "search" top == layout "port" top
   expect tree missing "archived"
