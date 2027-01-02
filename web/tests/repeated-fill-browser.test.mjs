@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {press, publishedPages} from './support/published-pages.mjs';
 
-const {publish, newPage} = publishedPages('chromium');
+const {publish, published, newPage} = publishedPages('chromium');
 
 const DEPTH = 4;
 const indent = (text, by) => text.split('\n').map(line => ' '.repeat(by) + line).join('\n');
@@ -24,6 +24,25 @@ const wrapped = (i, shared) => {
   const inner = wrapped(i + 1, shared) + (i === 2 ? `\n${leaf('middle')}` : '');
   return shared ? `Wrap${i}(mode${i % 2}=mode${i % 2}):\n${indent(inner, 2)}` : arms(i, inner);
 };
+const tally = `component Tally(name: string):
+  slot
+  state n = 1
+  action up:
+    n = n * 2
+  view:
+    column:
+      button \`\${name} \${n}\` press=up
+      Pick(n=n)
+      children
+component Pick(n: number):
+  view:
+    if n == 1:
+      Leaf(n=n)
+    else:
+      Leaf(n=n + 1)
+component Leaf(n: number):
+  view:
+    text \`leaf \${n}\` width="6em"`;
 const source = shared => `component App:
   state mode0 = 0
   state mode1 = 0
@@ -48,25 +67,7 @@ ${shared ? Array.from({length: DEPTH}, (_, i) => `component Wrap${i}(mode${i % 2
   slot
   view:
 ${indent(arms(i, 'children'), 4)}
-`).join('') : ''}component Tally(name: string):
-  slot
-  state n = 1
-  action up:
-    n = n * 2
-  view:
-    column:
-      button \`\${name} \${n}\` press=up
-      Pick(n=n)
-      children
-component Pick(n: number):
-  view:
-    if n == 1:
-      Leaf(n=n)
-    else:
-      Leaf(n=n + 1)
-component Leaf(n: number):
-  view:
-    text \`leaf \${n}\` width="6em"
+`).join('') : ''}${tally}
 `;
 
 // What a reader can tell about the page, and which elements are new since the last reading.
@@ -101,11 +102,10 @@ const steps = [
   ['the root state again', page => press(page, 'Add')],
 ];
 
-for (const mode of ['release', 'development']) test(`${mode}: stateful children in both arms act as their copies`, async () => {
+// Publishes the page with wrappers and the page written out, and compares them after each step.
+async function compared(name, source, steps, mode) {
   const sites = [true, false].map(shared =>
-    publish(shared ? 'shared' : 'copied', source(shared), ...(mode === 'development' ? ['--dev'] : [])).site);
-  const bytes = sites.map(site => readFileSync(join(site, 'index.html')).length);
-  if (mode === 'release') expect(bytes[0]).toBeLessThan(bytes[1] / 2);
+    publish(name + (shared ? '-shared' : '-copied'), source(shared), ...(mode === 'development' ? ['--dev'] : [])).site);
   const seen = [];
   for (const site of sites) {
     const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
@@ -129,7 +129,104 @@ for (const mode of ['release', 'development']) test(`${mode}: stateful children 
       server.stop(true);
     }
   }
-  for (const [i, [name, shown]] of seen[0].entries()) expect(shown, name).toEqual(seen[1][i][1]);
-  // The arm that comes back starts again.
-  expect(seen[0].at(-1)[1][1].filter(([text]) => /^deep/.test(text))[0][0]).toBe('deep 1');
-}, 120000);
+  for (const [i, [step, shown]] of seen[0].entries()) expect(shown, step).toEqual(seen[1][i][1]);
+  return {last: seen[0].at(-1)[1][1], bytes: sites.map(site => readFileSync(join(site, 'index.html')).length)};
+}
+
+// Places in a loop, and places that one wrapper reaches itself and through another.
+const around = children => `column:
+  for i in [1, 2] key=i:
+    row:
+${indent(children, 6)}
+  if mode == 1:
+${indent(children, 4)}`;
+const twice = children => `column:
+  row:
+${indent(children, 4)}
+  column:
+${indent(children, 4)}`;
+const call = (name, children) => `${name}(mode=mode):\n${indent(children, 2)}`;
+const wrapper = (name, body) => `component ${name}(mode: number):
+  slot
+  view:
+${indent(body('children', true), 4)}
+`;
+const through = (children, shared) => `column:
+${indent(shared ? call('Twice', children) : twice(children), 2)}
+  if mode == 1:
+${indent(children, 4)}`;
+// With this child the release page needs no binding cache.
+const small = `component Count:
+  state n = 0
+  action up:
+    n = n + 1
+  view:
+    button \`c \${n}\` press=up`;
+const counts = `Tally(name="c")
+for x in ["x", "y"] key=x:
+  Tally(name=x)`;
+const places = (name, body, children = counts, child = tally, helper = '') => shared => `component App:
+  state mode = 0
+  action turn:
+    mode = 1 - mode
+  view:
+    column:
+      button "Turn" press=turn
+${indent(shared ? call(name, children) : body(children, false), 6)}
+${shared ? wrapper(name, body) + helper : ''}${child}
+`;
+const shapes = {
+  loop: places('Around', around),
+  forwarded: places('Through', through, counts, tally, wrapper('Twice', twice)),
+  small: places('Twice', twice, 'Count()', small),
+};
+const counted = [
+  ['opening', () => {}],
+  ['the first place', nth(/^c/, 0)],
+  ['the last place', nth(/^c/, -1)],
+  ['the other mode', page => press(page, 'Turn')],
+  ['the second place', nth(/^c/, 1)],
+  ['the last place there', nth(/^c/, -1)],
+  ['the first mode', page => press(page, 'Turn')],
+  ['the other mode again', page => press(page, 'Turn')],
+];
+const inRows = [['a row', nth(/^y/, 0)], ['the last row', nth(/^y/, -1)]];
+
+for (const mode of ['release', 'development']) {
+  test(`${mode}: stateful children in both arms act as their copies`, async () => {
+    const {last, bytes} = await compared('arms', source, steps, mode);
+    if (mode === 'release') expect(bytes[0]).toBeLessThan(bytes[1] / 2);
+    // The arm that comes back starts again.
+    expect(last.filter(([text]) => /^deep/.test(text))[0][0]).toBe('deep 1');
+  }, 120000);
+  for (const [name, source] of Object.entries(shapes)) test(`${mode}: each place keeps its own state, ${name}`, () =>
+    compared(name, source, name === 'small' ? counted : [...counted, ...inRows], mode), 120000);
+}
+
+// A snap event reports the row of the outlet, even when the row contains only the fill.
+published('a snapped child reports the row where the wrapper drew it', 'snap-fill', `component App:
+  state heard = ""
+  action settled(e: SnapEvent):
+    heard = e.snapTargetInline?.key ?? "none"
+  view:
+    column:
+      text heard testId="heard"
+      scroll testId="shelf" width=240 height=80 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=settled:
+        column:
+          Shelf(mode=heard):
+            column width=144 height=60 flex-shrink=0 scroll-snap-align="center":
+              Tally(name="c")
+component Shelf(mode: string):
+  slot
+  view:
+    row gap=12:
+      for name in ["A", "B", "C"] key=name:
+        children
+      if mode == "extra":
+        children
+${tally}
+`, '/', async page => {
+  await nth(/^c/, 0)(page);
+  await page.getByTestId('shelf').evaluate(node => node.scrollTo(100, 0));
+  await page.getByText('B', {exact: true}).waitFor();
+});
