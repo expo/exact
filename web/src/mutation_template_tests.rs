@@ -728,7 +728,7 @@ const [,rows,indices]=table;
 rows[indices[2]].site.tokens[0][1]='new';
 r.exactViews.renewed();
 if(hostSites.at(-1).site.tokens[0][1]!=='new'||reads!==2)throw Error('stale site');
-for(const broken of [[2,rows,indices],[1,rows,[rows.length]]]){{
+for(const broken of [{{}},null,17,[2,rows,indices],[1,rows,[rows.length]]]){{
   table=broken;
   r.exactViews.renewed();
   try{{hostSites[0];throw Error('accepted invalid table');}}
