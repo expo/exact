@@ -763,23 +763,32 @@ pub fn exercise(command: &mut Command) {
     }
     // A page of 50 rows arrives in front and 50 leave at the end.
     let ask = "reachstart=ask";
+    // Report both positions so the host cannot coalesce the return to the start.
+    let approach = |options: &str| {
+        if options == ask {
+            "1 flush drain -1 flush drain "
+        } else {
+            ""
+        }
+    };
     for (start, options, steps, finish) in [
         (400., "", "turn =2000 lift queue", 2400.),
         (400., "", "-40 turn =2000 -60 lift queue", 2300.),
         (400., "", "turn =2000 queue drain begin lift queue", 2400.),
         // A reader at the start stays there, unless `reachstart` asked for the rows.
         (0., "", "turn =0 lift queue", 0.),
-        (0., ask, "1 -1 turn =2000 lift queue", 2000.),
-        (0., ask, "1 -1 page =80 -30 lift queue", 50.),
-        (0., ask, "1 -1 page =80 queue drain begin lift queue", 80.),
-        (0., ask, "1 -1 append =0 lift queue", 0.),
+        (0., ask, "turn =2000 lift queue", 2000.),
+        (0., ask, "page =80 -30 lift queue", 50.),
+        (0., ask, "page =80 queue drain begin lift queue", 80.),
+        (0., ask, "append =0 lift queue", 0.),
         // A row between the visible ones is no page.
-        (0., ask, "1 -1 tuck =0 lift queue", 0.),
+        (0., ask, "tuck =0 lift queue", 0.),
     ] {
-        errors.extend(Case::open(start, 200, 40, options, false).run(&mut host, steps, finish));
+        let steps = format!("{}{steps}", approach(options));
+        errors.extend(Case::open(start, 200, 40, options, false).run(&mut host, &steps, finish));
     }
     for (start, options, finish) in [(0., "", 0.), (0., ask, 80.), (20., ask, 100.)] {
-        let steps = format!("1 -1 page ={} lift queue", finish - start);
+        let steps = format!("{}page ={} lift queue", approach(options), finish - start);
         errors.extend(Case::open(start, 200, 40, options, true).run(&mut host, &steps, finish));
     }
     if cfg!(exact_android_canvas) {
