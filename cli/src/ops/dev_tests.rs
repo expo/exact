@@ -205,11 +205,11 @@ fn dev_server_serves_pages_routes_redirects_404_and_reload_script() {
 
     let (status, _, root_html) = http_get(port, "/");
     assert_eq!(status, 200);
-    assert!(root_html.contains(&format!("/__exact_dev/version?{version1}")));
+    assert!(root_html.contains(&format!("<script data-exact-dev=\"{version1} ")));
 
     let (status, _, item_html) = http_get(port, "/items/42");
     assert_eq!(status, 200);
-    assert!(item_html.contains("/__exact_dev/version"));
+    assert!(item_html.contains("<script data-exact-dev="));
 
     for (from, status, to) in [
         ("/%61%62%6F%75%74", 308, "/about"),
@@ -226,7 +226,7 @@ fn dev_server_serves_pages_routes_redirects_404_and_reload_script() {
 
     let (status, _, not_found_html) = http_get(port, "/does/not/exist");
     assert_eq!(status, 404);
-    assert!(not_found_html.contains("/__exact_dev/version"));
+    assert!(not_found_html.contains("<script data-exact-dev="));
 
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
@@ -407,7 +407,9 @@ fn dev_server_advances_version_on_error_and_recovers_on_fix() {
     let (status, _, err_body) = http_get(server.port(), "/");
     assert_eq!(status, 500);
     assert!(err_body.contains("Exact dev: build failed"));
-    assert!(err_body.contains(&format!("/__exact_dev/version?{}", fail.revision)));
+    // A page that is open at a failed build, or older than its repair, reloads.
+    let tag = |revision: &str, since: u8| format!("<script data-exact-dev=\"{revision} {since}\">");
+    assert!(err_body.contains(&tag(&fail.revision, 2)));
 
     let previous = format!("/__exact_dev/version?{}", ok1.revision);
     let (_, _, ver_fail) = http_get(server.port(), &previous);
@@ -421,7 +423,7 @@ fn dev_server_advances_version_on_error_and_recovers_on_fix() {
 
     let (status, _, ok_body) = http_get(server.port(), "/");
     assert_eq!(status, 200);
-    assert!(ok_body.contains(&format!("/__exact_dev/version?{}", ok2.revision)));
+    assert!(ok_body.contains(&tag(&ok2.revision, 3)));
 
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);

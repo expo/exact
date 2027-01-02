@@ -110,12 +110,18 @@ impl BoxStyle {
     }
 
     /// The least border size that `edges` give a box. A scrollbar takes its room from the content
-    /// (CSS Overflow 3 §4.1), which an intrinsic minimum has to hold beside it.
+    /// (CSS Overflow 3 §4.1), which an intrinsic minimum has to hold beside it. The size that a
+    /// ratio gives for that minimum holds the scrollbar already.
     #[inline]
     pub fn least_border_size(&self, axis: usize, edges: U) -> U {
         match self.gutter_extent(axis) {
-            gutter if gutter != Z && !self.min_size[axis].is_intrinsic_keyword() => edges - gutter,
-            _ => edges,
+            Z => edges,
+            _ if self.min_size[axis].is_intrinsic_keyword()
+                && !matches!(self.preferred_ratio(), Ok(Some(_))) =>
+            {
+                edges
+            }
+            gutter => edges - gutter,
         }
     }
 

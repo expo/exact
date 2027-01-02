@@ -160,16 +160,30 @@ pub(crate) fn keep(
     if !out.items[first..].iter().all(is_kept) {
         return;
     }
-    let items = out.items.drain(first..).map(|item| match item {
-        Item::Glyph(glyph) => Item::Glyph(Glyph { group: 0, ..glyph }),
-        Item::Outlined(it) => Item::Outlined(Outlined { group: 0, ..it }),
-        Item::Quad(nth) => Item::Quad(nth - quads as u32),
-        other => other,
-    });
+    let items = if group == 0
+        && quads == out.quads.len()
+        && out.items.len() - first > out.items.capacity() / 2
+    {
+        // This text needs no new indices. Give it the allocation when
+        // it occupies most of the buffer and move the prefix instead.
+        let mut prefix = Vec::with_capacity(first + 1);
+        prefix.extend(out.items.drain(..first));
+        std::mem::replace(&mut out.items, prefix)
+    } else {
+        out.items
+            .drain(first..)
+            .map(|item| match item {
+                Item::Glyph(glyph) => Item::Glyph(Glyph { group: 0, ..glyph }),
+                Item::Outlined(it) => Item::Outlined(Outlined { group: 0, ..it }),
+                Item::Quad(nth) => Item::Quad(nth - quads as u32),
+                other => other,
+            })
+            .collect()
+    };
     let own = out.quads.drain(quads..);
     let letters = Arc::new(Letters {
         number: NUMBERS.fetch_add(1, Ordering::Relaxed),
-        items: items.collect(),
+        items,
         quads: own.map(|quad| Quad { group: 0, ..quad }).collect(),
     });
     LOWERED.with_borrow_mut(|texts| {

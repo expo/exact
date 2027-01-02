@@ -1,6 +1,7 @@
 //! An item of a grid that kept its layout at the height of its row, and an edit that brings
 //! something into it that does not allow this. The boxes above have to learn of it.
 use super::heights_in_grids::{high, with, SHORT};
+use super::images::{drawing, loaded, video, UNLOADED};
 use super::*;
 
 /// Which box of the target a style is for: the box itself, or the text in it.
@@ -270,27 +271,24 @@ fn case(way: Way, around: &[BoxStyle], at: At, kind: &BoxStyle) -> (Node, Vec<Ed
 }
 
 /// Lays the page out after the edits. Gives its boxes, whether the item of the grid has the layout
-/// that measured its row and whether the list allows this, and whether the tree counts a width in
-/// it that follows a height.
-fn after(tree: &Node, edits: &[Edit]) -> (Boxes, [bool; 2], bool) {
+/// that measured its row and whether the list allows this.
+fn after(tree: &Node, edits: &[Edit]) -> (Boxes, [bool; 2]) {
     let (job, all, mut boxes, _) = job_after(&in_width(320), tree, edits, Lay::Edited);
     let id = job.accepted_fragment(all[2]).unwrap();
     let key = job.arena().with(id, |f| f.key.0);
     let stands = job.arena().space(key).fixed[1].is_none();
     let allowed = settled_in_row(job.tree(), job.arena(), all[2]);
-    let follows = job.tree().hints(all[2]).intrinsic_depends_on_block != 0;
-    (boxes.pop().unwrap(), [stands, allowed], follows)
+    (boxes.pop().unwrap(), [stands, allowed])
 }
 
-/// The item stands before the edits, unless a hidden box in it has a width that would follow its
-/// height: the tree counts that too. After them it does only if the list allows it, and its boxes
-/// are those of a fresh layout.
+/// The item stands before the edits. After them it does only if the list allows it, and its boxes are
+/// those of a fresh layout.
 fn check(tree: &Node, edits: &[Edit]) -> Result<(), &'static str> {
-    let (_, before, follows) = after(tree, &[]);
-    if before != [!follows; 2] {
+    let (_, before) = after(tree, &[]);
+    if before != [true; 2] {
         return Err("is laid out twice before the edit");
     }
-    let (edited, now, _) = after(tree, edits);
+    let (edited, now) = after(tree, edits);
     if now == [true, false] {
         return Err("stands after the edit");
     }
@@ -459,4 +457,123 @@ fn an_edit_that_changes_what_a_box_in_an_item_counts_for_has_it_laid_out_again()
         }
     }
     assert!(wrong.is_empty(), "{} of 120: {wrong:#?}", wrong.len());
+}
+
+const FULL: LengthValue = LengthValue::Percent(1.);
+
+fn picture(width: LengthValue, edit: impl Fn(&mut BoxStyle)) -> BoxStyle {
+    with(sized(width, LengthValue::Auto), |s| {
+        edit(s);
+        let ratio_from_host = s.aspect_ratio.is_none();
+        s.leaf_sizing = LeafSizing::Replaced { ratio_from_host };
+    })
+}
+
+/// A picture that takes no width from a height in these tiles, and keeps them as they are.
+const GIVEN: [bool; 3] = [true, true, false];
+const NATURAL: [bool; 3] = [true, false, false];
+const READS: [bool; 3] = [false; 3];
+
+fn pictures() -> Vec<([bool; 3], BoxStyle)> {
+    use LengthValue::{Auto, Percent};
+    let wide = Some(AspectRatio::new(2., 1.));
+    let part = Percent(0.5);
+    vec![
+        (GIVEN, picture(FULL, |_| {})),
+        (GIVEN, picture(px(40.), |_| {})),
+        (GIVEN, picture(part, |s| s.min_size[0] = px(60.))),
+        (GIVEN, picture(px(40.), |s| s.aspect_ratio = wide)),
+        (GIVEN, picture(FULL, |s| s.max_size[1] = px(20.))),
+        (NATURAL, picture(Auto, |_| {})),
+        (NATURAL, picture(Auto, |s| s.max_size[0] = FULL)),
+        (NATURAL, picture(Auto, |s| s.aspect_ratio = wide)),
+        (READS, picture(FULL, |s| s.size[1] = part)),
+        (READS, picture(px(40.), |s| s.max_size[1] = part)),
+        (READS, picture(px(40.), |s| s.min_size[1] = Percent(1.2))),
+        (READS, picture(Auto, |s| s.size[1] = part)),
+        (READS, picture(Auto, |s| s.max_size[1] = part)),
+    ]
+}
+
+/// A page with a grid of one item, which has this style and holds the picture and a box that a row
+/// cannot shrink.
+fn around(tile: &BoxStyle, picture: &BoxStyle, source: i32) -> Node {
+    let rigid = with(sized(px(290.), px(60.)), |s| s.flex_shrink = 0.);
+    let inside = vec![Node(picture.clone(), source, vec![]), node(rigid, vec![])];
+    let grid = node(grid(Display::Grid, 1), vec![node(tile.clone(), inside)]);
+    node(sized(px(300.), LengthValue::Auto), vec![grid])
+}
+const TILE: usize = 2;
+const PICTURE: usize = 3;
+
+fn tiles() -> [BoxStyle; 3] {
+    [style(Display::Block), column(), flex(FlexDirection::Row)]
+}
+
+/// In a row the height of the picture gives it a minimum width.
+#[test]
+fn a_tile_keeps_its_layout_around_a_picture_that_takes_no_width_from_a_height() {
+    for (at, (expected, picture)) in pictures().into_iter().enumerate() {
+        for (tile, expected) in tiles().iter().zip(expected) {
+            let (_, [stands, _]) = after(&around(tile, &picture, loaded(1, 4)), &[]);
+            assert_eq!(stands, expected, "picture {at}, {}", named(&[tile.clone()]));
+        }
+    }
+}
+
+/// The picture and the box around it change, other pictures load, and the page gets another width.
+#[test]
+fn edits_of_a_picture_in_a_tile_lay_it_out_again() {
+    let pictures = pictures();
+    for (at, (_, from)) in pictures.iter().enumerate() {
+        for tile in tiles() {
+            let mut edits = vec![];
+            for (_, to) in pictures[at..].iter().chain(&pictures[..at]) {
+                edits.push(Edit::Style(PICTURE, to.clone()));
+                edits.push(Edit::Style(PICTURE, from.clone()));
+            }
+            for source in [
+                loaded(6, 3),
+                UNLOADED,
+                drawing(5, 2),
+                video(9, 7),
+                loaded(1, 4),
+            ] {
+                edits.push(Edit::Text(PICTURE, source));
+            }
+            for to in tiles() {
+                edits.push(Edit::Style(TILE, to));
+                edits.push(Edit::Style(0, sized(px(200.), LengthValue::Auto)));
+                edits.push(Edit::Style(TILE, tile.clone()));
+                edits.push(Edit::Style(0, sized(px(300.), LengthValue::Auto)));
+            }
+            assert_fresh(around(&tile, from, loaded(1, 4)), &edits);
+        }
+    }
+}
+
+/// A percentage width counts as none where a row asks a grid for its least width, which is then that
+/// of a percentage height by the ratio. The height comes and goes.
+#[test]
+fn a_picture_with_a_percentage_width_takes_the_least_width_from_its_height() {
+    let half = LengthValue::Percent(0.5);
+    let plain = picture(FULL, |_| {});
+    let high = [
+        picture(FULL, |s| s.size[1] = half),
+        picture(FULL, |s| s.min_size[1] = half),
+        picture(FULL, |s| s.max_size[1] = half),
+    ];
+    for high in &high {
+        for (from, to) in [(&plain, high), (high, &plain)] {
+            for inner in [style(Display::Block), column()] {
+                let rigid = with(sized(px(10.), px(150.)), |s| s.flex_shrink = 0.);
+                let inside = node(inner, vec![Node(from.clone(), loaded(1, 4), vec![])]);
+                let nested = node(style(Display::Grid), vec![inside]);
+                let tile = node(flex(FlexDirection::Row), vec![node(rigid, vec![]), nested]);
+                let tiles = node(grid(Display::Grid, 1), vec![tile]);
+                let page = node(sized(px(300.), LengthValue::Auto), vec![tiles]);
+                assert_fresh(page, &[to, from].map(|s| Edit::Style(6, s.clone())));
+            }
+        }
+    }
 }

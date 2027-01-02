@@ -343,6 +343,12 @@ pub const INLINE_FLEX: &str = "// inline flex boxes\n";
 /// Fixed products only need `safe` and `unsafe` alignment when a style can have it.
 pub const SAFE_ALIGNMENT: &str = "// safe alignment\n";
 
+/// Fixed products only need HTML's button layout when an element is a button with a box.
+pub const BUTTON_BOXES: &str = "// button boxes\n";
+
+/// A fixed product enumerates the values of a style or a property only when one is computed.
+pub const COMPUTED_VALUES: &str = "// computed values\n";
+
 /// Pane units, controller margins and readable list insets depend on ancestor geometry.
 pub const PANE_QUERIES: &str = "// pane queries\n";
 

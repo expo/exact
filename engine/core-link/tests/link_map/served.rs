@@ -43,6 +43,30 @@ fn stripped_size_check_refuses_one_byte_over_each_allowance() {
     }
 }
 
+/// The compiler's packages among all that Cargo builds for the examples of `package`.
+fn compiler_packages(package: &str) -> Vec<String> {
+    let output = Command::new(env!("CARGO"))
+        .current_dir(workspace())
+        .args(["tree", "--offline", "--prefix", "none", "--format", "{p}"])
+        .args(["--edges", "normal,build,dev", "-p", package])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with(package), "{text}");
+    let names = text.lines().filter_map(|line| line.split(' ').next());
+    let compiler = |name: &&str| *name == "contract" || name.starts_with("contract-");
+    names.filter(compiler).map(str::to_owned).collect()
+}
+
+/// A dependency of the tests is enough to give the hosts the compiler and the features it
+/// turns on, as the package of the engine's own tests shows.
+#[test]
+fn the_hosts_build_without_the_compiler() {
+    assert_eq!(compiler_packages("exact-origin-cost"), [""; 0]);
+    assert!(compiler_packages("exact-engine-origin").contains(&"contract".into()));
+}
+
 /// The decoder of a reply with mapped fields.
 fn mapped_decoder(section: &Section) -> bool {
     section.of(&["exact_core_fetch", "decode_bound_mapped"])
@@ -53,7 +77,7 @@ fn mapped_decoder(section: &Section) -> bool {
 /// The extended window checks, the reply-position conversion and the development host's
 /// resolution of entries from the plan.
 fn unselected(section: &Section) -> bool {
-    section.of(&["exact_runner", "runner", "origin", "answers"])
+    section.of(&["exact_origin_state", "answers"])
         && ["validate_extended", "base_extended"]
             .iter()
             .any(|name| section.names_item(name))
@@ -65,13 +89,13 @@ fn unselected(section: &Section) -> bool {
 }
 
 /// The page loop: the paged decoder and its cursor walk, the paged envelope's reader, the
-/// engine's loop and the runner's page window.
+/// engine's loop and the page window that the saved rows take.
 fn paging_entry(section: &Section) -> bool {
     section.of(&["exact_core_fetch", "select", "paged"])
         || section.of(&["exact_core_fetch"]) && section.names_item("decode_bound_paged")
         || section.of(&["exact_plan", "collection"]) && section.names_item("decode_paged")
         || section.of(&["exact_engine_origin", "paged"])
-        || section.of(&["exact_runner", "runner", "origin", "answers"])
+        || section.of(&["exact_origin_state", "paged"])
             && ["apply_page_window", "index_window"]
                 .iter()
                 .any(|name| section.names_item(name))
@@ -110,7 +134,7 @@ fn the_paging_check_refuses_a_page_loop_in_an_unpaged_product() {
             "_RNvNtCs1_19exact_engine_origin5paged9page_rows",
         ),
         map(
-            &["exact_runner", "runner", "origin", "answers"],
+            &["exact_origin_state", "paged"],
             "_RNvMs_Cs1_11OriginState17apply_page_window",
         ),
         map(
@@ -298,10 +322,8 @@ fn served_products_link_the_mapped_decoder_only_when_selected() {
     let linux_sizes = cfg!(all(target_os = "linux", target_arch = "x86_64"));
     let mut failures = Vec::new();
     if linux_sizes {
-        let hello = contract::compile_path(&root.join("apps/hello/app.contract"))
-            .unwrap()
-            .encode();
-        let (_, bytes) = measured_product_in("exact-engine-origin", "hello-session-host", &hello);
+        let hello = contract::compile_path(&root.join("apps/hello/app.contract")).unwrap();
+        let (_, bytes) = archive_host("hello-session-host", &hello, &hello.encode());
         failures.extend(excess_size("hello-session-host", bytes));
     }
     let notebook = root.join("apple/tool/tests/origin/default-order/app.contract");
@@ -356,18 +378,9 @@ fn served_products_link_the_mapped_decoder_only_when_selected() {
         ),
     ];
     let projected_entries: &[(&[&str], &str)] = &[
-        (
-            &["exact_runner", "runner", "origin", "fold"],
-            "apply_projected",
-        ),
-        (
-            &["exact_runner", "runner", "origin", "answers"],
-            "projected_window_fits",
-        ),
-        (
-            &["exact_runner", "runner", "origin", "answers"],
-            "projected_base",
-        ),
+        (&["exact_origin_state", "fold"], "apply_projected"),
+        (&["exact_origin_state", "answers"], "projected_window_fits"),
+        (&["exact_origin_state", "answers"], "projected_base"),
         (&["exact_collection_api", "origin"], "advance_projected"),
     ];
     for (name, source, links, mapped, projected, paged) in cases {
@@ -379,7 +392,7 @@ fn served_products_link_the_mapped_decoder_only_when_selected() {
                 .unwrap()
                 .trim()
         );
-        let (map, bytes) = measured_product_in("exact-engine-origin", name, &compiled.envelope);
+        let (map, bytes) = archive_host(name, compiled.plan.plan(), &compiled.envelope);
         if linux_sizes {
             failures.extend(excess_size(name, bytes));
         }

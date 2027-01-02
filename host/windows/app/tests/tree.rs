@@ -1173,8 +1173,8 @@ fn seeded_controls_inside_a_control_are_elements_of_their_own() {
         input aria-label="Note" width=80 height=30
         input type="range" value=40 aria-label="Volume" width=80 height=30
       column role="grid" aria-label="Names":
-        row role="row" aria-selected=(n == 101) press=press height=40:
-          text "Ada" role="gridcell" aria-selected=(n == 304) press=inner
+        row role="row" aria-selected=(n == 100) press=press height=40:
+          text "Ada" role="gridcell" aria-selected=(n == 301) press=inner
           text "Lind" role="gridcell"
       text `Count ${n}`
 "#,
@@ -1198,20 +1198,20 @@ fn seeded_controls_inside_a_control_are_elements_of_their_own() {
     );
     let selected = || ["Ada Lind", "Ada"].map(|name| named(&watch.tree(), name).selected());
     assert_eq!(selected(), [None, None]);
-    // A press also runs the action of the control around it, as a click does.
+    // A press on a control leaves the control around it alone, as a click does.
     act(&mut display, &watch, "Share", Action::Press);
-    named(&watch.tree(), "Count 101");
+    named(&watch.tree(), "Count 100");
     assert_eq!(selected(), [Some(true), None]);
     click(&mut display, "share");
     assert_eq!(selected(), [None, None]);
     for (name, count) in [
-        ("Song Share", "Count 203"),
-        ("Ada", "Count 304"),
-        ("Ada Lind", "Count 305"),
+        ("Song Share", "Count 201"),
+        ("Ada", "Count 301"),
+        ("Ada Lind", "Count 302"),
     ] {
         act(&mut display, &watch, name, Action::Press);
         named(&watch.tree(), count);
-        let cell = (count == "Count 304").then_some(true);
+        let cell = (count == "Count 301").then_some(true);
         assert_eq!(selected(), [None, cell]);
     }
 }

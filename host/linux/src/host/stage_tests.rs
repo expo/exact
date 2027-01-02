@@ -1080,3 +1080,37 @@ fn a_key_after_the_list_lost_rows_reaches_a_row_that_it_has() {
         assert!(reached.is_some(), "{reach:?}");
     }
 }
+
+#[cfg(feature = "poses")]
+#[test]
+fn a_translated_layer_matches_the_box_laid_out_there() {
+    let draw = |left: u32, top: u32, shift: bool| {
+        let source = format!(
+            r##"component App:
+  view:
+    view position="relative" width=64 height=54 background-color="#141418":
+      view position="absolute" left={left} top={top} width=10 height=10 border-radius=5 background-color="#ffffff" testId="dot"
+"##
+        );
+        let host: Host =
+            Host::boot(contract::compile(&source).unwrap(), "/", (), (), (64, 54)).unwrap();
+        let id = host.find("dot").unwrap();
+        let mut batch = Vec::new();
+        let mut frame = host
+            .stage_layers::<false>(Vec::new(), &mut batch, |node| {
+                let mut effect = Effect::default();
+                if shift && node == id {
+                    effect.pose = Some(crate::paint::Pose([1., 0., 0., 1., 27., 22.]));
+                }
+                effect
+            })
+            .frame;
+        for quad in batch {
+            quad.rasterize(&mut frame);
+        }
+        frame.pixels
+    };
+    let placed = draw(27, 22, false);
+    assert_ne!(placed[5 * 64 + 5], placed[27 * 64 + 32]);
+    assert!(draw(0, 0, true) == placed);
+}
