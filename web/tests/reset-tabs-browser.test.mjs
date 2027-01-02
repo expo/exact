@@ -339,6 +339,27 @@ component App:
       text titles.join(", ") testId="titles"
       text \`\${pictures.map(p => \`\${p.width}\`).join(", ")}\` testId="widths"
 `;
+const reader=`source title() -> string:
+  origin serving
+  url "/title"
+  header "Authorization" "Bearer ann"
+component App:
+  resource name = title()
+  view:
+    text name testId="name"
+`;
+const writer=`source save() -> string:
+  origin serving
+  method POST
+  url "/save"
+  header "Authorization" "Bearer ann"
+component App:
+  mutation name as shape string
+  action ask:
+    send name = save()
+  view:
+    button "Ask" press=ask
+`;
 const ending=`routes nav:
   home "/":
     when token == "ann" else redirect login
@@ -444,6 +465,20 @@ beforeAll(async()=>{
     .replace('action done:', 'action done(reply: string):')
     .replace('text token testId="token"', 'text rows.join("") testId="rows"\n      text token testId="token"'),{},['--dev']);
   servers.ending=publish('ending',ending);
+  // A strict page cannot show Bo, because its share is not a number that a derive can hold.
+  servers.refusing=publish('refusing',ending
+    .replace('component App:',`component App:
+  state zero = 0
+  state strict = false
+  derive share = strict && token == "bo" ? 1 / zero : 1`)
+    .replace('  action leave:',`  action limit:
+    strict = true
+  action out:
+    token = ""
+    nav = reset(nav, "/login")
+  action leave:`)
+    .replace('      button "Leave"','      button "Strict" press=limit\n      button "Out" press=out\n      button "Leave"')
+    .replace('      text ran ','      text share testId="share"\n      text ran '));
   servers.kept=publish('kept',kept);
   const cookie=JSON.parse(readFileSync(join(import.meta.dir,'auth-cookie/app.json'),'utf8'));
   servers.cookie=publish('cookie','type Account = { state: string, subject: string, error: string }\n'+kept
@@ -453,6 +488,8 @@ beforeAll(async()=>{
     .replace('      button "Change"', '      text account.subject testId="subject"\n      button "Change"'), cookie);
   servers.sends=publish('sends',sends);
   servers.tokens=publish('tokens',tokens);
+  servers.reader=publish('reader',reader);
+  servers.writer=publish('writer',writer);
   const pages=Array.from({length:7},(_,i)=>'page'+i);
   const views=['home','login',...pages].map(name=>
     '      if top(nav).name == "' + name + '":\n'+
@@ -1159,6 +1196,47 @@ test('an answer that the browser keeps for one token is not given to the next',a
   }finally{await context.close();}
 },30000);
 
+test('only an app that reads with a token leaves the cache of the browser',async()=>{
+  asked.length=0;
+  const context=await browser.newContext();
+  try{
+    for(let i=0;i<2;i++){
+      const page=await context.newPage();
+      await visit(page,servers.reader);
+      await shows(page,'name','Bearer ann');
+    }
+    expect(asked).toEqual(['/title Bearer ann','/title Bearer ann']);
+    const script=name=>readFileSync(join(root,name+'-site/index.html'),'utf8');
+    expect(['reader','writer'].map(name=>script(name).includes("'no-store'"))).toEqual([true,false]);
+  }finally{await context.close();}
+},30000);
+
+// Saves as Ann in the first page, whose answers wait, and returns the tokens of all its saves.
+async function saving(first){
+  await press(first,'Start');
+  await shows(first,'who','ann@home');
+  person='Oak';
+  late=Promise.withResolvers();
+  const tokens=[];
+  first.on('request',request=>{
+    const url=new URL(request.url());
+    if(url.pathname==='/save')tokens.push(url.searchParams.get('token'));
+  });
+  const sent=first.waitForRequest(()=>tokens.length===2);
+  await press(first,'Save');
+  await sent;
+  return tokens;
+}
+
+// Settles when the page hears of the next reset over the channel.
+const hears=page=>page.evaluate(()=>{
+  const key=Object.keys(localStorage).find(k=>k.startsWith('exact:af:'));
+  window.heard=new Promise(resolve=>{
+    const channel=new BroadcastChannel(key);
+    channel.onmessage=()=>{channel.close();resolve();};
+  });
+});
+
 for(const storage of ['available','blocked','stale','late','full','partial']){
   test(`a reset over the channel ends old sends before their handlers run with storage ${storage}`,async()=>{
     const context=await browser.newContext();
@@ -1178,17 +1256,8 @@ for(const storage of ['available','blocked','stale','late','full','partial']){
         }
       },storage);
       for(const page of [first,second])await visit(page,servers.ending,'/login');
-      await press(first,'Start');
+      const tokens=await saving(first);
       await press(first,'Mark');
-      await shows(first,'who','ann@home');
-      person='Oak';
-      late=Promise.withResolvers();
-      const tokens=[];
-      first.on('request',request=>{
-        const url=new URL(request.url());
-        if(url.pathname==='/save')tokens.push(url.searchParams.get('token'));
-      });
-      await press(first,'Save');
       await shows(first,'ended','old|-|-');
       await shows(first,'started','old|old|old|false|false');
       await shows(first,'local','local');
@@ -1324,15 +1393,11 @@ test('a reply arriving between the broadcast and the saved login cannot run its 
     for(const page of [first,second])await visit(page,servers.sends,'/login');
     await press(first,'Ann');
     await shows(second,'token','ann');
+    await hears(first);
     await first.evaluate(()=>{
       window.left=true;
-      const key=Object.keys(localStorage).find(k=>k.startsWith('exact:af:'));
       const old={...localStorage},get=Storage.prototype.getItem;
       Storage.prototype.getItem=function(k){return this===localStorage?old[k]??null:get.call(this,k);};
-      window.heard=new Promise(resolve=>{
-        const channel=new BroadcastChannel(key);
-        channel.onmessage=()=>{channel.close();resolve();};
-      });
     });
     late=Promise.withResolvers();
     const sent=first.waitForRequest(request=>request.url().endsWith('/save'));
@@ -1344,6 +1409,89 @@ test('a reply arriving between the broadcast and the saved login cannot run its 
     await first.waitForFunction(()=>/saved|unknown/.test(document.querySelector('[data-testid="sends"]').textContent));
     expect(await first.getByTestId('sends').textContent()).toBe('none|none|| unknown');
     await shows(second,'sends','none|none||');
+  }finally{
+    late?.resolve();
+    late=undefined;
+    await context.close();
+  }
+},30000);
+
+test('a second reset keeps the failures whose handlers have not run',async()=>{
+  const context=await browser.newContext();
+  try{
+    const first=await context.newPage(),second=await context.newPage();
+    for(const page of [first,second])await visit(page,servers.refresh,'/login');
+    await press(second,'Ann');
+    await shows(first,'token','ann');
+    late=Promise.withResolvers();
+    await press(first,'Save');
+    await press(first,'Save');
+    await shows(first,'pending','waits');
+    await first.evaluate(()=>{document.body.exact.deferLanding=true;});
+    for(const name of ['Bo','Ann']){
+      await press(second,name);
+      await shows(first,'token',name.toLowerCase());
+    }
+    await first.evaluate(()=>{document.body.exact.deferLanding=false;});
+    await shows(first,'sends','none|none|| unknown offline');
+  }finally{
+    late?.resolve();
+    late=undefined;
+    await context.close();
+  }
+},30000);
+
+test('sends that a broadcast ended fail in a reset of this tab that comes before the saved login',async()=>{
+  const context=await browser.newContext();
+  try{
+    const first=await context.newPage(),second=await context.newPage();
+    await first.addInitScript(()=>{
+      addEventListener('storage',event=>event.stopImmediatePropagation());
+      const get=Storage.prototype.getItem;
+      Storage.prototype.getItem=function(key){return window.lags&&key.startsWith('exact:af:')?null:get.call(this,key);};
+    });
+    for(const page of [first,second])await visit(page,servers.ending,'/login');
+    // Its first reset leaves the key of the channel in the storage.
+    await press(first,'Leave');
+    const tokens=await saving(first);
+    await hears(first);
+    await first.evaluate(()=>{window.lags=true;});
+    await press(second,'Leave');
+    await first.evaluate(()=>window.heard);
+    await press(first,'Leave');
+    await shows(first,'ran','#bo@login');
+    late.resolve();
+    await shows(first,'started','new|Oak|Oak|false|false');
+    expect(tokens).toEqual(['ann','ann','bo','bo']);
+  }finally{
+    late?.resolve();
+    late=undefined;
+    await context.close();
+  }
+},30000);
+
+test('a refused reset turn leaves the failures of the old sends to the next reset',async()=>{
+  const context=await browser.newContext();
+  try{
+    const first=await context.newPage(),second=await context.newPage();
+    for(const page of [first,second])await visit(page,servers.refusing,'/login');
+    const tokens=await saving(first);
+    await press(first,'Strict');
+    const ended=first.waitForEvent('requestfailed');
+    await press(second,'Leave');
+    await ended;
+    // The next turn of this page would run a handler that is due.
+    await press(first,'Mark');
+    await shows(first,'local','local');
+    await first.evaluate(()=>new Promise(resolve=>setTimeout(resolve,20)));
+    expect(await first.getByTestId('who').textContent()).toBe('ann@home');
+    expect(await first.getByTestId('ran').textContent()).toBe('');
+    expect(tokens).toEqual(['ann','ann']);
+    await press(second,'Out');
+    await shows(first,'ran','#@login');
+    late.resolve();
+    await shows(first,'started','new|Oak|Oak|false|false');
+    expect(tokens).toEqual(['ann','ann','','']);
   }finally{
     late?.resolve();
     late=undefined;

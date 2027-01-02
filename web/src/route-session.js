@@ -222,7 +222,9 @@ function routeFenceEnd(){
 /*}else{*//*}fence-calls*//*local-fence{*/function routeAfStore(payload){/*fresh{*/routeAfTab();/*}else{*//*}fresh*/const raw=JSON.stringify(payload);try{localStorage.setItem(routeAfKey,raw);/*saves{*/return true;/*}else{*//*}saves*/}catch{try{localStorage.removeItem(routeAfKey);}catch{}try{sessionStorage.setItem(routeAfKey,raw);}catch{}}}
 function routeFenceBump(){
   /*guards{*/if(routeFenceBusy)return;/*}else{*//*}guards*/
-  const cur=Math.max(routeAfNum(routeFenceNext||routeAuthGen),routeAfNum(routeAfRead()?.g));
+  /*fence-sends{*//* A reset here can come before the login of the reset that ended them. */
+  if(typeof $failSends==='function')$failSends();
+  /*}else{*//*}fence-sends*/const cur=Math.max(routeAfNum(routeFenceNext||routeAuthGen),routeAfNum(routeAfRead()?.g));
   routeFenceNext=String(Math.max(cur+1,Date.now()));
 }
 function routeFenceCommit(){
@@ -243,7 +245,7 @@ function routeFenceCommit(){
     turn.waits=null;
     if(arrived)turn.receive({navigationType:'traverse'});
   }/*}else{*//*}split-blur*/
-  /*fence-sends{*/const refresh=typeof $fenceSends==='function'&&$fenceSends();/*}else{*//*}fence-sends*/
+  /*fence-sends{*/if(typeof $fenceSends==='function')$fenceSends();/*}else{*//*}fence-sends*/
   let safeUrl='/';if(typeof url==='string'&&url){try{safeUrl=routeURL(url,true).url;}catch{safeUrl='/';}}const top=routeTop();
   /*stays{*/let stays=false;/*}else{*//*}stays*/
   /*saves{*/const admit=()=>{
@@ -258,7 +260,7 @@ function routeFenceCommit(){
     persistHear(undefined,cleared||lost);
     if(typeof $hearReset==='function')$hearReset(routeAuthGen);
     admit();
-    /*}else{*//*}saves*//*fence-sends{*/if(refresh)refresh();
+    /*}else{*//*}saves*//*fence-sends{*/if(typeof $failSends==='function')$failSends();
     /*}else{*//*}fence-sends*//*answers{*/$dropAnswers();/*}else{*//*}answers*/
     /*refusable-tabs{*/routeRefused=true;/*}else{*//*}refusable-tabs*/
     /*stays{*/if(stays)return;/*}else{*//*}stays*/

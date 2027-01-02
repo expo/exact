@@ -573,7 +573,7 @@ pub(crate) struct Transport<'a> {
     /// Whether a mutation takes the end of a `loadModel` or an `unloadModel`.
     pub models: bool,
     pub timeouts: bool,
-    /// Whether a source sends `Authorization` ([`sends_token`]).
+    /// Whether a GET sends `Authorization` ([`sends_token`]).
     pub token: bool,
     /// Whether a source answers an `Image`.
     pub pictures: bool,
@@ -1290,10 +1290,12 @@ pub(crate) fn private_get(token: bool) -> &'static str {
     pick(token, "if(request.method==='GET'&&request.headers.some(([name])=>/^authorization$/i.test(name)))options.cache='no-store';")
 }
 
-/// An app can supply its own token even when it also uses a cookie session.
+/// Whether a GET has an `Authorization` header. An app can supply its own token even when it also
+/// uses a cookie session.
 pub(crate) fn sends_token(plan: &Plan) -> bool {
     plan.fetches
         .iter()
+        .filter(|f| plan.str(f.method) == "GET")
         .flat_map(|f| plan.fetch_parts(f.headers))
         .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
 }

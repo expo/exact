@@ -230,7 +230,7 @@ function persistTold(sent, receive, delay = 1) {
   if (routeAfNum(routeAuthGen) >= routeAfNum(sent.g)) return;
   if (!sent.s || routeAfNum(routeAfRead()?.g) >= routeAfNum(sent.g)) return receive();
   /*ending{*/// A reply can arrive before the login that its failure handler must see.
-  if (delay === 1 && typeof $fenceSends === 'function') $fenceSends(true);
+  if (delay === 1 && typeof $fenceSends === 'function') $fenceSends();
   /*}else{*//*}ending*/if (delay < 1000) setTimeout(() => persistTold(sent, receive, delay * 2), delay);
   else routeFenceSync(null, '/', true);
 }
