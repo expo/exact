@@ -115,6 +115,15 @@ pub trait ActionHook {
     fn commit_concluded(&mut self, refused: bool);
 }
 
+#[derive(Default)]
+struct SavedLabels {
+    refresh: LocalWrites<Value>,
+    pending: Option<RegionChange>,
+    // Erase the drop code too when this product omits windows.
+    windows: Option<Box<dyn core::any::Any>>,
+    refusal: Option<String>,
+}
+
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Open a modal dialog by `id` (for declarative `command="show-modal"` invoker buttons).
     pub fn open_modal(&mut self, id: &str) {
@@ -656,9 +665,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         p: &Plan,
         publish: &crate::Repeated<'_>,
         turn: &mut Turn<'_>,
-        outer: bool,
-        ports: &BTreeSet<SlotId>,
-    ) -> Result<(Option<RegionChange>, Option<list::forest::Changes>), rows::Failure> {
+        saved: &mut SavedLabels,
+    ) -> Result<Option<RegionChange>, rows::Failure> {
         let region = state.region.as_ref().ok_or(CoreFault::InvalidPlan)?;
         let source = region.program::<SELECT>();
         let base = region.kept_links.map(|links| {
@@ -669,17 +677,29 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         image.project_fields = state.project_fields;
         let writes = LocalWrites::new();
         let changed = BTreeSet::new();
-        let sites = match WindowReader::new(Some(state)) {
+        let mut outer = true;
+        let reader = if const { SELECT & crate::WINDOWS != 0 } {
+            WindowReader::new(Some(state))
+        } else {
+            None
+        };
+        let sites = match reader {
             Some(WindowReader::Single(_, list, _)) => {
                 let change =
                     list.replay_single(&base.expect("window link"), p, &mut image, turn, region)?;
-                return Ok((Some(change), None));
+                return Ok(Some(change));
             }
             Some(WindowReader::Forest(windows)) => {
+                use exact_core_regions::template::Sole;
                 let kept = region.rows.as_ref().map(|(_, rows)| rows.as_ref());
                 let mut pending =
-                    windows.sites(base.expect("window link"), &changed, &writes, kept);
-                pending.replay(p, &mut image, ports, outer)?;
+                    windows.sites(base.expect("window link"), &changed, &saved.refresh, kept);
+                // Let the outer walk visit edited windows in order and collect
+                // the selection reads that will open a waiting tab on a later turn.
+                outer = !pending.prepare_turn(turn.table_work()).is_empty();
+                if outer {
+                    pending.begin();
+                }
                 Some(RefCell::new(pending))
             }
             None => None,
@@ -702,7 +722,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             )?;
             change = Some(next);
         }
-        let windows = if let Some(sites) = sites {
+        if let (true, Some(sites)) = (SELECT & crate::WINDOWS != 0, sites) {
             let (next, _) = region.finish_windows::<DATA, SELECT>(
                 p,
                 base.expect("window link"),
@@ -713,11 +733,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 &mut change,
                 outer,
             )?;
-            Some(next)
-        } else {
-            None
-        };
-        Ok((change, windows))
+            saved.windows = Some(Box::new(next));
+        }
+        Ok(change)
     }
 
     fn republish<const SAVE: bool>(
@@ -761,8 +779,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let theme = crate::theme::SessionTheme::of(&links, p);
         let datasets = core::cell::OnceCell::new();
         let mut labels = Vec::new();
-        let mut outer = false;
-        let mut ports = BTreeSet::new();
+        // Keep the window changes and their drop code out of release edits.
+        let mut saved;
+        let mut save = if SAVE {
+            saved = SavedLabels::default();
+            Some(&mut saved)
+        } else {
+            None
+        };
         #[cfg(exact_positions)]
         let moving = self.state.as_ref().and_then(|s| s.moving_region());
         // Limit the reader to the walk so the turn can reclaim the old projection.
@@ -852,19 +876,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else if let (Some(field), Some(eval), Some(state)) =
                     (rule.field(b.written), run, self.state.as_ref())
                 {
-                    if SAVE
-                        && field == Field::Text
-                        && ctx.is_none()
-                        && self.core.repeated_row(slot).is_some()
+                    if let (true, Some(save), Field::Text, None) =
+                        (SAVE, save.as_deref_mut(), field, ctx)
                     {
-                        if let Some(id) =
-                            self.windows().and_then(|w| w.row_window(&self.core, slot))
-                        {
-                            ports.insert(id);
-                        } else {
-                            outer = true;
+                        let key = self.core.repeated_row(slot).and_then(|row| row.key(0));
+                        if let Some(exact_core::keyed::Scalar::Utf8(path)) = key {
+                            // An empty write revisits this occurrence without changing its state.
+                            save.refresh.entry(path.clone()).or_default();
+                            continue;
                         }
-                        continue;
                     }
                     let cached = crate::regions::computed_field(b.id, field);
                     if let Some((_, value)) =
@@ -948,9 +968,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let (modes, inks) = crate::dials::carried(p, &links, modes, self.core.modes());
         let mounted = &mut self.mounted;
         let mut journal = Vec::new();
+        #[cfg(exact_positions)]
         let mut replacement = None;
-        let mut windows = None;
-        let mut refusal = None;
         self.core
             .turn(|turn| {
                 turn.with_baked_styles(baked, |turn| {
@@ -1006,17 +1025,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             )?,
                         }
                     }
-                    if SAVE && (outer || !ports.is_empty()) {
+                    if let (true, Some(labels)) =
+                        (SAVE, save.as_deref_mut().filter(|s| !s.refresh.is_empty()))
+                    {
                         let state = self.state.as_ref().ok_or(CoreFault::InvalidPlan)?;
-                        (replacement, windows) =
-                            Self::replay_labels(state, p, &publish_row, turn, outer, &ports)
-                                .map_err(|e| match e {
-                                    rows::Failure::Fault(f) => f,
-                                    rows::Failure::Trap(e) => {
-                                        refusal = Some(e.message(p));
-                                        CoreFault::InvalidPlan
-                                    }
-                                })?;
+                        labels.pending = Self::replay_labels(state, p, &publish_row, turn, labels)
+                            .map_err(|e| match e {
+                                rows::Failure::Fault(f) => f,
+                                rows::Failure::Trap(e) => {
+                                    labels.refusal = Some(e.message(p));
+                                    CoreFault::InvalidPlan
+                                }
+                            })?;
+                        return Ok(());
                     }
                     #[cfg(exact_positions)]
                     if let Some((state, region, kept, _)) = moving {
@@ -1051,8 +1072,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map_err(|verdict| {
                 refused.get().map_or_else(
                     || {
-                        refusal
-                            .unwrap_or_else(|| format!("replace_design_plan refused: {verdict:?}"))
+                        if let (true, Some(labels)) = (SAVE, save.as_deref_mut()) {
+                            if let Some(reason) = labels.refusal.take() {
+                                return reason;
+                            }
+                        }
+                        format!("replace_design_plan refused: {verdict:?}")
                     },
                     |id| crate::style_refusal(p, id.0),
                 )
@@ -1091,13 +1116,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state.dials = inks;
             }
             if let Some(region) = &mut state.region {
-                if let Some(change) = windows {
-                    let payload = region
-                        .program
-                        .downcast_mut::<Payload>()
-                        .expect("window registry");
-                    change.install(&mut payload.windows);
+                if let (true, Some(labels)) = (SAVE, save) {
+                    if const { SELECT & crate::WINDOWS != 0 } {
+                        if let Some(change) = labels.windows.take() {
+                            let payload = region
+                                .program
+                                .downcast_mut::<Payload>()
+                                .expect("window registry");
+                            change
+                                .downcast::<list::forest::Changes>()
+                                .expect("window changes")
+                                .install(&mut payload.windows);
+                        }
+                    }
+                    if let Some(change) = labels.pending.take() {
+                        region.install_region(change);
+                    }
                 }
+                #[cfg(exact_positions)]
                 if let Some(change) = replacement {
                     region.install_region(change);
                 }
