@@ -46,6 +46,15 @@ impl Loader<'_, '_> {
         }
         let library = exact_library_build::sources(self.app_root, exact_library_build::Host::Web)
             .unwrap_or_default();
+        let mut named = BTreeSet::new();
+        for unit in 0..self.units.len() {
+            let names = contract_syntax::scope::requested_sources(&mut self.units[unit].file);
+            named.extend(
+                names
+                    .into_iter()
+                    .filter(|name| !self.names_module(unit, name)),
+            );
+        }
         let run = calls.run.get_or_insert_with(|| calls.written.clone());
         let requests: BTreeSet<_> = self
             .units
@@ -54,13 +63,9 @@ impl Loader<'_, '_> {
             .filter(|source| !source.lines.is_empty())
             .map(|source| &source.name)
             .collect();
-        // The names include those of actions and commands.
-        let exports = &files[0].script.exports;
-        let sources = self.data_calls().iter().any(|name| {
+        let sources = named.iter().any(|name| {
             run.contains_key(name)
-                && exports.contains(name)
                 && name != "empty"
-                && !contract_syntax::HOST_COMMANDS.contains(&name.as_str())
                 && !exact_plan::host_owned_source(name)
                 && !requests.contains(name)
                 && !library.contains(name)

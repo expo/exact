@@ -45,6 +45,10 @@ const PROVIDER: File = (
     "modules/lens/web/index.mjs",
     "export async function measure() { return 2; }\n",
 );
+const SIZE_FILE: File = (
+    "helper.ts",
+    "export const more = 1;\nconst size = 1;\nexport default size;\n",
+);
 const ENTRY: File = (
     "modules/web/index.mjs",
     "export function implementation() { return { go: async () => 1 }; }\n",
@@ -166,6 +170,34 @@ fn check_and_build_agree_on_each_package_import() {
             "export { go } from './helper';\n",
             &[("helper.ts", HELPER)],
             Some(("helper.ts", 3, LACKS)),
+        ),
+        case(
+            "only on iOS, in a helper that is exported whole",
+            json!({}),
+            SIZE,
+            "export * from './helper';\n",
+            &[("helper.ts", HELPER)],
+            Some(("helper.ts", 3, LACKS)),
+        ),
+        case(
+            "the default export of a file",
+            json!({}),
+            SIZE,
+            "import size from './helper';\nexport const go = async () => size;\n",
+            &[SIZE_FILE],
+            Some(("app.ts", 1, &["named import", "`import size from"])),
+        ),
+        case(
+            "the default export of a file beside a name",
+            json!({}),
+            SIZE,
+            "import size, { more } from './helper';\nexport const go = async () => size + more;\n",
+            &[SIZE_FILE],
+            Some((
+                "app.ts",
+                1,
+                &["named import", "`import size, { more } from"],
+            )),
         ),
         case(
             "only on iOS, in a helper of another kind",
@@ -486,6 +518,8 @@ const SAVES: &str = "component App:\n  action keep:\n    saveFile(\"report\", \"
 const SHARES: &str = "component App:\n  action send:\n    share(text=\"Report\", files=[\"app:/report\"])\n  view:\n    button \"Share\" press=send\n";
 /// The page runs actions and a command, and nothing of `app.ts`.
 const LINKS: &str = "component App:\n  action go:\n    share(text=\"Report\")\n  action first:\n    go()\n  view:\n    button \"Share\" press=first\n";
+/// The page runs an action with the name of an export of `app.ts`.
+const OWN_GO: &str = "component App:\n  state count = 0\n  action go:\n    count = 1\n  action first:\n    go()\n  view:\n    button \"Count\" press=first\n";
 /// The page never shows `Spare`.
 const SPARE: &str = "component App:\n  view:\n    text \"Hello\"\ncomponent Spare:\n  state names = \"\"\n  action receive(files: Picked[]):\n    names = \"chosen\"\n  view:\n    column:\n      input type=\"file\" change=receive aria-label=\"File\"\n      text names\n";
 
@@ -545,6 +579,7 @@ fn each_import_that_a_page_cannot_run_is_marked_where_it_stands() {
             (format!("import '{RADIO}'"), true),
             // The bundler erases an empty list.
             (format!("import {{}} from '{RADIO}'"), !trusted),
+            (format!("export {{}} from '{RADIO}'"), !trusted),
         ] {
             let script = format!("// A note.\n/* é */ «{import};»{GO}");
             let plain = script.replace(['«', '»'], "");
@@ -568,6 +603,12 @@ fn each_import_that_a_page_cannot_run_is_marked_where_it_stands() {
             &missing,
             ON_APP_JSON,
         );
+        if setting != &"dataActor, " {
+            let script =
+                "import { measure } from 'local/lens';\nexport const go = async () => measure();\n";
+            let name = format!("{setting}an action of the same name");
+            judge(name, settings, LENS, &[], OWN_GO, script, "");
+        }
         for (script, runs) in [
             (format!("«import '{LENS}';»{GO}"), true),
             (format!("«import {{}} from '{LENS}';»{GO}"), !trusted),
