@@ -239,16 +239,10 @@ pub fn check_plan_target(
         return Err(vec![error]);
     }
     check_platform(plan, None, target)?;
-    if map.is_none()
-        && !matches!(target, "ios" | "macos")
-        && exact_core_plan::native_tables::plan_uses_return_default(plan)
-    {
-        return Err(vec![SourceMap::return_default_error(
-            target,
-            Span::default(),
-        )]);
-    }
     if map.is_none() {
+        if let Some(error) = SourceMap::return_default_error(plan, target, None) {
+            return Err(vec![error]);
+        }
         let refused = APPLE_ONLY.iter().filter(|only| (only.used)(plan));
         if let Some(error) = refused
             .filter_map(|only| only.refusal(target, Span::default()))
@@ -279,6 +273,11 @@ pub fn check_plan_target(
     }
     if map.is_none() && exact_core_plan::scroll_clip_margin(plan) {
         if let Some(error) = scroll_clip_margin_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
+    if map.is_none() && exact_core_plan::zoom_state(plan) {
+        if let Some(error) = zoom_state_refusal(target, Span::default()) {
             return Err(vec![error]);
         }
     }
@@ -408,11 +407,14 @@ pub fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
 }
 
 pub(crate) const RESTORE_REMEDY: &str =
-    "`restore` requires the web, macOS, iOS, iPadOS, Android or Linux. Use ordinary `state` for local values on this host.";
+    "`restore` requires the web, macOS, iOS, iPadOS, Android, Linux or Windows. Use ordinary `state` for local values on this host.";
 
 /// Whether `target` admits a root state that says `restore`.
 pub(crate) fn restores(target: &str) -> bool {
-    matches!(target, "web" | "ios" | "macos" | "android" | "linux")
+    matches!(
+        target,
+        "web" | "ios" | "macos" | "android" | "linux" | "windows"
+    )
 }
 
 fn check_target_with(

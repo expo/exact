@@ -377,7 +377,7 @@ impl SwiftHooks {
             menus && !self.button => ["final class SceneButton: UIButton { weak var host: SessionView? }\n"];
             menus => [include_str!("../../../scene/MenuLabels.swift")];
             menus && self.images => [include_str!("../../../scene/MenuImage.swift"), include_str!("../../../swift/MenuSymbol.swift")];
-            menus && !self.images => ["@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?, alternative: String) { (nil, nil, \"\") }\n@inline(__always) func preferMenuImage(_ item: UIMenuElement) {}\n"];
+            menus && !self.images => ["@inline(__always) func isImageSceneKind(_ kind: UInt32) -> Bool { false }\n@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?, alternative: String) { (nil, nil, \"\") }\n@inline(__always) func preferMenuImage(_ item: UIMenuElement) {}\n"];
             !menus => ["@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n@inline(__always) func refreshButtonMenus(_ host: SessionView) {}\n"];
             menus && contexts && !self.hrefs => ["extension Snapshot { @inline(__always) func hrefValue(_ id: UInt32) -> String { \"\" } }\n"];
             !(menus && contexts) => ["@inline(__always) func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
@@ -544,6 +544,14 @@ impl SwiftHooks {
             simulator && matches!(app, "combobox-palette" | "combobox-probe"),
             "tool/tests/accessibility/ComboWitness",
         );
+        sources.swift(
+            simulator && development && matches!(app, "keyboard-focus" | "window-keys"),
+            "tool/tests/accessibility/GridPress",
+        );
+        sources.swift(
+            simulator && development && app == "window-keys",
+            "tool/tests/accessibility/WindowKeys",
+        );
         let accessibility_fixture = matches!(
             app,
             "product-tabs"
@@ -554,6 +562,7 @@ impl SwiftHooks {
                 | "disclosure-access"
                 | "sidebar-disclosure"
                 | "keyboard-focus"
+                | "window-keys"
                 | "collection-items"
                 | "radio-size"
                 | "system-actions"
