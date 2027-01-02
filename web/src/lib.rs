@@ -183,6 +183,8 @@ mod webmcp;
 mod window_mode;
 pub mod witness;
 pub use world::{Compile as CompileSurfaces, Module as SurfaceModule};
+mod whole_check;
+pub use whole_check::{WholeCache, WholeCheck};
 mod woff2;
 pub(crate) mod world;
 
