@@ -151,7 +151,7 @@ pub(super) fn label(parts: &mut Vec<Node>, class: ClassRows<'_>, span: Span) {
     let Some((icon, first)) = shown.next() else {
         return;
     };
-    if !super::actions::leading(class.cx, first) {
+    if !super::actions::leads(first, &|n| super::leading_symbol(class.cx, n)) {
         return;
     }
     let Some((at, pair)) = shown.next() else {

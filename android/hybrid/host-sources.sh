@@ -1,9 +1,6 @@
 # Select the network clients for this app, even when the development host links more.
 has_ibc=$app_ibc has_app_http=$app_http has_app_upload=$app_upload has_app_download=$app_download
-has_ibex_http=0
-[ "$has_app_http$has_ibc" != 11 ] || has_ibex_http=1
-has_library_http=0
-[ "$app_code_http$has_app_code" != 11 ] || has_library_http=1
+has_library_http=$app_code_http
 has_library_sockets=0
 [ "${app_code_sockets:-0}$has_app_code" != 11 ] || has_library_sockets=1
 
@@ -324,7 +321,7 @@ EOF
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$rust_queries:sources/RustSources.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
-        "$has_ibex_http:ibex/AppHttp.kt" \
+        "$has_app_http:ibex/AppHttp.kt" \
         "${has_actor_sockets:-0}:ibex/DataActor.kt" \
         "$has_event_streams:streams/EventStreams.kt" \
         "$has_collection:collection/Collection.kt" \
@@ -361,3 +358,25 @@ if [ "$has_motion_results" = 1 ]; then
     [ "$gestures" = 1 ] || tracks=MotionTracksStub
     set -- "$@" "$host_dir/motion/$tracks.kt"
 fi
+if [ "$has_video_part" = 1 ]; then
+    [ "$profile" = host-dev ] && diagnostics=true || diagnostics=false
+    printf 'package exact.android\ninternal const val VIDEO_PART_DIAGNOSTICS = %s\n' "$diagnostics" > "$stage/VideoDiagnostics.kt"
+    set -- "$@" "$stage/VideoDiagnostics.kt"
+fi
+if [ "$has_markdown" = 1 ]; then
+    set -- "$@" "$host_dir/atoms/TextRuns.kt"
+fi
+if [ "$has_atoms" = 1 ]; then
+    set -- "$@" "$host_dir/atoms/FieldAtoms.kt"
+fi
+case "$has_gradients$has_background_layers" in
+    10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
+    11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;
+esac
+if [ "$has_key_routes$has_key_shortcuts$has_surfaces" != 000 ]; then
+    set -- "$@" "$host_dir/keyboard/KeyNames.kt"
+fi
+case $has_event_streams$has_socket_streams in
+    10) set -- "$@" "$host_dir/streams/SocketStreamStub.kt" ;;
+    11) set -- "$@" "$host_dir/streams/SocketStream.kt" ;;
+esac

@@ -149,6 +149,20 @@ impl BundledShaper {
         }
     }
 
+    /// A single left-to-right LF goes through Pairs, whose signed 16-bit
+    /// advance must stay finite when scaled before division by units per em.
+    pub fn keeps_line_feed(font: FontId) -> bool {
+        let face = Face::of(font.0);
+        (100..=900).contains(&face.weight())
+            && font.0 == face.index()
+            && matches!(
+                font.0 >> 16,
+                SANS | crate::MONO | crate::ITALIC | crate::TITLE
+            )
+            && font.size() >= 0.
+            && (font.size() * 32768.).is_finite()
+    }
+
     /// The platform's own number for a language.
     fn theirs(&self, lang: Lang) -> Lang {
         let known = (lang.0 as usize)

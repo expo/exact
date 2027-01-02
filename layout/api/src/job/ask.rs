@@ -349,7 +349,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             (FrameAnswer::Layout(id), CacheInput::Box(kind, space, epoch)) => {
                 let id = if provisional.is_none() {
                     let (f_proof, f_prov) =
-                        cache.store_finished(frame.solver_id, kind, id, space, epoch, false);
+                        cache.store_finished(frame.solver_id, kind, id, space, epoch, false, true);
                     proof = Some(f_proof);
                     provisional = f_prov;
                     id
@@ -533,6 +533,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     space,
                     epoch,
                     !self.state.txn.active && !work.record_observations,
+                    false,
                 );
                 if work.record_observations {
                     let serial = self.drain_cold_observations(work, (id, kind), joins);

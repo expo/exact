@@ -41,7 +41,8 @@ use exact_native_cache::Cache;
 pub use local::{bundle_local_esm, other_declaration, package_hosts};
 pub use snapshot::watch_hoisted_inputs;
 pub use web::{
-    bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule, PAGE_PACKAGE,
+    bundle_app_sources, factory_esm, timed, AppBundleCache, Factory, RustBuild, RustModule,
+    ToolTimes, PAGE_PACKAGE,
 };
 
 use serde::{Deserialize, Serialize};
