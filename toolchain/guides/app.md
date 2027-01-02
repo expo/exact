@@ -49,6 +49,9 @@ HTTPS `origin` URL (or literal loopback HTTP for local testing), and the
 build's `target`, `runtime_abi`, `plan_format` and `schema_version`.
 Omit credentials, query strings and fragments from the URL.
 
+Apps with different IDs can [share an update channel](#share-an-update-channel)
+without sharing a signing key or accepting each other's updates.
+
 A [variant](../../contract/reference/APP-JSON.md#install-a-development-build-beside-the-app)
 of the app reads `delivery.<variant>.json` instead, and its `domain` must be
 the variant's app id.
@@ -674,10 +677,10 @@ every earlier one, and waits for a higher sequence.
 
 ### Update a picture
 
-An iOS app or a standalone Mac app can replace a picture without changing
+An Android, iOS or standalone Mac app can replace a picture without changing
 its name. Put a PNG in `assets/mark.png` and use the same file on the page
 and in a menu. Use the exact `assets/mark.png` spelling in native menus
-and tabs. Page images also accept `./assets/mark.png` or repeated slashes.
+and tabs. Page images also accept `./assets/mark.png`.
 
 ```contract
 component App:
@@ -700,6 +703,25 @@ length and `sha256` to its digest as an array of 32 bytes. Publish the
 file at `blobs/<sha256>` using the digest in lowercase hexadecimal. For an
 SVG, include the rasters the build produced, such as
 `ExactImages/assets/mark.svg.png` and `ExactImages/assets/mark.svg.3x.png`.
+For [Android](#sign-an-android-update), take the PNG from the candidate
+APK at `assets/app_assets/mark.png`. Add it as `assets/mark.png` with
+the length and digest as above. For a new menu picture, change the second
+image in the example to `image "assets/menu.png" alt=""` and publish that
+file too. For `assets/mark.svg`, publish the baked `ExactImages/mark.svg.png`.
+Copy the candidate APK’s `linked_capabilities` from `delivery.json`. Each
+picture you supply needs its matching file binding, such as
+`host.android.v1.file:assets/mark.png#` followed by the first 16 hexadecimal
+digits of the file’s SHA-256 digest.
+The installed APK must list `host.android.v1.pictures`. Playback controls
+use the same files for cover art. Map markers, clipboard image writes and
+compiled code using the files service still read pictures from the APK.
+If the APK includes any of these readers, ship a new APK to add or
+replace a raster picture under `assets/`. The refusal names the picture
+and all affected readers.
+
+For a text change on an older APK, omit unchanged pictures and use the manifest digest
+from `exact push --check` when signing. Windows has no signed update target.
+
 On [Mac](#sign-a-mac-update), `exact push macos` includes the pictures
 from the candidate app.
 
@@ -767,6 +789,118 @@ native module:
 The installed app refuses an update whose list has a setting that its own
 build did not record. An update can keep or drop a recorded setting. To add or
 change one, ship a new binary.
+
+## Share an update channel
+
+If several apps can run the same plan, set `"channel": "production"` in
+the template for their [key configuration](#create-a-trust-root). From the
+private signing workspace, publish one prepared update:
+
+```sh
+exact push --channel production
+```
+
+For example, if one of three builds lacks a new capability, the other two
+get new signed heads. The third keeps its last release. Use `--json` for
+`result.blocked`, with the domain, route, target and reason for each hold.
+An app that ships after the push joins on the next run, even if the
+update hasn't changed.
+
+Exact keeps each shipped plan's `app.id`, including the ID its saved
+settings use. It does not replace other values in the template. Keep
+shop-specific data outside the update. For example, ship each iOS app
+with its own `assets/storefront.jpg` and [leave that picture out of the
+update](#update-a-picture). If each plan has a different catalog compiled
+into it, use `--set` with separate signed updates instead.
+
+### Set up the build job once
+
+Use a private directory on a local Unix filesystem, outside the checkout.
+Only the trusted build and signing jobs may write here. In the template:
+
+1. Give each build a distinct route such as `north-ios`, its own domain
+   such as `org.example.north`, and its own keys. The origin might be
+   `https://updates.example.com/production/north-ios.json`. Use one URL
+   directory per channel. Route and channel names take 1 to 96 lowercase
+   letters, digits or hyphens.
+2. Put the public `delivery.json` in the app before building. Keep the
+   root key offline. Copy only the signing machine's `release/` directory
+   to `apps/<route>/release/`. Keep the sequence and roots there.
+3. Archive the [unsigned iOS build and link record](#check-expressions-and-style-values-for-an-ios-build)
+   under `apps/<route>/`, or the unpacked `assets/` of an Android build.
+   Create `initial/manifest.json` and `initial/blobs/` from that build.
+   Include all the files from `delivery-assets.json` plus `evolution.json`.
+   Use the build's grants, linked capabilities and schema.
+4. Add `--enroll` to the existing job that signs this initial recovery.
+   For iOS, use the link record digest from the trusted build receipt:
+
+```sh
+app="apps/$route"
+exact sign "$app/initial/manifest.json" --enroll \
+  --keys "$app/release" --bootstrap "$app/Shop.app/delivery.json" \
+  --ios-build "$record_sha256:$app/Shop.app/Shop" \
+  --sha256 "$approved_sha256" --commit "$revision"
+```
+
+For Android omit `--ios-build` and use `"$app/assets/delivery.json"`.
+Enrollment takes the channel from the signed bootstrap and records the
+build and recovery digests in `release/enrollment.json`. Keep these
+inputs in place. No list of app IDs needs editing. Use a fresh workspace
+to prepare a new app, then move its complete route directory into `apps/`
+between pushes. Keep unfinished builds out of `apps/`.
+
+The counts are for enrolled builds, not installations. The iOS and
+Android builds of one shop have separate routes. Keep a published route
+and its original recovery for older installs. For a replacement binary
+with a different contract, use a new route and signing domain, not a new
+`delivery.json` on the old route.
+
+### Prepare one release per target
+
+Use the [iOS](#sign-an-ios-update) or [Android](#sign-an-android-update)
+manifest and blobs, including `evolution.json`. Put the unsigned
+`manifest.json` and `blobs/` under `channels/production/ios-arm64/` or
+`channels/production/android-arm64/`. Have the release job write the
+approved revision and lowercase manifest digests to
+`channels/production/release.json`. Include every enrolled target:
+
+```json
+{
+  "commit": "checkout-42",
+  "manifests": {
+    "ios-arm64": "<approved SHA-256 of the iOS manifest bytes>",
+    "android-arm64": "<approved SHA-256 of the Android manifest bytes>"
+  }
+}
+```
+
+The digest selects the shared input. Before signing, Exact binds the plan
+to each installed ID, updates any collection and launch file that goes
+with it, and checks the resulting bytes. The signed manifest and plan
+digests can therefore differ by app. Identical blobs are stored once.
+
+`exact push --channel production --check --json` previews the selection
+without signing or writing. To pin that selection, pass `--expect` with
+`result.comparison` on the push. A damaged input, a changed approval or
+incompatible saved data stops publication for everyone. A failed signing
+job can consume sequence numbers. Retry with the same inputs, also after an
+interrupted first push. If `current` is missing from an origin that served
+a release, restore the last published snapshot first. To revert, approve the
+previous payload again. Its new head must still pass every recovery check.
+
+A retry skips an unchanged head while its signatures are fresh. It does
+not extend their [lifetime](#sign-an-update). Push again to replace an
+expired head. Held builds keep their previous head, not a new signature.
+Plan for [root renewal](#renew-the-root). Each published head adds a
+digest to the local history index, which has a 64 MiB limit.
+
+Map only `channels/production/origin/current/` to the common URL directory.
+Resolve `current` on each request. Revalidate `<route>.json` and cache
+`blobs/<sha256>` as immutable. Never serve the signing workspace. The
+command switches the **local origin**; it does not upload files or confirm
+device adoption. Compatibility covers the enrolled builds, not store
+provenance or a successful launch. Test on each supported binary before
+a production rollout.
 
 ## Check one pair of updates
 

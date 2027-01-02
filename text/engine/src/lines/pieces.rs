@@ -37,7 +37,8 @@ struct Piece {
     first: usize,
     last: usize,
     has_content: bool,
-    /// Every cell of the box on this line is white space the line removed.
+    /// The box has nothing of its own on this line: its cells are white space the line removed,
+    /// or places of a box that started on an earlier line.
     removed: bool,
     present: [bool; 2],
     edges: [InlineEdge; 2],
@@ -113,7 +114,11 @@ impl Pieces {
         let bx = &p.itemization.boxes[index];
         // A space trimmed from a whole box leaves its empty rectangle.
         let only_space = bx.cells.len() == 1 && p.settings.applies(PlaceRule::CollapsedBox);
-        let removed = !has_content && p.flow.cells[cell].ch() == ' ' && !only_space;
+        let space = !has_content && p.flow.cells[cell].ch() == ' ' && !only_space;
+        let started = |index: usize| p.itemization.boxes[index].cells.start < line.start;
+        let place =
+            p.flow.cells[cell].is_place() && p.itemization.context(cell).is_some_and(started);
+        let removed = space || place;
         if let Some(i) = self.find(index) {
             let piece = &mut self.members[i];
             piece.removed &= removed;
@@ -230,9 +235,10 @@ impl Pieces {
         piece.next_visual = if after { 0 } else { visual + 1 };
     }
 
-    pub(super) fn ends_with(&self, index: usize, cell: usize) -> bool {
+    /// Whether the cell is at the visual start or end of the box's content on the line.
+    pub(super) fn is_outer(&self, index: usize, cell: usize) -> bool {
         let piece = self.piece(index);
-        piece.has_content && piece.last == cell
+        piece.has_content && (piece.first == cell || piece.last == cell)
     }
 
     /// A removed space or a newline does not part the content on either side of it.
@@ -336,8 +342,7 @@ impl Pieces {
             self.members[i].runs = runs;
         }
         let piece = self.members.get(i)?;
-        // A culled box whose only cells on the line are white space the
-        // line removed has no rectangle there.
+        // A culled box with nothing of its own on the line has no rectangle there.
         if boxes[piece.box_index].culled && piece.runs.is_empty() && piece.removed {
             self.cursor = (i + 1, 0);
             return self.next(boxes, atomics);
