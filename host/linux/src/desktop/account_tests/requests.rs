@@ -96,7 +96,7 @@ fn app() -> App {
 }
 
 fn app_of(source: &str) -> App {
-    let (service, calls) = mpsc::channel();
+    let (service, calls) = std::sync::mpsc::channel();
     let manifest = include_str!("../../../../../apps/notes/release/app.json");
     App {
         fixture: fixture::notebook_serving(service, source, manifest, &[]).unwrap(),

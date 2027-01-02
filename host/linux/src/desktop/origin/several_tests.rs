@@ -164,6 +164,51 @@ fn seeded_the_first_window_can_retry_a_store_that_was_busy() {
     });
 }
 
+/// A window that a sign-out retires while it starts opens no page, and the store still closes. The
+/// window would refuse its address.
+#[test]
+fn a_window_retired_at_its_start_opens_no_page() {
+    let root = tempfile::tempdir().unwrap();
+    let (app, envelope) = compiled(root.path(), &guarded());
+    let plan = envelope.plan().clone();
+    let windows = ExactApp::new(plan.clone());
+    let images = app.images.clone();
+    let shared = Shared {
+        windows: windows.clone(),
+        app: Arc::new(app),
+        path: root.path().join("Origin"),
+        store: Mutex::default(),
+    };
+    let address = "not an address";
+    let opens = |port| {
+        let (mut window, mut pages) = channels(LaunchUrl::default(), false);
+        window.port = Some(port);
+        window.input.send(Action::Size(540, 480)).unwrap();
+        let font = text::Font {
+            row: 20.,
+            edges: 0.,
+            slider: 0.,
+            round: true,
+            theme: Some(pango::FontDescription::from_string("Sans 12")),
+        };
+        let shown = shared.window::<false>(
+            Default::default(),
+            images.clone(),
+            font,
+            window,
+            false,
+            #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+            None,
+        );
+        assert!(pages.try_recv().is_err(), "the window shows a page");
+        shown
+    };
+    assert!(opens(windows::Port::alone(address)).is_err());
+    let retired = windows::Port::left_behind(windows, &plan, 2, address);
+    assert_eq!(opens(retired), Ok(()));
+    assert_eq!(shared.end(), Ok(()));
+}
+
 /// A sign-out with `reset` closes the other windows of an app with a route guard. What they saved
 /// stays, and an address behind the guard opens nothing until the next sign-in.
 const GUARDED: [(&str, &str); 4] = [
@@ -181,6 +226,11 @@ const GUARDED: [(&str, &str); 4] = [
         "      button \"Enter\" press=enter\n      button \"End\" press=end\n      button \"Leave\" press=leave",
     ),
 ];
+
+fn guarded() -> String {
+    let edit = |source: String, (from, to): &(&str, &str)| source.replacen(from, to, 1);
+    GUARDED.iter().fold(NOTES.to_owned(), edit)
+}
 
 async fn use_guarded_windows() {
     // The guard of the new window reads the state of that window.
@@ -200,12 +250,14 @@ async fn use_guarded_windows() {
     press_in(second, "Enter");
     until("both notes", || showing("Page /note/1").len() == 2).await;
 
+    // The second press waits for the frame of the first.
     press_in(first, "Add");
-    let saved = || labelled(first.upcast_ref(), "/note/1 1").is_some();
+    press_in(first, "Add");
+    let saved = || labelled(first.upcast_ref(), "/note/1 2").is_some();
     until("the saved note", saved).await;
     press_in(second, "End");
     until("one window", || showing("Leave").len() == 1).await;
-    shows("Page /", &["/note/1 1"]).await;
+    shows("Page /", &["/note/1 1", "/note/1 2"]).await;
     assert!(second.is_visible(), "the window that signed out stays");
     press_in(second, "Show");
     until("the refused page after the sign-out", || {
@@ -225,9 +277,7 @@ fn a_sign_out_closes_the_other_windows_over_a_guarded_collection() {
         use_guarded_windows(),
         move |name| {
             let root = tempfile::tempdir().unwrap();
-            let guarded = |source: String, (from, to): &(&str, &str)| source.replacen(from, to, 1);
-            let source = GUARDED.iter().fold(NOTES.to_owned(), guarded);
-            let (mut app, envelope) = compiled(root.path(), &source);
+            let (mut app, envelope) = compiled(root.path(), &guarded());
             app.name = name;
             run::<false>(
                 root.path().join("data"),

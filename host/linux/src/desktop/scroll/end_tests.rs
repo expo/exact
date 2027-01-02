@@ -547,7 +547,7 @@ fn a_strip_that_only_follows_its_end_opens_where_it_starts() {
             let cases = [(false, true), (true, true), (true, false)];
             let places = cases.map(|(leftward, follows)| {
                 [0., 40.].map(|shift| {
-                    let (tx, _actions) = std::sync::mpsc::channel();
+                    let (tx, _actions) = mpsc::channel();
                     let target = Target {
                         visit: 1,
                         node: 1,

@@ -25,9 +25,17 @@ enum Event {
 pub(super) struct Group {
     app: Arc<crate::host::ExactApp>,
     lane: Option<Mutex<()>>,
-    /// For windows that share an account, the logins that they have left.
     #[cfg(all(feature = "account", feature = "collection-windows"))]
-    logins: Option<Arc<AtomicU64>>,
+    account: Option<Account>,
+}
+
+/// What windows that share an account have together.
+#[cfg(all(feature = "account", feature = "collection-windows"))]
+pub(super) struct Account {
+    /// How many logins they have left.
+    pub logins: Arc<AtomicU64>,
+    /// Hears the input of each window.
+    pub hears: Arc<dyn Fn(u64, Action) + Send + Sync>,
 }
 
 impl Group {
@@ -42,7 +50,7 @@ impl Group {
             app: crate::host::ExactApp::new(plan.clone()),
             lane: (!plan.route_guards.is_empty()).then(Mutex::default),
             #[cfg(all(feature = "account", feature = "collection-windows"))]
-            logins: None,
+            account: None,
         })
     }
 
@@ -53,26 +61,25 @@ impl Group {
             app,
             lane: (!plan.route_guards.is_empty()).then(Mutex::default),
             #[cfg(feature = "account")]
-            logins: None,
+            account: None,
         })
     }
 
-    /// The windows over an account. A request to open a page belongs to the login that made it,
-    /// which `logins` counts.
+    /// The windows over an account. A request to open a page belongs to the login that made it.
     #[cfg(all(feature = "account", feature = "collection-windows"))]
-    pub fn of_account(app: Arc<crate::host::ExactApp>, logins: Arc<AtomicU64>) -> Arc<Self> {
+    pub fn of_account(app: Arc<crate::host::ExactApp>, account: Account) -> Arc<Self> {
         Arc::new(Self {
             app,
             lane: None,
-            logins: Some(logins),
+            account: Some(account),
         })
     }
 
     /// What a request to open a page is counted under. A sign-out ends the requests before it.
     fn requests(&self) -> u64 {
         #[cfg(all(feature = "account", feature = "collection-windows"))]
-        if let Some(logins) = &self.logins {
-            return logins.load(Ordering::Acquire);
+        if let Some(account) = &self.account {
+            return account.logins.load(Ordering::Acquire);
         }
         self.app.auth_epoch()
     }
@@ -80,7 +87,7 @@ impl Group {
     fn ticket(self: &Arc<Self>, id: u64, epoch: u64, updates: UnboundedSender<Event>) -> Ticket {
         // A window over an account stays open when its login ends.
         #[cfg(all(feature = "account", feature = "collection-windows"))]
-        let epoch = match self.logins {
+        let epoch = match self.account {
             Some(_) => self.app.auth_epoch(),
             None => epoch,
         };
@@ -130,11 +137,20 @@ impl Ticket {
     pub fn admits(&self, epoch: u64) -> bool {
         #[cfg(all(feature = "account", feature = "collection-windows"))]
         if let Some(WindowEpoch { group, .. }) = self.0.as_deref() {
-            if group.logins.is_some() {
+            if group.account.is_some() {
                 return group.requests() == epoch;
             }
         }
         self.accepts(epoch)
+    }
+
+    /// Where the input of a window goes that shares its account.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    fn joint_input(&self) -> Option<Sender<Action>> {
+        let window = self.0.as_deref()?;
+        let hears = window.group.account.as_ref()?.hears.clone();
+        let id = window.id;
+        Some(Sender::Joint(Arc::new(move |action| hears(id, action))))
     }
 
     pub fn retired(&self) -> bool {
@@ -365,6 +381,8 @@ impl Entry {
     fn new(name: &str, port: Port) -> (Self, Member) {
         let window = new_window(name);
         let (input, events) = mpsc::channel();
+        #[cfg(all(feature = "account", feature = "collection-windows"))]
+        let input = port.ticket.joint_input().unwrap_or(input);
         let closing = Arc::new(AtomicBool::new(false));
         let kept = Rc::new(Cell::new(false));
         let entry = Self {

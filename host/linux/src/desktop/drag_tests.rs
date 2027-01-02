@@ -39,7 +39,7 @@ fn seeded_transfer_rejects_a_proposal_after_the_frame_or_visit_changes() {
 #[ignore = "requires a GTK display"]
 fn a_drag_source_outlives_the_timer_of_a_press() {
     let root = gtk4::Overlay::new();
-    let controller = Controller::new(&root, std::sync::mpsc::channel().0, Default::default());
+    let controller = Controller::new(&root, mpsc::channel().0, Default::default());
     let source = root
         .observe_controllers()
         .iter::<glib::Object>()

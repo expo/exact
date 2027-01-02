@@ -1,13 +1,15 @@
 //! How the display under a window is turned. GDK does not report it, so this asks the display
 //! server on a connection of its own. Only an app that reads the orientation opens one.
-use super::worker::Action;
+use super::{
+    mpsc::{self, Sender},
+    worker::Action,
+};
 use exact_plan::orientation;
 use gtk4::{gdk, glib, prelude::*, Window};
 use std::{
     cell::{Cell, RefCell},
     os::fd::{AsRawFd, RawFd},
     rc::Rc,
-    sync::mpsc::{self, Sender},
     time::Duration,
 };
 

@@ -676,6 +676,14 @@ impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Backend for Session<'a, B, 
             }
             return Ok(());
         }
+        #[cfg(feature = "collection-windows")]
+        if let Action::Open(_, url) = &action {
+            if let Some(engine) = self.door.engine() {
+                launching_with(launch(&self.wall, &self.window), || engine.open(url))
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            return self.settle();
+        }
         let mut window = self.window.get();
         #[cfg(feature = "providers")]
         let press = matches!(self.calls, Calls::Linked(_)) && action.presses();

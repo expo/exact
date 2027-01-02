@@ -74,7 +74,7 @@ fn a_second_drop_during_an_import_fails_and_leaves_the_first_alone() {
     let folder = tempfile::tempdir().unwrap();
     let mut store = files::Store::default();
     let mut session = Session::default();
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = mpsc::channel();
     let mut release = |host: &mut crate::Host, store: &mut files::Store, id, name| {
         let path = folder.path().join(name);
         std::fs::write(&path, "a,b\n").unwrap();

@@ -68,7 +68,7 @@ async fn use_the_pane() {
     let hand = Hand::opened("Pressed 0").await;
     let home = labelled(hand.0.upcast_ref(), "Home").unwrap();
     assert!(home.is_ancestor(&pane.start_child().unwrap()));
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = mpsc::channel();
     report(&pane, &tx, pane.end_child().unwrap().width(), pane.height());
     let sent: Vec<_> = rx.try_iter().collect();
     assert!(matches!(sent[..], [Action::Sidebar(_), Action::Size(..)]));

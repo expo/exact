@@ -13,7 +13,8 @@ use exact_origin_start::{AsyncClose, Door, Ended, Launched, StartRefused, Writer
 use exact_partition_writer::{NotPosted, Posted, Refused};
 use exact_plan::collection::CollectionPlan;
 use std::path::PathBuf;
-use std::sync::{mpsc::TryRecvError, Arc, Mutex};
+use std::sync::mpsc::{self, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 /// The store's thread stopped before its windows did.
@@ -78,7 +79,7 @@ struct Shared {
 
 /// The thread that has the store.
 struct Store {
-    said: Sender<Message>,
+    said: mpsc::Sender<Message>,
     /// None until the store is open.
     launched: Option<Launched>,
     thread: JoinHandle<Option<Ended>>,
@@ -236,7 +237,7 @@ struct Opener {
     path: PathBuf,
     /// The window that waits for the store.
     input: Sender<Action>,
-    tell: Sender<Result<Launched, StartRefused>>,
+    tell: mpsc::Sender<Result<Launched, StartRefused>>,
 }
 
 impl Opener {
@@ -249,7 +250,7 @@ impl Opener {
     fn serve(
         self,
         plan: CollectionPlan,
-        said: Sender<Message>,
+        said: mpsc::Sender<Message>,
         heard: &Receiver<Message>,
     ) -> Option<Ended> {
         let (name, windows) = (plan.declaration().name.clone(), self.windows.clone());

@@ -1,8 +1,8 @@
 //! Only the GTK thread owns companion windows (LLP 1231.000 D30).
-use super::{super::worker::Action, Event, Inbox, Output, Row};
+use super::{super::mpsc::Sender, super::worker::Action, Event, Inbox, Output, Row};
 use futures_util::StreamExt;
 use gtk4::{glib, prelude::*, subclass::prelude::*, Fixed, Label, Window};
-use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::mpsc::Sender};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
 pub(in crate::desktop) struct Display {
     inbox: Inbox,

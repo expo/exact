@@ -1,5 +1,5 @@
 use super::{raster::Cache, *};
-use std::{sync::mpsc, time::Duration};
+use std::time::Duration;
 
 const HEIC: &[u8] = include_bytes!("../photos/quarters.heic");
 const AVIF: &[u8] = include_bytes!("../photos/quarters.avif");

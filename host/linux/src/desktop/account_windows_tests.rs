@@ -1,9 +1,10 @@
 use super::super::tests::{config, granted};
 use super::*;
-use crate::desktop::close_tests::window_tests::{showing, until};
+use crate::desktop::close_tests::window_tests::{painted, showing, until};
 use crate::desktop::layers::tests::{alone, labelled};
 use exact_auth_test_idp::Call;
 use exact_secrets::OAuthMemoryStore;
+use std::cell::OnceCell;
 use std::sync::Mutex;
 
 /// Each window names its page and its notes after its own address. `last` is a read that the test
@@ -11,7 +12,7 @@ use std::sync::Mutex;
 const NOTES: &str = r#"routes nav:
   home "/"
   more "/more"
-  note "/note/:id":
+  note "/note/:id" window=single:
     when signedIn else redirect home
 type Note = { id: string, title: string }
 type Account = { state: string, subject: string, error: string }
@@ -54,6 +55,10 @@ component Notebook:
     openWindow(path("more"), reuse=false)
   action note:
     openWindow(path("note", "1"), reuse=false)
+  action other:
+    openWindow(path("note", "2"))
+  action rest:
+    asked = asked
   action leave:
     close()
   view:
@@ -68,6 +73,8 @@ component Notebook:
       button "Ask" press=ask
       button "More" press=more
       button "Note" press=note
+      button "Other" press=other
+      button "Rest" press=rest
       button "Leave" press=leave
       if signedIn:
         list virtualized=true height=200 estimated-item-height=24:
@@ -108,6 +115,10 @@ async fn shows(windows: &[&Window], texts: &[&str]) {
 
 async fn press(window: &Window, button: &str) {
     until(button, || has(window, button)).await;
+    click(window, button);
+}
+
+fn click(window: &Window, button: &str) {
     let label = labelled(window.upcast_ref(), button).unwrap();
     let button = label.ancestor(Button::static_type()).unwrap();
     button.downcast::<Button>().unwrap().emit_clicked();
@@ -126,7 +137,7 @@ async fn requests(service: &Receiver<Call>, count: usize) -> Vec<Call> {
 
 const JSON: &str = "Content-Type: application/json\r\n";
 
-async fn use_windows(service: Receiver<Call>, launches: Rc<Cell<u32>>) {
+async fn use_windows(service: Receiver<Call>, app: Rc<App>) {
     let windows = Windows::default();
     let first = windows.next("Page /").await;
     press(&first, "More").await;
@@ -143,13 +154,25 @@ async fn use_windows(service: Receiver<Call>, launches: Rc<Cell<u32>>) {
     press(&third, "Add").await;
     shows(&[&first, &second, &third], &["north", "/ 1", "/note/1 1"]).await;
 
-    // Two windows wait for a reply, and another one has just saved, when the second signs out.
+    // The route has a single window, which another one sends to its next page.
+    press(&first, "Other").await;
+    shows(&[&third], &["Page /note/2", "/note/1 1"]).await;
+    press(&third, "Add").await;
+    shows(&[&first, &second, &third], &["/note/2 2"]).await;
+    assert_eq!(showing("Leave").len(), 3, "the note has one window");
+
+    // Two windows wait for a reply when the second signs out. The third saves a note just before
+    // that, and after the second heard something else.
     press(&first, "Ask").await;
     press(&second, "Ask").await;
     let late = requests(&service, 4).await;
-    press(&third, "Add").await;
-    shows(&[&third], &["/note/1 2"]).await;
-    press(&second, "Sign out").await;
+    for window in [&second, &third] {
+        painted(window).await;
+        painted(window).await;
+    }
+    click(&second, "Rest");
+    click(&third, "Add");
+    click(&second, "Sign out");
     let all = [&first, &second, &third];
     shows(&all, &["Nobody", "Page /"]).await;
     for call in late {
@@ -163,7 +186,7 @@ async fn use_windows(service: Receiver<Call>, launches: Rc<Cell<u32>>) {
     press(&third, "Sign in").await;
     shows(&all, &["south"]).await;
     for window in all {
-        for old in ["/ 1", "/note/1 1", "/note/1 2", "Read late", "Sent late"] {
+        for old in ["/ 1", "/note/1 1", "/note/2 3", "Read late", "Sent late"] {
             assert!(!has(window, old), "{old} is still in a window");
         }
     }
@@ -183,28 +206,79 @@ async fn use_windows(service: Receiver<Call>, launches: Rc<Cell<u32>>) {
     }
 
     // The login stays, and the sign-out lost no note of the first person.
-    until("the next launch", || launches.get() == 2).await;
-    let first = Windows::default().next("Page /").await;
+    until("the next launch", || app.launches.get() == 2).await;
+    let windows = Windows::default();
+    let first = windows.next("Page /").await;
     shows(&[&first], &["south"]).await;
     press(&first, "Sign out").await;
     shows(&[&first], &["Nobody"]).await;
     press(&first, "Sign in").await;
-    shows(&[&first], &["north", "/ 1", "/note/1 1", "/note/1 2"]).await;
-    press(&first, "Leave").await;
+    let notes = ["/ 1", "/note/1 1", "/note/2 2", "/note/2 3"];
+    shows(&[&first], &["north"]).await;
+    shows(&[&first], &notes).await;
+
+    // The server ends the login, and the next request finds out.
+    press(&first, "More").await;
+    let second = windows.next("Page /more").await;
+    shows(&[&second], &notes).await;
+    let provider = &app.fixture.get().unwrap().provider;
+    provider.revoke_refresh();
+    provider.expire_access();
+    press(&first, "Ask").await;
+    shows(&[&first, &second], &["Nobody", "Page /"]).await;
+    for window in [&first, &second] {
+        assert!(!notes.iter().any(|note| has(window, note)));
+        press(window, "Leave").await;
+    }
 }
 
-/// Run the app twice over the same data, with `hand` beside it.
+/// The window that signed in closes while the partition of the account opens.
+async fn close_early(starts: Receiver<Sender<()>>, app: Rc<App>) {
+    let windows = Windows::default();
+    let first = windows.next("Page /").await;
+    press(&first, "More").await;
+    let second = windows.next("Page /more").await;
+    press(&first, "Sign in").await;
+    let start = OnceCell::new();
+    until("the partition", || {
+        starts.try_recv().map(|next| start.set(next)).is_ok()
+    })
+    .await;
+    assert_eq!(app.front.upgrade().as_ref(), Some(&first));
+    first.close();
+    until("the closed window", || !first.is_visible()).await;
+    assert_eq!(app.front.upgrade().as_ref(), Some(&second));
+    start.into_inner().unwrap().send(()).unwrap();
+    shows(&[&second], &["north", "Page /"]).await;
+    press(&second, "Add").await;
+    shows(&[&second], &["/ 1"]).await;
+    assert_eq!(app.launches.get(), 1);
+    press(&second, "Leave").await;
+}
+
+/// What the hand knows of the app that runs beside it.
+#[derive(Default)]
+struct App {
+    launches: Cell<u32>,
+    fixture: OnceCell<fixture::Notebook>,
+    /// What a second launch brings forward.
+    front: Rc<glib::WeakRef<Window>>,
+}
+
+/// Run the app `times` over the same data, with `hand` beside it.
 fn launched<H: Future<Output = ()> + 'static>(
     name: &str,
-    seed: Seed,
-    hand: impl FnOnce(Receiver<Call>, Rc<Cell<u32>>) -> H,
+    times: u32,
+    prepare: impl Fn(&mut Account) + 'static,
+    hand: impl FnOnce(Receiver<Call>, Rc<App>) -> H,
 ) {
-    let (service, calls) = mpsc::channel();
-    let launches = Rc::<Cell<u32>>::default();
-    let count = launches.clone();
-    alone(name, hand(calls, launches), move |name| {
+    let (service, calls) = std::sync::mpsc::channel();
+    let shown = Rc::<App>::default();
+    let hand = hand(calls, shown.clone());
+    alone(name, hand, move |name| {
         let manifest = include_str!("../../../../apps/notes/release/app.json");
         let fixture = fixture::notebook_serving(service, NOTES, manifest, &[]).unwrap();
+        let fixture = shown.fixture.get_or_init(|| fixture);
         let root = fixture.data.path();
         let auth = fixture.config.auth.clone();
         let (mut app, plan) =
@@ -212,13 +286,14 @@ fn launched<H: Future<Output = ()> + 'static>(
         app.name = name;
         let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
         let people = Arc::new(Mutex::new(vec!["north", "south", "north"].into_iter()));
-        for launch in 1..3 {
-            count.set(launch);
-            let (mut account, heard) = Account::new(config(&fixture), &plan, false);
-            account.seed = seed;
+        for launch in 1..=times {
+            shown.launches.set(launch);
+            let (mut account, heard) = Account::new(config(fixture), &plan, false);
+            prepare(&mut account);
             let store = store.clone();
             let open = move |_| Ok((store, ()));
-            let setup = |_: &mut Options, _: &Window| {
+            let setup = |_: &mut Options, window: &Window| {
+                keep_front(window, &shown.front);
                 let people = people.clone();
                 let authorize: Authorize = Arc::new(move |step, _| {
                     let person = people.lock().unwrap().next().unwrap();
@@ -237,7 +312,8 @@ fn launched<H: Future<Output = ()> + 'static>(
 fn the_windows_of_an_account_sign_in_and_out_together() {
     launched(
         "account::several::tests::the_windows_of_an_account_sign_in_and_out_together",
-        Seed::None,
+        2,
+        |_| {},
         use_windows,
     );
 }
@@ -249,7 +325,26 @@ fn the_windows_of_an_account_sign_in_and_out_together() {
 fn seeded_a_sign_out_that_one_window_hears_is_refused() {
     launched(
         "account::several::tests::seeded_a_sign_out_that_one_window_hears_is_refused",
-        Seed::TellsOne,
+        2,
+        |account| account.seed = Seed::TellsOne,
         use_windows,
+    );
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn an_account_opens_without_the_window_that_signed_in() {
+    let (begins, starts) = mpsc::channel();
+    let gate: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let (start, started) = mpsc::channel();
+        if begins.send(start).is_ok() {
+            let _ = started.recv();
+        }
+    });
+    launched(
+        "account::several::tests::an_account_opens_without_the_window_that_signed_in",
+        1,
+        move |account| account.opens = gate.clone(),
+        |_, app| close_early(starts, app),
     );
 }

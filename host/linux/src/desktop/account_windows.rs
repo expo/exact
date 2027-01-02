@@ -1,9 +1,8 @@
 //! An app whose windows share an account (LLP 1172.009.001 §3). One thread has the door and runs
-//! the worker of every window, one turn at a time. The thread that GTK starts for a window passes
-//! on what the window hears.
+//! the worker of every window, one turn at a time. What the windows hear comes to it in one queue.
 use super::seat::{Door, Seat};
 use super::*;
-use crate::desktop::windows::{grouped, Group};
+use crate::desktop::windows::{self, grouped, Group};
 use api::account::AuthConfig;
 use exact_auth_door::{AccountEngine, Many, Outbound, WindowOpener};
 use exact_core_engine::ExactApp;
@@ -23,6 +22,8 @@ const UNCLOSED: &str = "The account stopped. Reopen the app to recover it.";
 
 /// What the thread of the account hears.
 enum Said {
+    /// A window opens. This comes before all that it hears.
+    Opens(u64),
     Joins(Box<Joined>),
     Hears(u64, Action),
     /// The door has work.
@@ -46,50 +47,88 @@ impl Drop for Left {
 
 /// A window that is about to show the account.
 struct Joined {
-    size: (u32, u32),
     font: text::Font,
     channels: worker::Channels,
-    /// Where the thread of the account puts what the window hears.
-    events: Sender<Action>,
     answers: Answers,
     authorize: Authorize,
-    done: Done,
+    done: Sender<Outcome>,
 }
 
-type Outcome = (Result<(), String>, Vec<JoinHandle<()>>);
-
-/// Ends the thread of a window, also if the thread of the account fails.
-struct Done {
-    tell: Sender<Outcome>,
-    input: Sender<Action>,
-}
-
-impl Drop for Done {
-    fn drop(&mut self) {
-        let _ = self.input.send(Action::Wake);
+impl Joined {
+    fn id(&self) -> u64 {
+        let port = self.channels.port.as_ref();
+        port.expect("the window has a port").id()
     }
 }
 
-/// Pass on what a window hears until its worker has ended, and then wait for its last writes.
-fn pass(
-    id: u64,
-    events: &Receiver<Action>,
-    said: &Sender<Said>,
-    done: &Receiver<Outcome>,
-) -> Result<(), String> {
-    loop {
-        let ended = match done.try_recv() {
-            Err(TryRecvError::Empty) => None,
-            ended => Some(ended.map_err(|_| UNCLOSED)?),
-        };
-        if let Some((result, writes)) = ended {
-            for write in writes {
-                let _ = write.join();
+/// How a window ended, and the writes that were on their way.
+type Outcome = (Result<(), String>, Vec<JoinHandle<()>>);
+
+/// A window that can show the account at `size`, and what it heard after that.
+struct Ready {
+    joined: Box<Joined>,
+    size: (u32, u32),
+    later: Vec<Action>,
+}
+
+/// The windows that do not show the account yet, with what each of them heard.
+#[derive(Default)]
+struct Lobby(BTreeMap<u64, (Vec<Action>, Option<Box<Joined>>)>);
+
+impl Lobby {
+    /// Returns the window that can open now, or `said` if it is about no window in here.
+    fn hear(&mut self, said: Said) -> Result<Option<Ready>, Said> {
+        let id = match said {
+            Said::Opens(id) => {
+                self.0.insert(id, Default::default());
+                return Ok(None);
             }
-            return result;
-        }
-        let action = events.recv().unwrap_or(Action::End);
-        let _ = said.send(Said::Hears(id, action));
+            Said::Joins(joined) => {
+                let id = joined.id();
+                self.0.entry(id).or_default().1 = Some(joined);
+                id
+            }
+            Said::Hears(id, action) => match self.0.get_mut(&id) {
+                Some((heard, _)) => {
+                    heard.push(action);
+                    id
+                }
+                None => return Err(Said::Hears(id, action)),
+            },
+            said => return Err(said),
+        };
+        Ok(self.ready(id))
+    }
+
+    /// Window `id`, once it has joined and has a size. One that closes before leaves.
+    fn ready(&mut self, id: u64) -> Option<Ready> {
+        let (heard, joined) = self.0.get_mut(&id)?;
+        joined.as_ref()?;
+        let sized = |action: &Action| matches!(action, Action::Size(..) | Action::End);
+        let at = heard.iter().position(sized)?;
+        let (mut heard, joined) = self.0.remove(&id)?;
+        let (mut joined, later) = (joined?, heard.split_off(at + 1));
+        let size = match heard.pop()? {
+            Action::Size(w, h) => worker::dimensions(w, h).map(Some),
+            _ => Ok(None),
+        };
+        let size = match size {
+            Ok(Some(size)) => size,
+            ended => {
+                let _ = joined.done.send((ended.map(drop), Vec::new()));
+                return None;
+            }
+        };
+        // Another window can send this one to a page before it shows any.
+        let (opens, heard): (Vec<_>, Vec<_>) =
+            (heard.into_iter()).partition(|action| matches!(action, Action::Open(..)));
+        (heard.iter()).for_each(|action| joined.channels.seen.hear(action));
+        let later = opens.into_iter().chain(later).collect();
+        Some(Ready {
+            joined,
+            size,
+            later,
+        })
     }
 }
 
@@ -123,10 +162,10 @@ fn opener(places: Places) -> WindowOpener {
 
 /// What waits for an open window.
 struct Inbox {
+    /// Where its worker takes the input of its turn.
     events: Sender<Action>,
     /// What the door released for it in the turn of another window.
     outbound: Outbound,
-    woken: bool,
 }
 
 /// What the windows share. The window that runs has it, and the slot has it between the turns.
@@ -134,9 +173,8 @@ struct Shared<'a, B: LeasedBackend + 'static> {
     door: Door<'a, B, Many>,
     places: Places,
     inboxes: BTreeMap<u64, Inbox>,
-    /// The windows that have something to hear, in the order in which it came. A save in one window
-    /// then goes before a later sign-out in another.
-    ready: Vec<u64>,
+    /// The windows that the door has something for.
+    woken: Vec<u64>,
     transport: Arc<ServiceTransport>,
     said: Sender<Said>,
     left: Option<Arc<Left>>,
@@ -157,19 +195,9 @@ enum Seed {
 }
 
 impl<B: LeasedBackend + 'static> Shared<'_, B> {
-    fn tell(&mut self, id: u64, action: Action) {
-        if let Some(inbox) = self.inboxes.get(&id) {
-            let _ = inbox.events.send(action);
-            if !self.ready.contains(&id) {
-                self.ready.push(id);
-            }
-        }
-    }
-
     fn wake(&mut self, id: u64) {
-        let inbox = self.inboxes.get_mut(&id);
-        if inbox.is_some_and(|inbox| !std::mem::replace(&mut inbox.woken, true)) {
-            self.tell(id, Action::Wake);
+        if self.inboxes.contains_key(&id) && !self.woken.contains(&id) {
+            self.woken.push(id);
         }
     }
 
@@ -277,7 +305,12 @@ impl<B: LeasedBackend + 'static> Drop for Beside<'_, B> {
         };
         shared.inboxes.remove(&self.id);
         shared.door.close_window(self.id);
-        shared.places.borrow_mut().remove(&self.id);
+        // The engine that a partition starts with is made for the oldest window, also if that one
+        // closes first.
+        if shared.door.phase() != Phase::Starting {
+            let (places, inboxes) = (&shared.places, &shared.inboxes);
+            places.borrow_mut().retain(|id, _| inboxes.contains_key(id));
+        }
         self.slot.set(Some(shared));
     }
 }
@@ -379,18 +412,22 @@ struct Account {
     dev: bool,
     #[cfg(test)]
     seed: Seed,
+    /// Runs on the thread of a partition before it opens.
+    #[cfg(test)]
+    opens: Arc<dyn Fn() + Send + Sync>,
 }
 
 /// The worker of a window.
 struct Running<'w> {
     worker: Pin<Box<dyn Future<Output = Result<(), String>> + 'w>>,
     turn: Rc<Turn>,
-    done: Done,
+    done: Sender<Outcome>,
 }
 
 /// The thread of the account.
 struct Host<'a, B: LeasedBackend + 'static> {
     slot: Slot<'a, B>,
+    lobby: Lobby,
     running: BTreeMap<u64, Running<'a>>,
     auth: AuthConfig,
     logins: Arc<AtomicU64>,
@@ -419,18 +456,26 @@ impl Account {
         heard: &Receiver<Said>,
         open: impl FnOnce(Sender<Said>) -> Result<(S, K), String>,
     ) -> Result<(), String> {
-        let first = match heard.recv() {
-            Ok(Said::Joins(window)) => window,
-            _ => return Ok(()),
+        let mut lobby = Lobby::default();
+        let first = loop {
+            match heard.recv() {
+                Ok(Said::End) | Err(_) => return Ok(()),
+                Ok(said) => {
+                    if let Ok(Some(first)) = lobby.hear(said) {
+                        break first;
+                    }
+                }
+            }
         };
         let (store, _watch) = match open(self.said.clone()) {
             Ok(opened) => opened,
-            Err(why) => return refuse(first, heard, why),
+            Err(why) => return refuse(first, lobby, heard, why),
         };
         let mut host = match self.host(std::borrow::Borrow::borrow(&store)) {
             Ok(host) => host,
-            Err(why) => return refuse(first, heard, why),
+            Err(why) => return refuse(first, lobby, heard, why),
         };
+        host.lobby = lobby;
         host.join::<MOTION>(first);
         while host.turn::<MOTION>(heard) {}
         host.close(heard)
@@ -448,13 +493,19 @@ impl Account {
         let wake = Arc::new(move || {
             let _ = wakes.send(Said::Wake);
         });
-        let directories = Arc::new(|partition| NativeDirectory::new(partition, Default::default()));
+        #[cfg(test)]
+        let opens = self.opens;
+        let directories = Arc::new(move |partition| {
+            #[cfg(test)]
+            opens();
+            NativeDirectory::new(partition, Default::default())
+        });
         let door = AccountDoor::open_windows(self.config, store, directories, windows, wake)?;
         let shared = Shared {
             door,
             places,
             inboxes: BTreeMap::new(),
-            ready: Vec::new(),
+            woken: Vec::new(),
             transport: Arc::new(ServiceTransport::new(&auth)),
             said,
             left: None,
@@ -463,6 +514,7 @@ impl Account {
         };
         Ok(Host {
             slot: Rc::new(Cell::new(Some(Box::new(shared)))),
+            lobby: Lobby::default(),
             running: BTreeMap::new(),
             auth,
             logins: self.logins,
@@ -479,18 +531,22 @@ impl Account {
 }
 
 /// Tell every window that opens why it cannot show the account.
-fn refuse(first: Box<Joined>, heard: &Receiver<Said>, why: String) -> Result<(), String> {
+fn refuse(
+    first: Ready,
+    mut lobby: Lobby,
+    heard: &Receiver<Said>,
+    why: String,
+) -> Result<(), String> {
     let mut next = Some(first);
     loop {
-        if let Some(window) = next.take() {
-            let _ = window.done.tell.send((Err(why.clone()), Vec::new()));
+        if let Some(window) = next {
+            let _ = window.joined.done.send((Err(why.clone()), Vec::new()));
         }
-        match heard.recv() {
-            Ok(Said::Joins(window)) => next = Some(window),
+        next = match heard.recv() {
             // The window has told the person.
             Ok(Said::End) | Err(_) => return Ok(()),
-            Ok(_) => {}
-        }
+            Ok(said) => lobby.hear(said).unwrap_or_default(),
+        };
     }
 }
 
@@ -509,17 +565,17 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
         launching_with(launch, || self.with(call))
     }
 
-    /// Hear what came or wait for it, and give each window that it concerns a turn. False once the
-    /// app ends.
+    /// Hear what came next or wait for it, and then give a turn to each window that the door has
+    /// something for or that is due. False once the app ends.
     fn turn<const MOTION: bool>(&mut self, heard: &Receiver<Said>) -> bool {
-        let (ready, idle) = self.with(|shared| {
+        let (woken, idle) = self.with(|shared| {
             let idle = shared.inboxes.is_empty();
             let due = idle.then(|| shared.door.deadline()).flatten();
-            (!shared.ready.is_empty(), due)
+            (!shared.woken.is_empty(), due)
         });
         let due = self.running.values().filter_map(|w| w.turn.due.get());
         let due = due.chain(idle).min();
-        let mut next = if ready {
+        let next = if woken {
             heard.try_recv().ok()
         } else if let Some(due) = due {
             heard
@@ -528,27 +584,28 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
         } else {
             Some(heard.recv().unwrap_or(Said::End))
         };
-        while let Some(said) = next {
-            match said {
-                Said::End => return false,
-                Said::Joins(window) => self.join::<MOTION>(window),
-                said => self.hear(said),
+        if let Some(said) = next {
+            match self.lobby.hear(said) {
+                Ok(None) => {}
+                Ok(Some(window)) => self.join::<MOTION>(window),
+                Err(Said::End) => return false,
+                Err(Said::Hears(id, action)) => self.run(id, Some(action)),
+                Err(said) => self.hear(said),
             }
-            next = heard.try_recv().ok();
         }
         if self.running.is_empty() {
             self.opening(|shared| shared.door.pump());
         }
         self.leave();
         let now = Instant::now();
-        let mut turns = self.with(|shared| std::mem::take(&mut shared.ready));
-        for (id, window) in &self.running {
-            if !turns.contains(id) && window.turn.due.get().is_some_and(|at| at <= now) {
-                turns.push(*id);
-            }
-        }
-        for id in turns {
-            self.run(id);
+        let woken = self.with(|shared| std::mem::take(&mut shared.woken));
+        let is_due = |window: &Running| window.turn.due.get().is_some_and(|at| at <= now);
+        let due = self.running.iter().filter(|(_, window)| is_due(window));
+        let due = due.map(|(id, _)| *id).filter(|id| !woken.contains(id));
+        let due = due.map(|id| (id, None)).collect::<Vec<_>>();
+        let woken = woken.into_iter().map(|id| (id, Some(Action::Wake)));
+        for (id, action) in woken.chain(due) {
+            self.run(id, action);
             self.leave();
         }
         true
@@ -556,7 +613,6 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
 
     fn hear(&mut self, said: Said) {
         match said {
-            Said::Hears(id, action) => self.with(|shared| shared.tell(id, action)),
             Said::Refreshed(ticket, done) => self.opening(|shared| {
                 shared.door.refreshed(&ticket, done);
                 shared.wake_all();
@@ -572,13 +628,12 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
         }
     }
 
-    /// Run the worker of window `id` until it waits.
-    fn run(&mut self, id: u64) {
+    /// Give `action` to the worker of window `id`, and run it until it waits.
+    fn run(&mut self, id: u64, action: Option<Action>) {
         self.with(|shared| {
-            if let Some(inbox) = shared.inboxes.get_mut(&id) {
-                inbox.woken = false;
+            if let (Some(inbox), Some(action)) = (shared.inboxes.get(&id), action) {
+                let _ = inbox.events.send(action);
             }
-            shared.ready.retain(|ready| *ready != id);
         });
         #[cfg(test)]
         {
@@ -593,7 +648,7 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
         let mut context = Context::from_waker(Waker::noop());
         if let Poll::Ready(result) = window.worker.as_mut().poll(&mut context) {
             let window = self.running.remove(&id).expect("the window ran");
-            let _ = window.done.tell.send((result, window.turn.writes.take()));
+            let _ = window.done.send((result, window.turn.writes.take()));
         }
     }
 
@@ -616,23 +671,28 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
             shared.left.get_or_insert_with(left).clone()
         });
         for id in self.running.keys().copied().collect::<Vec<_>>() {
-            self.run(id);
+            self.run(id, None);
         }
         self.with(|shared| shared.left = None);
         drop(left);
     }
 
-    /// Open the window `joined`.
-    fn join<const MOTION: bool>(&mut self, joined: Box<Joined>) {
-        let Joined {
+    /// Open a window.
+    fn join<const MOTION: bool>(&mut self, window: Ready) {
+        let Ready {
+            joined,
             size,
+            later,
+        } = window;
+        let Joined {
             font,
-            channels,
-            events,
+            mut channels,
             answers,
             authorize,
             done,
         } = *joined;
+        let (events, heard) = mpsc::channel();
+        channels.events = heard;
         let port = channels.port.as_ref().expect("the window has a port");
         let (id, url) = (port.id(), port.opens_at().to_owned());
         self.hours = channels.seen.system.hours;
@@ -653,10 +713,8 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
             let inbox = Inbox {
                 events,
                 outbound: Outbound::default(),
-                woken: false,
             };
             shared.inboxes.insert(id, inbox);
-            shared.ready.push(id);
             shared.door.open_window(id, &url);
             shared.transport.clone()
         });
@@ -685,6 +743,11 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
             show::<MOTION, _, _>(open, row, channels, answers).await
         });
         self.running.insert(id, Running { worker, turn, done });
+        self.run(id, None);
+        for action in later {
+            self.leave();
+            self.run(id, Some(action));
+        }
     }
 
     /// Save what the last windows left.
@@ -716,6 +779,27 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
     }
 }
 
+/// A second launch brings forward `front`, which is another window once that one closes.
+fn keep_front(window: &Window, front: &Rc<glib::WeakRef<Window>>) {
+    if front.upgrade().is_none() {
+        front.set(Some(window));
+    }
+    let front = front.clone();
+    window.connect_unmap(move |gone| {
+        if front.upgrade().as_ref() != Some(gone) {
+            return;
+        }
+        let windows = Window::list_toplevels().into_iter();
+        let others = windows
+            .filter_map(|other| other.downcast::<Window>().ok())
+            .filter(|other| other != gone && other.transient_for().is_none());
+        // A status item can keep a window that is hidden.
+        if let Some(other) = others.max_by_key(WidgetExt::is_visible) {
+            front.set(Some(&other));
+        }
+    });
+}
+
 /// Open the windows of `app`, which has an account. `answers` completes the setup of each.
 pub(super) fn present<const MOTION: bool>(
     app: &api::App,
@@ -737,10 +821,8 @@ pub(super) fn present<const MOTION: bool>(
         Ok((store, watch))
     };
     account.run::<MOTION, _, _, _>(heard, app, plan, entry, open, |options, window| {
-        // A second launch brings the first window forward, and the browser the one that asked.
-        if browser.window.upgrade().is_none() {
-            browser.window.set(Some(window));
-        }
+        // The browser brings forward the window that asked.
+        keep_front(window, &browser.window);
         // It ends with the last thread that can still ask.
         let (send, notices) = unbounded();
         drop(browser::listen(
@@ -763,6 +845,8 @@ impl Account {
             dev,
             #[cfg(test)]
             seed: Seed::None,
+            #[cfg(test)]
+            opens: Arc::new(|| {}),
         };
         (account, heard)
     }
@@ -783,7 +867,14 @@ impl Account {
         setup: impl Fn(&mut Options, &Window) -> Result<(Answers, Authorize), String>,
     ) -> Result<(), String> {
         let (said, dev) = (self.said.clone(), self.dev);
-        let group = Group::of_account(self.app.clone(), self.logins.clone());
+        let queue = said.clone();
+        let shared = windows::Account {
+            logins: self.logins.clone(),
+            hears: Arc::new(move |id, action| {
+                let _ = queue.send(Said::Hears(id, action));
+            }),
+        };
+        let group = Group::of_account(self.app.clone(), shared);
         let turns = exact_core_plan::plan_reads_orientation(plan);
         let account = thread::spawn(move || self.serve::<MOTION, B, S, K>(&heard, open));
         let ran = grouped::<MOTION, _>(app, plan, entry, dev, Some(group), |options, id, _, _| {
@@ -797,10 +888,14 @@ impl Account {
             let target = Rc::<glib::WeakRef<Window>>::default();
             options.collection = Some(opening::Collection::Account(target));
             let ready = setup(options, &window);
+            let _ = said.send(Said::Opens(id));
             let said = said.clone();
-            move |font, channels: worker::Channels| {
+            move |font, mut channels: worker::Channels| {
                 let (answers, authorize) = ready?;
-                join(id, font, channels, turns, answers, authorize, &said)
+                if let Some(door) = channels.turns.take().filter(|_| turns) {
+                    channels.seen.turn = door.follow();
+                }
+                show_until_closed(font, channels, answers, authorize, &said)
             }
         });
         let _ = said.send(Said::End);
@@ -808,46 +903,29 @@ impl Account {
     }
 }
 
-/// Show window `id` until it closes, on the thread that GTK started for it.
-fn join(
-    id: u64,
+/// Show a window until it closes, on the thread that GTK started for it.
+fn show_until_closed(
     font: text::Font,
-    mut channels: worker::Channels,
-    turns: bool,
+    channels: worker::Channels,
     answers: Answers,
     authorize: Authorize,
     said: &Sender<Said>,
 ) -> Result<(), String> {
-    let (events, heard) = mpsc::channel();
-    let seen = &mut channels.seen;
-    let size = origin::first_size(&channels.events, |action| match action {
-        // Another window can send this one to a page before it shows any.
-        Action::Open(login, url) => {
-            let _ = events.send(Action::Open(*login, url.clone()));
-        }
-        action => seen.hear(action),
-    })?;
-    let Some(size) = size else {
-        return Ok(());
-    };
-    if let Some(door) = channels.turns.take().filter(|_| turns) {
-        channels.seen.turn = door.follow();
-    }
-    let heard = std::mem::replace(&mut channels.events, heard);
-    let (tell, done) = mpsc::channel();
-    let input = channels.input.clone();
+    let (done, ended) = mpsc::channel();
     let joined = Joined {
-        size,
         font,
         channels,
-        events,
         answers,
         authorize,
-        done: Done { tell, input },
+        done,
     };
     said.send(Said::Joins(Box::new(joined)))
         .map_err(|_| UNCLOSED)?;
-    pass(id, &heard, said, &done)
+    let (result, writes) = ended.recv().map_err(|_| UNCLOSED)?;
+    for write in writes {
+        let _ = write.join();
+    }
+    result
 }
 
 #[cfg(test)]

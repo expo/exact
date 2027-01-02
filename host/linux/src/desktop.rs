@@ -88,6 +88,9 @@ mod layers;
 #[cfg(feature = "commands")]
 mod markdown;
 mod motion;
+#[cfg(all(feature = "account", feature = "collection-windows"))]
+#[path = "desktop/queue.rs"]
+mod mpsc;
 mod native;
 #[cfg(feature = "commands")]
 mod pads;
@@ -158,13 +161,15 @@ use gtk4::{
     accessible::Property, cairo, gdk, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*,
     Button, DrawingArea, Entry, Fixed, Label, Widget, Window,
 };
+use mpsc::Sender;
 use native::Native;
 use scroll::place;
+#[cfg(not(all(feature = "account", feature = "collection-windows")))]
+use std::sync::mpsc;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
-    sync::mpsc::{self, Sender},
     thread,
 };
 use widgets::{drawing_area, recycle, refill, Widgets};

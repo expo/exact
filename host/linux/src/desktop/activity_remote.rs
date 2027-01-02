@@ -1,7 +1,10 @@
 //! Public activity bulletins (LLP 1231.000 D30).
-use super::{super::worker::Action, Active, Event, Render, Service};
+use super::{
+    super::mpsc::{self, Sender},
+    super::worker::Action,
+    Active, Event, Render, Service,
+};
 use serde_json::Value;
-use std::sync::mpsc::{self, Sender};
 
 type Position = (u64, u64);
 

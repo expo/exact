@@ -219,35 +219,9 @@ fn run_with<const MOTION: bool>(
         module,
         ..
     } = *record;
-    #[cfg(feature = "script")]
-    let script = module.map(|module| (plan.clone(), module));
     let catalogue = vector::decode(&app)?;
-    let reads = Arc::new(Mutex::new(None::<crate::reads::Reads>));
-    let app = &app;
-    // The windows share the folder of the kept pictures.
-    let fetch = |namespace: &str| -> super::pictures::Open {
-        let (app, folder, reads) = (app.clone(), namespace.to_owned(), reads.clone());
-        Box::new(move || {
-            let mut reads = reads.lock().unwrap();
-            if reads.is_none() {
-                *reads = Some(super::account_reads(&app, &folder, super::cache_root)?);
-            }
-            Ok(reads.as_ref().expect("the pictures are open").window())
-        })
-    };
-    let answers = |#[cfg(feature = "providers")] services| Answers {
-        images: app.images.clone(),
-        catalogue: catalogue.clone(),
-        shows: false,
-        pictures: pictures.then(|| fetch(&namespace)),
-        #[cfg(feature = "script")]
-        script: script.clone(),
-        #[cfg(feature = "app-code")]
-        app_code: app_code.clone(),
-        #[cfg(feature = "providers")]
-        services,
-    };
-    browser::launch(&app.id, auth.clone(), callback, read, |browser| {
+    let (id, name) = (app.id.clone(), app.name.clone());
+    browser::launch(&id, auth.clone(), callback, read, move |browser| {
         let root = data_root()?.join("accounts");
         let config = DoorConfig {
             second_client: None,
@@ -259,7 +233,7 @@ fn run_with<const MOTION: bool>(
             url: entry.url().into(),
             silent: Duration::from_secs(10),
         };
-        let namespace = namespace.clone();
+        let folder = namespace.clone();
         let open = move || {
             let store = match transport {
                 package_api::Transport::Https => LinuxStore::open_service(&root, &namespace),
@@ -281,42 +255,67 @@ fn run_with<const MOTION: bool>(
                 other => other.to_string(),
             })
         };
-        #[cfg(feature = "providers")]
-        let first = Cell::new(connected);
         #[cfg(feature = "collection-windows")]
         if api::opens_windows(&plan) {
-            return several::present::<MOTION>(
-                app,
-                &plan,
-                entry,
-                config,
-                open,
-                browser,
-                dev,
-                |_options| {
+            #[cfg(feature = "script")]
+            let script = module.map(|module| (plan.clone(), module));
+            // The windows share the folder of the kept pictures.
+            let reads = Arc::new(Mutex::new(None::<crate::reads::Reads>));
+            let fetch = || -> super::pictures::Open {
+                let (app, folder, reads) = (app.clone(), folder.clone(), reads.clone());
+                Box::new(move || {
+                    let mut reads = reads.lock().unwrap();
+                    if reads.is_none() {
+                        *reads = Some(super::account_reads(&app, &folder, super::cache_root)?);
+                    }
+                    Ok(reads.as_ref().expect("the pictures are open").window())
+                })
+            };
+            #[cfg(feature = "providers")]
+            let first = Cell::new(connected);
+            let answers = |_options: &mut Options| {
+                #[cfg(feature = "providers")]
+                let connected = match (first.take(), &linked) {
+                    (None, Some((_, linked))) => Some(start::connect(&app, &plan, linked()?)?),
+                    (connected, _) => connected,
+                };
+                Ok(Answers {
+                    images: app.images.clone(),
+                    catalogue: catalogue.clone(),
+                    shows: false,
+                    pictures: pictures.then(&fetch),
+                    #[cfg(feature = "script")]
+                    script: script.clone(),
+                    #[cfg(feature = "app-code")]
+                    app_code: app_code.clone(),
                     #[cfg(feature = "providers")]
-                    let connected = match (first.take(), &linked) {
-                        (None, Some((_, linked))) => Some(start::connect(app, &plan, linked()?)?),
-                        (connected, _) => connected,
-                    };
-                    Ok(answers(
-                        #[cfg(feature = "providers")]
-                        connected.map(|connected| {
-                            _options.editors = connected.editors;
-                            connected.calls
-                        }),
-                    ))
-                },
+                    services: connected.map(|connected| {
+                        _options.editors = connected.editors;
+                        connected.calls
+                    }),
+                })
+            };
+            return several::present::<MOTION>(
+                &app, &plan, entry, config, open, browser, dev, answers,
             );
         }
-        let answers = answers(
+        let answers = Answers {
+            images: app.images.clone(),
+            catalogue,
+            shows: false,
+            pictures: pictures.then(|| -> super::pictures::Open {
+                Box::new(move || super::account_reads(&app, &folder, super::cache_root))
+            }),
+            #[cfg(feature = "script")]
+            script: module.map(|module| (plan, module)),
+            #[cfg(feature = "app-code")]
+            app_code,
             #[cfg(feature = "providers")]
-            first.take().map(|connected| {
+            services: connected.map(|connected| {
                 options.editors = connected.editors;
                 connected.calls
             }),
-        );
-        let name = app.name.clone();
+        };
         present::<MOTION>(config, open, browser, name, options, answers, turns)
     })
 }

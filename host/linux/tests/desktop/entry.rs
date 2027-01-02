@@ -263,8 +263,9 @@ fn seeded_package_releases_the_input_when_decode_returns() {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_window_needs_a_back_button_only_for_routes_or_dialogs() {
+    use crate::desktop::mpsc;
     use gtk4::prelude::*;
-    use std::{cell::Cell, rc::Rc, sync::mpsc};
+    use std::{cell::Cell, rc::Rc};
 
     let page = "component App:\n  view:\n    main:\n      text \"Home\"\n";
     let routed = format!("routes nav:\n  home \"/\":\n    note \"/note\"\n{page}");

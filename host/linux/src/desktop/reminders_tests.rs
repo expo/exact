@@ -302,7 +302,7 @@ fn seeded_an_action_waits_for_the_focus_that_the_desktop_gives() {
             first: Some(Tap::Run(serde_json::json!({}))),
             token: None,
         };
-        let (input, actions) = std::sync::mpsc::channel();
+        let (input, actions) = mpsc::channel();
         let hearing = Clicks::new(receiver).join(&window, input);
         let start = std::time::Instant::now();
         while actions.try_recv().is_err() {
@@ -329,7 +329,7 @@ fn seeded_a_click_passes_over_a_window_that_nobody_used() {
         first: None,
         token: None,
     });
-    let (input, _actions) = std::sync::mpsc::channel();
+    let (input, _actions) = mpsc::channel();
     let go_to = |window: &Window| {
         window.present();
         let start = std::time::Instant::now();
