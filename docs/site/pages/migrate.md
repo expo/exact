@@ -285,7 +285,7 @@ resource preview = caption(draftText) when draftText != "" as shape string else 
 
 Clearing the draft or closing the window cancels its pending call. Another window can keep waiting for its own caption.
 
-If `transcript` opens a stream, the host cancels it before showing a sample. The resource fails once at run time with this message.
+The Mac check refuses a call to a method whose signature declares a stream. If a callback opens a stream at run time, the host cancels it before showing a sample and the resource fails once.
 
 > Streams of compiled code do not reach an account collection yet. Return one value from `transcript` or stream from a TypeScript dataActor.
 
