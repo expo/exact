@@ -232,14 +232,18 @@ fn bound_block_display_needs_one_writer_even_with_host_controls() {
 
 #[test]
 fn bound_block_display_requires_a_guard_available_at_mount() {
-    use exact_plan::Opcode;
-    let mut plan = compile(
+    let plan = compile(
         r#"component App:
   state hidden = false
   view:
     view display=(hidden ? "none" : "block")
 "#,
     );
+    assert_guard_refused_outside_its_frame(plan);
+}
+
+fn assert_guard_refused_outside_its_frame(mut plan: Plan) {
+    use exact_plan::Opcode;
     let binding = plan
         .bindings
         .iter()
@@ -620,8 +624,13 @@ fn bound_block_on_whole_controls_matches_literal_block() {
         let source = format!("component App:\n  state hidden = false\n  view:\n    {control} display=(hidden ? \"none\" : \"block\")\n");
         let fixed = source.replace(r#"(hidden ? "none" : "block")"#, r#""block""#);
         let expected = admit(&compile(&fixed)).unwrap().missing;
-        let actual = admit(&compile(&source)).unwrap().missing;
+        let plan = compile(&source);
+        let actual = admit(&plan).unwrap().missing;
+        let product = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+        assert!(product.contains("display_in_scope::<false>"), "{control}");
         assert_eq!(actual, expected, "{control}");
+
+        assert_guard_refused_outside_its_frame(plan);
     }
     let custom = compile(
         r#"component App:
@@ -636,4 +645,49 @@ fn bound_block_on_whole_controls_matches_literal_block() {
         .unwrap()
         .missing
         .contains_key("style-binding.computed"));
+}
+
+#[test]
+fn only_a_plain_button_with_one_caption_can_choose_block() {
+    for button in [
+        r#"button aria-label="Save" width=40 height=20"#,
+        r#"button "Save" position="absolute""#,
+        r#"button "Save" flex-basis=10"#,
+        r#"button "Save" width="50%""#,
+        r#"button "Save" width="fit-content""#,
+        r#"button "Save" popover="auto""#,
+        r#"link "Save" href=(hidden ? "/a" : "/b")"#,
+        r#"details:
+      summary "Save""#,
+    ] {
+        let source = format!("component App:\n  state hidden = false\n  view:\n    {button} display=(hidden ? \"none\" : \"block\")\n");
+        let missing = admit(&compile(&source)).unwrap().missing;
+        assert_eq!(
+            missing.get("style-binding.computed"),
+            Some(&1),
+            "{button}: {missing:?}"
+        );
+    }
+}
+
+#[test]
+fn a_button_reads_its_display_guard_in_its_component() {
+    let plan = compile(
+        r#"component App:
+  view:
+    column:
+      Chip(hidden=true)
+      Chip(hidden=false)
+component Chip(hidden: bool):
+  view:
+    button "Save" display=(hidden ? "none" : "block")
+"#,
+    );
+    assert_eq!(plan.component_defs.len(), 1);
+    assert!(admit(&plan).unwrap().missing.is_empty());
+    let gaps = super::display_guards::component_free_links()
+        .admit(&plan)
+        .unwrap()
+        .missing;
+    assert_eq!(gaps.get("style-binding.computed"), Some(&1), "{gaps:?}");
 }

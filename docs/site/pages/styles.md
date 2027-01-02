@@ -79,7 +79,7 @@ component App:
 
 A choice can give a property a number in one arm and `"unset"` in another. For example, given `enum Status = Ready | Busy`, use `opacity=(match status { case Ready => "unset", case Busy => 0.5 })` to dim a busy control and restore its usual opacity when ready.
 
-Use `display=(shown ? "block" : "none")` to show or hide a paragraph, a button with one caption, an input, a text area, a progress bar, an image or an SVG. For example, `input aria-label="Name" display=(hidden ? "none" : "block")` hides the field when `hidden` is true.
+Use `display=(shown ? "block" : "none")` to show or hide a paragraph, a button with one caption, an input, a text area, a progress bar, an image or an SVG. For example, `input aria-label="Name" display=(hidden ? "none" : "block")` hides the field when `hidden` is true. Keep the button and its caption in normal flow. Omit `flex-basis` and use numeric sizes if you set them.
 
 A state can also clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. To remember the choice with `persist`, save the `bool`.
 
