@@ -1195,7 +1195,7 @@ Its result, when it passes:
 ```text
 exact dev: Reload on save.
 
-Usage: exact dev [host] [--max-sites <string>] [--max-memory <string>] [--costs <string>] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
+Usage: exact dev [host] [--max-sites <string>] [--max-memory <string>] [--costs <string>] [--variant <string>] [--jobs <integer>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
 
 w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
 Linux/Windows relaunch.
@@ -1208,6 +1208,7 @@ Optional arguments:
   --max-memory <string>  Compiler memory, e.g. 8GiB.
   --costs <string>  Component costs (JSONL).
   --variant <string>  One of `variants`.
+  --jobs <integer>  Most web threads at once, up to 8.
   --port <integer>  Web port (0 auto).
   --data-dir <string>  Mac provider folder.
   --preview <string>  Mac or Simulator.
@@ -1462,7 +1463,7 @@ Optional arguments:
   --sdk <string>  iOS SDK for dataActor.
   --profile <string>  Distribution profile for dataActor.
   --host-pack <string>  Required host pack.
-  --jobs <integer>  Web threads, up to 8 with the caller.
+  --jobs <integer>  Most web threads at once, up to 8.
   --stdin-as <string>  Virtual path for relative imports.
 Flags:
   --release             Check release providers, streams and packaging. Compile app.ts for release.
@@ -5433,7 +5434,7 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--public-source <string>]... [--max-sites <string>] [--max-memory <string>] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--request-server] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--public-source <string>]... [--max-sites <string>] [--max-memory <string>] [--variant <string>] [--jobs <integer>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--request-server] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Stores need --release, --store-input, --expect and a fresh --out.
 Linux GTK 4 releases add an unsigned .deb (--version), Windows a zip.
@@ -5446,6 +5447,7 @@ Optional arguments:
   --max-sites <string>  Sites per expansion.
   --max-memory <string>  Compiler memory, e.g. 8GiB.
   --variant <string>  Variant name.
+  --jobs <integer>  Most web threads at once, up to 8.
   --abis <string>  Android ABIs, comma-separated.
   --store-input <string>  Play module or iOS archive.
   --expect <string>  Approved input.json SHA-256.
