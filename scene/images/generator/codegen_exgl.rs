@@ -303,9 +303,7 @@ pub fn encode_v1(lines: &[ExglLine], out: &mut Vec<u8>) {{
 /// The four sextets of three bytes.
 #[inline(always)]
 fn sextets(&[a, b, c]: &[u8; 3]) -> [u8; 4] {{
-    let bits = u32::from_be_bytes([0, a, b, c]);
-    let first = bits >> 18 | (bits >> 4 & 0x3f00);
-    (first | (bits << 10 & 0x3f_0000) | (bits << 24 & 0x3f00_0000)).to_le_bytes()
+    [a >> 2, ((a & 3) << 4) | (b >> 4), ((b & 15) << 2) | (c >> 6), c & 63]
 }}
 
 /// Encode arbitrary bytes as standard RFC 4648 base64 without line breaks. The loops have no table and
@@ -324,11 +322,15 @@ pub fn encode_base64(input: &[u8]) -> String {{
         three[..rest.len()].copy_from_slice(rest);
         *four = sextets(&three);
     }}
-    for digit in &mut out {{
-        let from = |sextet: u8, step: u8| if *digit >= sextet {{ step }} else {{ 0 }};
-        // The five ranges are `A`, `a`, `0`, `+` and `/`.
-        let up = b'A' + from(26, 6) + from(63, 3);
-        *digit = (*digit + up).wrapping_sub(from(52, 75) + from(62, 15));
+    // Each byte is at most 63. Adding 128 - first sets its high bit if it
+    // reaches that range, without carrying into the next byte. The offsets
+    // for A, a, 0, + and / leave each byte positive, so none borrows either.
+    const ONES: u32 = u32::from_ne_bytes([1; 4]);
+    for four in fours {{
+        let digits = u32::from_ne_bytes(*four);
+        let from = |first: u32| ((digits + (128 - first) * ONES) >> 7) & ONES;
+        let up = u32::from(b'A') * ONES + from(26) * 6 + from(63) * 3;
+        *four = (digits + up - from(52) * 75 - from(62) * 15).to_ne_bytes();
     }}
     let end = out.len();
     match rest.len() {{

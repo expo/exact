@@ -276,7 +276,7 @@ fn a_page_asked_of_a_returning_window_goes_before_its_record() {
 
         let (mut channels, mut pages) = channels(LaunchUrl::default(), false);
         channels.record = Some(returns.unwrap().record(0, true, false));
-        channels.port = Some(windows::Port::over(windows));
+        channels.port = Some(windows::Port::over(windows, plan));
         let input = channels.input.clone();
         let asked = asked.map(|url| Action::Open(0, url.into()));
         for action in [Action::Size(540, 480)].into_iter().chain(asked) {
@@ -312,32 +312,126 @@ fn a_page_asked_of_a_returning_window_goes_before_its_record() {
     assert_eq!(first_page(Some("/note/2")), "/note/2");
 }
 
-/// A guarded route sends every window away at a sign-out, and a window over a collection cannot
-/// hear of one from another.
+/// A window that a sign-out retires while it starts opens no page, and the store still closes. The
+/// window would refuse its address.
 #[test]
-fn a_collection_with_a_guarded_route_has_one_window() {
+fn a_window_retired_at_its_start_opens_no_page() {
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(
-        root.path().join("app.json"),
-        r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#,
-    )
-    .unwrap();
-    let guarded = NOTES
-        .replace(
-            "  note \"/note/:id\"",
-            "  note \"/note/:id\":\n    when known else redirect home",
-        )
-        .replace(
-            "  state made = 0",
-            "  state known = false\n  state made = 0",
+    let (app, envelope) = compiled(root.path(), &guarded());
+    let plan = envelope.plan().clone();
+    let windows = ExactApp::new(plan.clone());
+    let images = app.images.clone();
+    let shared = Shared::new(app, windows.clone(), root.path().join("Origin"));
+    let address = "not an address";
+    let opens = |port| {
+        let (mut window, mut pages) = channels(LaunchUrl::default(), false);
+        window.port = Some(port);
+        window.input.send(Action::Size(540, 480)).unwrap();
+        let font = text::Font {
+            row: 20.,
+            edges: 0.,
+            slider: 0.,
+            round: true,
+            theme: Some(pango::FontDescription::from_string("Sans 12")),
+        };
+        let shown = shared.window::<false>(
+            Default::default(),
+            images.clone(),
+            font,
+            window,
+            false,
+            #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+            None,
         );
-    let path = root.path().join("app.contract");
-    std::fs::write(&path, guarded).unwrap();
-    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
-    let refused = api::origin::describe(root.path(), compiled.envelope, false);
-    let refused = refused.err().unwrap().to_string();
-    assert!(
-        refused.contains("a collection and a route guard"),
-        "{refused}"
+        assert!(pages.try_recv().is_err(), "the window shows a page");
+        shown
+    };
+    assert!(opens(windows::Port::alone(address)).is_err());
+    let retired = windows::Port::left_behind(windows, &plan, 2, address);
+    assert_eq!(opens(retired), Ok(()));
+    assert_eq!(shared.end(), Ok(()));
+}
+
+/// A sign-out with `reset` closes the other windows of an app with a route guard. What they saved
+/// stays, and an address behind the guard opens nothing until the next sign-in.
+const GUARDED: [(&str, &str); 4] = [
+    (
+        "  note \"/note/:id\"",
+        "  note \"/note/:id\":\n    when known else redirect home",
+    ),
+    ("  state made = 0", "  state known = false\n  state made = 0"),
+    (
+        "  action leave:",
+        "  action enter:\n    known = true\n    nav = go(nav, path(\"note\", \"1\"))\n  action end:\n    known = false\n    nav = reset(nav, \"/\")\n  action leave:",
+    ),
+    (
+        "      button \"Leave\" press=leave",
+        "      button \"Enter\" press=enter\n      button \"End\" press=end\n      button \"Leave\" press=leave",
+    ),
+];
+
+fn guarded() -> String {
+    let edit = |source: String, (from, to): &(&str, &str)| source.replacen(from, to, 1);
+    GUARDED.iter().fold(NOTES.to_owned(), edit)
+}
+
+async fn use_guarded_windows() {
+    // The guard of the new window reads the state of that window.
+    press("Page /", "Open").await;
+    until("the refused page", || showing("Page /").len() == 2).await;
+    let [first, second] = &showing("Page /")[..] else {
+        panic!("two windows");
+    };
+    let press_in = |window: &Window, button: &str| {
+        let label = labelled(window.upcast_ref(), button).unwrap();
+        let button = label.ancestor(Button::static_type()).unwrap();
+        button.downcast::<Button>().unwrap().emit_clicked();
+    };
+    press_in(first, "Enter");
+    shows("Page /note/1", &["Leave"]).await;
+    assert_eq!(showing("Page /").len(), 1, "the guard let in both windows");
+    press_in(second, "Enter");
+    until("both notes", || showing("Page /note/1").len() == 2).await;
+
+    // The second press waits for the frame of the first.
+    press_in(first, "Add");
+    press_in(first, "Add");
+    let saved = || labelled(first.upcast_ref(), "/note/1 2").is_some();
+    until("the saved note", saved).await;
+    press_in(second, "End");
+    until("one window", || showing("Leave").len() == 1).await;
+    shows("Page /", &["/note/1 1", "/note/1 2"]).await;
+    assert!(second.is_visible(), "the window that signed out stays");
+    press_in(second, "Show");
+    until("the refused page after the sign-out", || {
+        showing("Page /").len() == 2
+    })
+    .await;
+    for window in showing("Page /") {
+        press_in(&window, "Leave");
+    }
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn a_sign_out_closes_the_other_windows_over_a_guarded_collection() {
+    alone(
+        "origin::several::tests::a_sign_out_closes_the_other_windows_over_a_guarded_collection",
+        use_guarded_windows(),
+        move |name| {
+            let root = tempfile::tempdir().unwrap();
+            let (mut app, envelope) = compiled(root.path(), &guarded());
+            app.name = name;
+            run::<false>(
+                root.path().join("data"),
+                app,
+                envelope.plan(),
+                Default::default(),
+                LaunchUrl::default(),
+                false,
+                #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+                |_, _| None,
+            )
+        },
     );
 }

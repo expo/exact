@@ -22,7 +22,7 @@ pub fn read(
     };
     let mode = CompileMode::verification(platform);
     let entry = app.join("app.contract");
-    let tests = contract::app_tests(&text, &entry, mode.runs_as()).map_err(|error| {
+    let tests = contract::app_tests(&text, &entry, mode.platform()).map_err(|error| {
         if error.pass == "syntax" {
             Refusal::Syntax(Box::new(test_driver::syntax_finding(file, &text, &error)))
         } else {

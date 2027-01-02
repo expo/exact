@@ -4,6 +4,19 @@ use exact_static_web::{build, Build};
 use std::{fs, path::Path};
 
 const FIELDS: &str = include_str!("fixtures/typed-fields.contract");
+const SUBMIT: &str = r#"component App:
+  state sent = 0
+  state day = "2026-12-24"
+  action send:
+    sent = sent + 1
+  view:
+    column:
+      input type="date" value=day submit=send aria-label="Day"
+      input type="time" submit=send aria-label="Time"
+      input type="datetime-local" submit=send aria-label="Local"
+      text `${sent}` role="status"
+"#;
+
 const NUMBER: &str = r#"component App:
   state count = 7
   action setCount(value: string):
@@ -48,6 +61,27 @@ fn only_a_page_with_a_typed_field_carries_its_guard() {
     }
     let text = NUMBER.replace("type=\"number\"", "type=\"text\"");
     assert!(!publish("text", &text, false).contains("controlTyping("));
+    let unbound = SUBMIT.replace(" value=day", "");
+    for (name, source) in [("submit", SUBMIT), ("unbound", &unbound)] {
+        let html = publish(name, source, false);
+        assert!(html.contains("controlKeys("), "{name}");
+        assert!(!html.contains("controlTyping("), "{name}");
+    }
+    let no_submit = FIELDS.replace(" submit=send", "");
+    assert!(!publish("no-submit", &no_submit, false).contains("_submitRun"));
+}
+
+#[test]
+fn a_plain_input_omits_the_caret_helper() {
+    for (name, edit, expected) in [
+        ("plain", "value", false),
+        ("upper", "value.toUpperCase()", true),
+        ("slice", "value.slice(0, 5)", true),
+    ] {
+        let source = FIELDS.replace("value.toUpperCase()", edit);
+        let html = publish(name, &source, false);
+        assert_eq!(html.contains("caretInside("), expected, "{name}");
+    }
 }
 
 const SHARED: &str = r#"component App:
