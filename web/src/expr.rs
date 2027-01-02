@@ -44,7 +44,7 @@ pub(crate) use calls::{
     opcode, scalar_math, CallCheck,
 };
 pub(crate) use printer::{
-    action_arguments, can_refuse, conditional, event_arguments, fold_function, fold_values,
+    action_arguments, can_refuse, conditional, event_arguments, fold_function, fold_values, join,
     page_read, primitive, primitive_arity, print, request_expr, request_refusal,
 };
 use printer::{call, literal, merge_entries, optional_result};
@@ -216,6 +216,9 @@ struct Entry {
     forwards: bool,
     // Static UTF-8 byte upper bound for strings and scalar number/bool proof for short path segments.
     text_bound: Option<usize>,
+    /// The length of `js` when it is a sum of strings in one pair of parentheses. Code that wraps
+    /// or names the script changes its length, so the next part then starts a new sum.
+    sum_len: Option<usize>,
     number_text: bool,
     bool_text: bool,
     scalar_text: bool,

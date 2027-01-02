@@ -287,7 +287,7 @@ const seeds = [
   ['query-link', '(routeTop()[2],"q")', '(routeTop()[2],"")', 'query'],
   ['row-key', "if(typeof value==='number'&&!Number.isFinite(value))", "if(name!=='key'&&typeof value==='number'&&!Number.isFinite(value))",
     'refused key write'],
-  ['href-identity', '((routeTop()[2]+"#")+String(routeTop()[0]))', '((routeTop()[2]+"#")+String(0))',
+  ['href-identity', '(routeTop()[2]+"#"+String(routeTop()[0]))', '(routeTop()[2]+"#"+String(0))',
     'visit identity link'],
   ['covering-css', 'regionState.needsCover=true;', '', 'pane paint'],
   ['covering-64', 'regionState.needsCover=true;',

@@ -975,7 +975,9 @@ pub(super) fn lower_ops(
                             fold_concat(&args)
                         };
                         folded.unwrap_or_else(|| {
-                            let mut value = entry(primitive(op, &args, true), true);
+                            let js = printer::join(&args[0].js, &args[1].js, args[0].is_sum());
+                            let mut value = entry(js, true);
+                            value.sum_len = Some(value.js.len());
                             if prove_id_text && !scope.string_choices {
                                 let right = args[1].id_text();
                                 value.id_text =

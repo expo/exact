@@ -57,6 +57,10 @@ impl Entry {
             })
     }
 
+    pub(super) fn is_sum(&self) -> bool {
+        self.sum_len == Some(self.js.len()) && self.js.starts_with('(')
+    }
+
     pub(super) fn simple_read(&self) -> bool {
         !self.js.starts_with('[')
             && self
@@ -171,6 +175,17 @@ pub(crate) fn primitive(op: Opcode, args: &[impl AsRef<str>], scalar: bool) -> S
         }
     };
     [open, args[0].as_ref(), separator, args[1].as_ref(), close].concat()
+}
+
+/// `left+right` for two strings. When `left` is already such a sum, `right` joins it inside the
+/// same parentheses: a pair for each part of a long text overflows the browser's stack.
+pub(crate) fn join(left: &str, right: &str, left_is_sum: bool) -> String {
+    let left = if left_is_sum {
+        &left[1..left.len() - 1]
+    } else {
+        left
+    };
+    ["(", left, "+", right, ")"].concat()
 }
 
 pub(super) fn merge_entries(
