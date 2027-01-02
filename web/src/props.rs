@@ -335,11 +335,12 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
         P::Wakelock => Attribute(crate::wakelock::ATTRIBUTE, Printer::String, Target::Any),
-        P::ReturnPresses => Inert("Return already activates the focused control"),
+        P::ReturnPresses => Elsewhere("the preferred alert button takes Return from its prompt"),
         P::Orientationlock => Attribute(crate::orientation_lock::ATTRIBUTE, Printer::String, Target::Any),
         P::ImagePlaceholder => Attribute(crate::image_fade::STAND_IN, Printer::Image, Target::Image),
         P::FadeDuration => Attribute(crate::image_fade::FADE, Printer::Number, Target::Image),
         P::MaxZoom => Attribute(crate::scroll_zoom::ATTRIBUTE, Printer::Number, Target::Any),
+        P::InitialZoom | P::ZoomCenterX | P::ZoomCenterY => Inert("host admission refuses saving scroll zoom in a browser"),
         P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
@@ -1264,6 +1265,9 @@ pub(crate) fn attribute_at(
         && !plan.facts.modules.file_picker
     {
         return Err(super::nodes::FILE_INPUT.into());
+    }
+    if id == PropId::ReturnPresses && tag == "button" && value.as_str() == Some("default") {
+        return Ok(crate::press_keys::ALERT_DEFAULT.attribute.into());
     }
     if id == PropId::Atoms {
         return Ok(pick(tag == "textarea", " data-exact-atoms data-exact-editor").into());
