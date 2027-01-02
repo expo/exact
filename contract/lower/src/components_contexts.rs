@@ -180,7 +180,7 @@ pub(super) fn use_contexts<'a>(
                 });
                 let pictures = around.pictures.contains(name.as_str());
                 let refuses = |node: Option<&'a Node>, attrs, refuses: bool| {
-                    Some(Cause { node: node?, attrs }).filter(|_| refuses)
+                    refuses.then_some(Cause { node: node?, attrs })
                 };
                 let reads_place = refuses(
                     at.dialog,

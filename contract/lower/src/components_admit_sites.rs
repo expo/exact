@@ -18,7 +18,8 @@ pub(crate) struct UseEntry<'a> {
     pub(crate) around: Option<Cause<'a>>,
 }
 
-/// A node around a call, with the attributes of it that can matter to the call, the first first.
+/// A node around a call, with those of its attributes that can matter to the call. A report names
+/// the first that is set.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Cause<'a> {
     pub(crate) node: &'a Node,
