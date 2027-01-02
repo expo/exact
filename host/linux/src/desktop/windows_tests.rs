@@ -1,11 +1,16 @@
 use super::*;
 
+#[cfg(feature = "origin")]
+#[path = "windows_tests/returning.rs"]
+mod returning;
+
 fn port_at(id: u64, url: &str, updates: UnboundedSender<Event>) -> Port {
     Port {
         files: Arc::default(),
         ticket: Ticket::default(),
         reported: 0,
         id,
+        rooted: id != 1,
         url: url.into(),
         asks: false,
         leaves: false,
@@ -21,6 +26,16 @@ impl Port {
     /// A window that no other can reach.
     pub fn alone(url: &str) -> Self {
         port_at(1, url, unbounded().0)
+    }
+
+    /// The first window of `app`, over its collection.
+    #[cfg(feature = "collection-windows")]
+    pub fn over(app: Arc<crate::host::ExactApp>) -> Self {
+        let epoch = app.auth_epoch();
+        Self {
+            ticket: Group::over(app).ticket(1, epoch, unbounded().0),
+            ..Self::alone("/")
+        }
     }
 
     pub fn asked(&self) -> Arc<Mutex<Option<Address>>> {
@@ -133,7 +148,7 @@ fn a_window_shows_the_version_of_the_installed_app() {
     let (app, plan) = {
         assert!(!api::services::needs_clock(&plan));
         let bytes = api::encode(&app, &plan).unwrap();
-        api::delivery::decode_for(&bytes, api::Provider::TimedCommands).unwrap()
+        api::delivery::decode_for::<false>(&bytes, api::Provider::TimedCommands).unwrap()
     };
     let updates = unbounded().0;
     let port = Port::new(&app, (2, "/note".into()), Ticket::default(), updates);
@@ -155,6 +170,43 @@ fn a_window_shows_the_version_of_the_installed_app() {
         host.frame().unwrap();
         assert_eq!(host.text("focus").as_deref(), Some(shown));
     }
+}
+
+#[cfg(all(feature = "wall-clock", feature = "commands"))]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_window_with_a_clock_plays_its_motion() {
+    use crate::desktop::layers::tests::{alone, Hand};
+    let source = r#"type Clock = { epochAtZero: number }
+component App:
+  state away = false
+  resource clock = exactTime() as shape Clock
+  action leave:
+    away = true
+  view:
+    column width=300 height=300:
+      text (clock.epochAtZero > 0 ? "Ticks" : "Stands")
+      text "Fades" opacity=(away ? 0 : 1) transition="opacity 1s linear"
+      button "Leave" press=leave width=80
+"#;
+    let hand = async {
+        let hand = Hand::opened("Ticks").await;
+        hand.fades("Leave", "Fades").await;
+        hand.0.close();
+    };
+    let name = "windows::tests::a_window_with_a_clock_plays_its_motion";
+    alone(name, hand, |name| {
+        let root = tempfile::tempdir().unwrap();
+        let named = format!(r#"{{"app":{{"id":"org.example.clock","name":"{name}"}}}}"#);
+        std::fs::write(root.path().join("app.json"), named).unwrap();
+        let mut plan = contract::compile(source).unwrap();
+        plan.app_id = "org.example.clock".into();
+        let app = api::delivery::product(root.path(), &plan, false, None)?;
+        let provider = api::MotionWindow::Timed.presenter(true);
+        let bytes = api::encode(&app, &plan)?;
+        let (app, plan) = api::delivery::decode_for::<true>(&bytes, provider)?;
+        run::<true, _>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
 }
 
 #[test]
@@ -195,6 +247,7 @@ fn seeded_guarded_windows_drop_opens_from_the_sign_out_turn() {
         let mut port = Port {
             ticket: ticket.clone(),
             id: 2,
+            rooted: true,
             url: "/note".into(),
             updates,
             ..Port::alone("/")
@@ -298,6 +351,7 @@ fn seeded_a_setting_saved_in_one_window_reaches_the_others() {
         let port = Port {
             ticket: group.ticket(id, 0, updates.clone()),
             id,
+            rooted: id != 1,
             url: url.into(),
             updates: updates.clone(),
             ..Port::alone("/")
@@ -678,7 +732,7 @@ fn a_page_that_leaves_says_so_with_its_request() {
 #[ignore = "requires a GTK display"]
 fn a_window_that_leaves_does_not_answer_its_own_request_on_a_display() {
     let (updates, _events) = unbounded();
-    let entry = |id| Entry::new("Notes", port_at(id, "/notes/3", updates.clone())).0;
+    let entry = |id| Entry::new("Notes", 0, port_at(id, "/notes/3", updates.clone())).0;
     let asks = |live: &BTreeMap<u64, Entry>, leaves| {
         let mut launch = Vec::new();
         let open = WindowIntent::Open {

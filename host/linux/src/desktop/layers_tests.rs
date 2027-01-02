@@ -208,6 +208,33 @@ impl Hand {
         self.click_in(button, &widget, 0.5).await;
     }
 
+    /// Click `button`, and see `text` fade from its full opacity to none over about a second.
+    pub async fn fades(&self, button: &str, text: &str) {
+        gtk4::Settings::default()
+            .unwrap()
+            .set_gtk_enable_animations(true);
+        self.shows(text).await;
+        let faded = labelled(self.0.upcast_ref(), text).unwrap();
+        // The text or a box around it fades.
+        let shown = || {
+            std::iter::successors(Some(faded.clone()), |w| w.parent())
+                .map(|w| w.opacity())
+                .fold(1., f64::min)
+        };
+        assert_eq!(shown(), 1.);
+        self.click("1", button).await;
+        let mut between = 0;
+        for _ in 0..500 {
+            match shown() {
+                0. => break,
+                now => between += usize::from((0.2..0.8).contains(&now)),
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        assert_eq!(shown(), 0.);
+        assert!(between > 2, "{text} jumped to its end");
+    }
+
     /// Click `widget` at a part of its width.
     pub async fn click_in(&self, button: &str, widget: &Widget, across: f32) {
         self.over(widget, across, &["click", button]).await;
@@ -303,6 +330,32 @@ pub(in crate::desktop) async fn xdotool(args: &[&str]) {
         glib::timeout_future(Duration::from_millis(5)).await;
     }
     assert!(child.wait().unwrap().success(), "{args:?}");
+}
+
+/// From GTK 4.22 on, a widget that claims a press cancels the gestures around it. Do the same to
+/// those of the window on an older one.
+pub(in crate::desktop) fn cancel_around_a_claim(window: &Window) {
+    fn each(widget: &Widget, window: &Window) {
+        for gesture in native::yields::gestures(widget) {
+            let window = window.downgrade();
+            gesture.connect_sequence_state_changed(move |_, _, state| {
+                let claimed = state == gtk4::EventSequenceState::Claimed;
+                let window = window.upgrade().filter(|_| claimed);
+                for around in window
+                    .iter()
+                    .flat_map(|w| native::yields::gestures(w.upcast_ref()))
+                {
+                    around.reset();
+                }
+            });
+        }
+        below(widget, window);
+    }
+    fn below(widget: &Widget, window: &Window) {
+        let children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
+        children.for_each(|child| each(&child, window));
+    }
+    below(window.upcast_ref(), window);
 }
 
 /// The shown label or field in `widget` that says `text`.

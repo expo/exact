@@ -1,5 +1,40 @@
 use super::Staged;
 
+#[cfg(all(exact_native, exact_bottom_bar))]
+#[test]
+fn a_new_scroll_margin_does_not_refresh_other_ports() {
+    use crate::failure_tests::Op;
+    let plan = contract::compile(
+        r##"component App:
+  state show = false
+  action add:
+    show = true
+  view:
+    column position="relative" height=320:
+      button "Add" testId="add" press=add
+      scroll id="books" height=100
+      row position="absolute" bottom=0 height=40 -exact-scroll-content-inset="bottom #books"
+      if show:
+        scroll height=100 -exact-scroll-content-inset="3px"
+"##,
+    )
+    .unwrap();
+    let mut host = crate::kept_tests::booted(&plan);
+    host.apply(&Op::Press("add"));
+    let session = host.engine.session.as_ref().unwrap();
+    let mut change = session.core().pending_change().unwrap();
+    assert_eq!(change.created.len(), 1);
+    let before = change.updated.len();
+    let view = &host.engine.view;
+    super::bottom_bar::refresh(
+        &session.reader(),
+        &view.numbers,
+        view.last.as_ref().unwrap(),
+        &mut change,
+    );
+    assert_eq!(change.updated.len(), before);
+}
+
 impl Staged {
     /// Seed: leave out the last changed side row, from the revision and the projection.
     pub(crate) fn drop_last_row(&mut self) {
@@ -242,5 +277,42 @@ fn fixed_reader_timeline() {
         assert!(row.unwrap().is_some());
     } else {
         assert!(matches!(row, Err(e) if e.contains("KeyframeAnim")));
+    }
+}
+
+#[cfg(all(exact_native, not(any(exact_android_canvas, exact_host_appkit))))]
+#[test]
+fn a_closed_menu_publishes_the_caption_axis_separately_from_its_button() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state stacked = true
+  action turn:
+    stacked = !stacked
+  view:
+    column:
+      button "Turn" press=turn testId="turn"
+      button "Folders" popovertarget="folders"
+      column id="folders" role="menu" popover="auto":
+        button press=turn popovertarget="folders" popovertargetaction="hide" display="flex":
+          image "symbol:archive" aria-hidden=true
+          column testId="caption" width=180 height=60 flex-direction=(stacked ? "column" : "row"):
+            text "Archive"
+            text "Folder"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    for stacked in [true, false, true] {
+        let result = host.apply(&Op::Present);
+        assert!(result.starts_with("taken"), "{result}");
+        let caption = host.node("caption");
+        let axis = host.scene.row::<exact_scene::Authored>(caption);
+        assert_eq!(
+            axis.is_some_and(|(row, _)| row.state & exact_scene::state::VERTICAL != 0),
+            stacked
+        );
+        host.apply(&Op::Press("turn"));
     }
 }

@@ -963,6 +963,9 @@ final class FilePreview: UIView, UISceneDelegate {
     guard #available(iOS 26, *), let windowScene = scene as? UIWindowScene else { return }
     let link = UIUpdateLink(windowScene: windowScene)
     link.isEnabled = true
+    if let window = windowScene.windows.first {
+      print(ExactFrameHealth.readAndReset(in: window))
+    }
     let classes: [AnyClass] = [
       FrameHealthTap.self, ImageLoader.self, SceneAudioView.self, InlineSearch.self,
       UIColorPickerViewController.self, AVQueuePlayer.self, AVPlayerLooper.self,
@@ -1047,7 +1050,11 @@ fn shop_loads_local_modules_in_the_search_tab() -> exact_apple_tool::Result<()> 
         &repo_root().join("apps/shop/app.contract"),
     )?;
     let receipt = fs::read_to_string(product.bundle.join("ExactModules.json")).unwrap();
-    assert!(receipt.contains("local/item-entry") && receipt.contains("local/item-code"));
+    assert!(receipt.contains("local/item-entry"));
+    assert!(
+        !receipt.contains("local/item-code"),
+        "the item code library must not also open as a native adapter"
+    );
     let mut device = Simulator::fresh_named(&name)?;
     let result = (|| -> exact_apple_tool::Result<_> {
         device.install(&product)?;

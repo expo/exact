@@ -28,7 +28,7 @@ pub(crate) use skipped::Marks;
 mod pages;
 #[path = "sources_reset.rs"]
 mod resets;
-pub(crate) use resets::{mark_reset, may_reset, resets_rows};
+pub(crate) use resets::{fences_sends, mark_reset, may_reset, resets_rows};
 #[path = "sources_platform.rs"]
 mod platform_sources;
 #[path = "sources_requests.rs"]
@@ -726,7 +726,7 @@ fn scalar_gate_rows(plan: &Plan, runtime: impl Into<String>) -> Checked<String> 
 
 /// Keep the arguments apart from the request when a read can fail before dispatch.
 pub(crate) fn tracks_inputs(plan: &Plan) -> bool {
-    *plan.facts.input_gates.get_or_init(|| {
+    *plan.facts.view.input_gates.get_or_init(|| {
         !plan.resource_pages.is_empty()
             || plan.has_http_context()
             || plan.resources.iter().any(|row| {
@@ -905,6 +905,7 @@ pub(crate) fn wire(
             app,
             esm::page_streams(plan),
             crate::admission::auth::declared(plan),
+            crate::routes::slide::settle(plan),
         )?;
         if app {
             runtime.patch("/*misfit*/", misfit(plan))?;

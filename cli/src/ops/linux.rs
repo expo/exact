@@ -595,7 +595,11 @@ fn described(
             } else {
                 let mut native = store.sources.clone();
                 native.extend(code.owned.iter().cloned());
-                let direct = stage::direct_surface(root, code.uses_direct)?;
+                let direct = stage::direct_surface(
+                    exact_library_build::Host::Linux,
+                    root,
+                    code.uses_direct,
+                )?;
                 compile_script_with_direct(
                     calls::compile_with_direct,
                     map,
@@ -613,7 +617,8 @@ fn described(
         if code.script_sources.is_empty() {
             return Ok((api::app_code::describe(root, plan, dev, meta)?, None));
         }
-        let direct = stage::direct_surface(root, code.uses_direct)?;
+        let direct =
+            stage::direct_surface(exact_library_build::Host::Linux, root, code.uses_direct)?;
         let bytes = compile_script_with_direct(
             calls::compile_with_direct,
             map,
@@ -810,12 +815,8 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
     can_prelaunch(provider)
         || matches!(provider.base(), Account | Providers | Documents)
         || matches!(
-            provider,
-            OriginCommands
-                | OriginScript
-                | OriginScriptHttp
-                | OriginScriptActor
-                | MotionWindow(api::MotionWindow::Origin)
+            provider.still(),
+            OriginCommands | OriginScript | OriginScriptHttp | OriginScriptActor
         )
         || (provider == Origin && extended_origin)
 }
@@ -1363,7 +1364,10 @@ fn watch(root: &Path) -> InputWatch {
     inputs.watch_typescript();
     inputs.watch_data(|app| {
         let mut files = super::providers::query_files(app)?;
-        files.extend(stage::watch_app_code_files(app));
+        files.extend(stage::watch_app_code_files(
+            exact_library_build::Host::Linux,
+            app,
+        ));
         Ok(files)
     });
     inputs

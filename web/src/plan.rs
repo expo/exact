@@ -21,11 +21,13 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+mod constant_derives;
 mod handlers;
 mod routing;
 mod timers;
 mod tree;
 mod view;
+pub(crate) use constant_derives::ConstantDerives;
 pub(crate) use handlers::{omit_inert, visit_actions};
 pub(crate) use routing::{RouteArms, RouterCache};
 pub(crate) use timers::Timers;
@@ -342,6 +344,8 @@ pub(crate) struct Facts {
     pub(crate) component_derives: crate::expr::component_derives::Facts,
     pub(crate) action_functions: RefCell<BTreeMap<u32, String>>,
     pub(crate) view: Arc<ViewIndex>,
+    /// The nodes that the page of this plan shows, in order, if its data is its own (`page_data`).
+    pub(crate) own_nodes: Option<Arc<[u32]>>,
     #[cfg(test)]
     pub(crate) route_index_work: Cell<u64>,
     #[cfg(test)]
@@ -423,7 +427,6 @@ pub(crate) struct Facts {
     pub(crate) multiple_handlers: OnceCell<bool>,
     pub(crate) transactional: OnceCell<bool>,
     pub(crate) keyed_resources: OnceCell<bool>,
-    pub(crate) input_gates: OnceCell<bool>,
     pub(crate) bound_split: OnceCell<bool>,
     pub(crate) split_navigation: bool,
     pub(crate) joined: OnceCell<bool>,
@@ -439,9 +442,13 @@ pub(crate) struct Facts {
     pub(crate) url_input: Rc<[OnceCell<Option<crate::url_inputs::Input>>; 2]>,
     pub(crate) viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Declared>>,
     pub(crate) route_options: crate::routes::codec::Options,
+    /// The root states that the app keeps for one tab. A `reset` of another tab shares none.
+    pub(crate) window_slots: BTreeSet<u32>,
     pub(crate) wake_door: OnceCell<String>,
     /// Single-session transactional route-template splitting.
     pub(crate) tx_split: bool,
+    /// The opening document supplies styles and scripts for later route templates.
+    pub(crate) shared_templates: bool,
     /// The opening address can select a different view from the published one.
     pub(crate) variable_address: bool,
     /// Mounted views whose scroll paths must resolve before the first patch.
@@ -458,50 +465,12 @@ pub(crate) struct Facts {
     pub(crate) asset_urls: Arc<BTreeMap<String, String>>,
     /// The fonts of an embedded app that has some.
     pub(crate) embedded_faces: Option<Arc<crate::embed_build::Faces>>,
-    pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
+    pub(crate) templates: Arc<crate::projection::props::artwork::Templates>,
     pub(crate) image_sources:
-        RefCell<HashMap<(Option<ArmsId>, Code), crate::projection::props::artwork::Sources>>,
+        RefCell<HashMap<(Option<ArmsId>, Code, bool), crate::projection::props::artwork::Sources>>,
     pub(crate) live_images: RefCell<HashMap<(Option<ArmsId>, Code), bool>>,
     /// Whether the app's data names a symbol.
     pub(crate) data_symbols: bool,
-}
-
-/// Content-hashed, reference-counted map of folded constant root derives (`O(1)` clone and key).
-#[derive(Clone, Default)]
-pub(crate) struct ConstantDerives {
-    map: Arc<BTreeMap<u32, String>>,
-    hash: [u8; 32],
-}
-
-impl ConstantDerives {
-    pub(crate) fn new(map: BTreeMap<u32, String>) -> Self {
-        use sha2::{Digest, Sha256};
-        if map.is_empty() {
-            return Self::default();
-        }
-        let mut h = Sha256::new();
-        for (&id, lit) in &map {
-            h.update(id.to_le_bytes());
-            h.update((lit.len() as u64).to_le_bytes());
-            h.update(lit.as_bytes());
-        }
-        Self {
-            map: Arc::new(map),
-            hash: h.finalize().into(),
-        }
-    }
-
-    pub(crate) fn hash(&self) -> [u8; 32] {
-        self.hash
-    }
-}
-
-impl Deref for ConstantDerives {
-    type Target = BTreeMap<u32, String>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.map
-    }
 }
 
 impl Facts {
@@ -513,10 +482,18 @@ impl Facts {
 
     /// Whether the documents themselves compile WebAssembly, so that their policy must admit it.
     pub(crate) fn links_wasm(&self) -> bool {
-        self.motion.links_wasm() || self.app_module.links_wasm() || self.worlds.links_wasm()
+        self.motion.links_wasm()
+            || self.app_module.links_wasm()
+            || self.worlds.links_wasm()
+            || self
+                .modules
+                .image_decoders
+                .iter()
+                .any(|file| file.starts_with("assets/image-worker."))
     }
 
     pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
+        self.view.analysis.decoded.share();
         crate::route_documents::worker_inputs!(
             self,
             replies,
@@ -533,9 +510,11 @@ impl Facts {
             test_hooks,
             tab_keys,
             route_options,
+            window_slots,
             app_id,
             kept_pictures,
             tx_split,
+            shared_templates,
             release_single_session,
             asset_dims,
             asset_urls,
@@ -556,9 +535,12 @@ impl Facts {
         target.app_module.clone_from(&self.app_module);
         target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
+        target.window_slots.clone_from(&self.window_slots);
+        target.shared_templates = self.shared_templates;
         target.app_id.clone_from(&self.app_id);
         target.kept_pictures.clone_from(&self.kept_pictures);
         target.dead_length_arms.clone_from(&self.dead_length_arms);
+        target.own_nodes.clone_from(&self.own_nodes);
         #[cfg(test)]
         if self.publication_work.rebuild_view_index {
             return;
@@ -1232,9 +1214,7 @@ impl<'p> Plan<'p> {
     }
 
     pub(crate) fn view_nodes(&self) -> impl Iterator<Item = (usize, exact_plan::NodesRow)> + '_ {
-        self.nodes
-            .iter()
-            .enumerate()
+        self.own_nodes()
             .filter(move |(_, node)| self.baked_site(node))
     }
 

@@ -15,12 +15,16 @@ const INPUTS: &[(&str, &[&str])] = &[
     (
         "Event",
         &[
+            "Append",
             "Back",
             // Only an authored test answers a screenshot request.
             "Capture",
             "Clock",
             "ContextMenu",
             "DismissModal",
+            // Only an authored test drags an element without a host, or a row by its grip.
+            "Drag",
+            "Drop",
             "Enter",
             "Field",
             "Key",

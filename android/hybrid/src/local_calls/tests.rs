@@ -286,6 +286,17 @@ fn retiring_a_resource_at_a_yield_or_an_await_runs_finally_once() {
     }
 }
 
+fn frames(session: &mut Session) -> Vec<i64> {
+    let bytes = session.take_local_calls();
+    let (mut rest, mut ids) = (bytes.as_slice(), Vec::new());
+    while let Some((length, tail)) = rest.split_first_chunk() {
+        let (frame, tail) = tail.split_at(u32::from_le_bytes(*length) as usize);
+        ids.push(i64::from_le_bytes(frame[..8].try_into().unwrap()));
+        rest = tail;
+    }
+    ids
+}
+
 #[test]
 fn each_key_of_a_resource_keeps_its_own_reader() {
     let keyed = PLAN
@@ -302,17 +313,6 @@ fn each_key_of_a_resource_keeps_its_own_reader() {
         "async function* collect(key) { for await (const value of samples()) yield key + value; }",
         false,
     );
-    // The frames of both calls follow each other.
-    let frames = |session: &mut Session| {
-        let bytes = session.take_local_calls();
-        let (mut rest, mut ids) = (bytes.as_slice(), Vec::new());
-        while let Some((length, tail)) = rest.split_first_chunk() {
-            let (frame, tail) = tail.split_at(u32::from_le_bytes(*length) as usize);
-            ids.push(i64::from_le_bytes(frame[..8].try_into().unwrap()));
-            rest = tail;
-        }
-        ids
-    };
     let opened = frames(&mut session);
     let [a, b] = opened[..] else {
         panic!("{opened:?}")
@@ -340,7 +340,7 @@ mod actor_streams {
 
     enum Scenario {
         Collect,
-        Logout,
+        Account(&'static str),
         Hide,
         Break,
         Immediate,
@@ -367,7 +367,7 @@ mod actor_streams {
         let dir;
         let (contract, path) = match scenario {
             Scenario::Hide => (contract.replace("press=resetClient", "press=stop"), path),
-            Scenario::Logout => {
+            Scenario::Account(operation) => {
                 dir = tempfile::tempdir().unwrap();
                 let root = dir.path();
                 let fixture = path.parent().unwrap();
@@ -383,12 +383,16 @@ mod actor_streams {
                 .unwrap();
                 (
                     contract
+                        .replace("resource item = collect()", "resource other = collect(\"older\") as shape string\n  resource item = collect(\"recent\")")
                         .replace("routes nav:", "type Outcome = {}\nroutes nav:")
                         .replace(
                             "mutation saved",
                             "mutation ended as shape Outcome\n  mutation saved",
                         )
-                        .replace("send saved = count()", "send ended = exactSignOut()"),
+                        .replace(
+                            "send saved = count()",
+                            &format!("send ended = {operation}()"),
+                        ),
                     root.join("app.contract"),
                 )
             }
@@ -505,20 +509,32 @@ export { count, collect,"#,
     }
 
     #[test]
-    fn sign_out_retires_the_reader_only_on_success() {
-        let (mut session, _) = open(Scenario::Logout);
-        let old = reader(&mut session);
-        for ok in [false, true] {
-            press(&mut session);
-            let bytes = session.take_local_calls();
-            let id = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
-            let mut result = Value::Bool(ok).to_bytes();
-            result.extend(Value::record(vec![]).to_bytes());
-            assert!(session.complete_local_call(id, Some(result), 3));
-            assert_eq!(
-                session.take_local_calls(),
-                if ok { revoked(old) } else { vec![] }
-            );
+    fn a_login_change_retires_the_reader_only_on_success() {
+        for operation in ["exactSignOut", "exactSignIn"] {
+            let (mut session, wake) = open(Scenario::Account(operation));
+            wake(&mut session);
+            let opened = frames(&mut session);
+            assert_eq!(opened.len(), 2);
+            assert_ne!(opened[0], opened[1]);
+            for ok in [false, true] {
+                press(&mut session);
+                let bytes = session.take_local_calls();
+                let id = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+                let mut result = Value::Bool(ok).to_bytes();
+                result.extend(Value::record(vec![]).to_bytes());
+                assert!(session.complete_local_call(id, Some(result), 3));
+                let closed = frames(&mut session);
+                if ok {
+                    assert_eq!(closed, [-opened[0], -opened[1]]);
+                } else {
+                    assert!(closed.is_empty());
+                }
+            }
+            let late = Value::from("previous login").to_bytes();
+            for id in opened {
+                assert_eq!(session.publish_local_sample(id as u64, 1, &late, 4), None);
+                assert!(!session.complete_local_call(id as u64, None, 4));
+            }
         }
     }
 
@@ -677,8 +693,8 @@ fn page_reads_a_stream_beside_a_session_client_and_device_collection() {
     };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::create_dir_all(root.join("modules/counter/rust")).unwrap();
-    fs::write(root.join("modules/counter/rust/lib.rs"), "").unwrap();
+    fs::create_dir_all(root.join("modules/counter/android")).unwrap();
+    fs::write(root.join("modules/counter/android/Counter.kt"), "").unwrap();
     fs::write(
         root.join("modules/counter/module.contract"),
         "module:\n  stream samples: string lossless(2)\n",

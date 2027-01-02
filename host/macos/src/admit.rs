@@ -150,7 +150,10 @@ pub(crate) fn collection_product(
         "Use app-owned Swift calls with a local macOS collection or remove the calls from the account app.");
     let actor = !manifest.data_actor().is_empty();
     let has_non_code_source = if !langs.is_empty() {
-        let own = exact_apple_tool::build::app_code::sources(dir)?;
+        let own = exact_apple_tool::build::app_code::sources(
+            dir,
+            exact_apple_tool::build::app_code::Host::Macos,
+        )?;
         exact_core_plan::app_source_names(plan).any(|source| !own.iter().any(|name| name == source))
     } else {
         selected.archive_plan.ibex_carrier
@@ -338,6 +341,8 @@ pub(super) fn plan_refusals(
         }
         menus
     });
+    let manifest = crate::build::mapped_manifest(app_dir, map);
+    let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = exact_plan::NodesId(i as u32);
         if let Some(step) = unkept_step(plan, &node).filter(|_| !inactive_site(plan, id)) {
@@ -359,6 +364,14 @@ pub(super) fn plan_refusals(
                 r.sites.insert(AdmissionSite::Node(id));
             }
         };
+        // Only a window that links a drawer admits a canvas into its scene.
+        if gpu == Ok(false) && node.node_type == NodeType::Canvas as u8 {
+            refuse(
+                "host.macos.undrawn-canvas".into(),
+                "macOS cannot show a `canvas` that nothing draws".into(),
+                "Give it a `surface` from a shader, a game or a Rust type under `surfaces` in app.json, or remove the canvas.",
+            );
+        }
         let active_style = |style| {
             node.bindings.iter().any(|id| {
                 let binding = plan.binding(id);
@@ -733,8 +746,6 @@ pub(super) fn plan_refusals(
         "Build a standalone Mac app to float a video above other apps.",
     )));
     out.extend(picture.map(|(key, message)| keyed(key, message)));
-    let manifest = crate::build::mapped_manifest(app_dir, map);
-    let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
     if is_origin && exact_apple_stamp::classify::unlinked_template(plan).is_some() {
         out.push(keyed(
             "node.template",
@@ -1143,6 +1154,17 @@ pub fn refusal_guidance<'a>(
         return Some(
             "Apply `text-shadow` to a standalone text label with visible overflow.".into(),
         );
+    }
+    if matches!(
+        key,
+        "completion.exactAccount"
+            | "resource.exactAccount"
+            | "completion.exactSignIn"
+            | "completion.exactSignOut"
+            | "send.exactSignIn"
+            | "send.exactSignOut"
+    ) {
+        return Some("On macOS, declare an origin collection with `partition account keep-sealed` and show its rows in a virtualized list, or remove the account calls.".into());
     }
     if key == "value.style.animation_timeline" {
         return Some("On macOS, use `view()` or `view(x)` to follow the element. For insets, name a `view-timeline`. To follow a scroller or horizontal swipe, use the name from `scroll-timeline` or `-exact-drag-timeline`.".into());

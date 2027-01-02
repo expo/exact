@@ -2132,6 +2132,8 @@ output = """
             "failed":{"type":"object","additionalProperties":false,"required":["step","reason","message"],
               "properties":{"step":{"type":"string"},"reason":{"type":"string"},"message":{"type":"string"}}}}}},
       "stderr":{"type":"string","description":"The file with the app's last errors, after a Windows test that did not pass."},
+      "console":{"type":"array","description":"What app.ts wrote to its console in a hostless test that did not pass.",
+        "items":{"type":"string"}},
       "held_sends":{"type":"object","description":"Pending reply counts by clock settle line and mutation slot.",
         "additionalProperties":{"type":"object","additionalProperties":{"type":"integer"}}},
       "inputs":{"type":"array","items":{"type":"string"}},"checkpoint":{"type":["string","null"]}}
@@ -2257,12 +2259,12 @@ summary = "Move the app's toolchain pin to the qualified release."
 description = """
 Uses the HTTPS origin in EXACT_TOOLCHAIN_ORIGIN; for a directory, run exact-bootstrap
 APP DIRECTORY CACHE --airgapped-origin -- update. Verifies the pack before changing
-app.json. A check reads no pack."""
+the pin. A check reads no pack."""
 handler = "crate::ops::update::run"
 hosts = []
 flags = [
-    { name = "check", help = "Report the qualified pin without changing app.json." },
-    { name = "releases", help = "With --check, verify and list the releases of the signed catalog." },
+    { name = "check", help = "Report the qualified pin without changing the app's. May record the verification in app.json and .exact/trust-state.json." },
+    { name = "releases", help = "With --check, verify and list the releases of the signed catalog; writes nothing." },
     { name = "all-pages", help = "Walk hash-chained catalog history pages back to sequence 1 (requires --releases)." },
 ]
 args = [
@@ -2714,7 +2716,15 @@ output = '''
     "app_groups": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
     "ipa": { "type": ["string", "null"] },
     "plan_digest": { "type": ["string", "null"] },
-    "host": { "type": ["object", "null"] },
+    "host": {
+      "type": ["object", "null"],
+      "properties": {
+        "basis": {
+          "description": "Source of iOS host capabilities for stamping or module linking. The value 'explicit' means Exact checked the supplied host template.",
+          "enum": ["default", "toolchain", "explicit"]
+        }
+      }
+    },
     "native_reasons": { "type": "array" },
     "grants": { "type": "array" },
     "entitlements": { "type": ["string", "null"] },
