@@ -242,7 +242,11 @@ fn native_tab_hosts(
     mounts: &exact_core_plan::Mounts<'_>,
     include: impl Fn(NodesId) -> bool,
 ) -> BTreeSet<NodesId> {
-    use exact_core_plan::{any_word, node_bindings, BindingKey};
+    use exact_core_plan::{
+        any_word, literal_text,
+        native_tables::{bundled_tab_icon, remote_tab_icon},
+        node_bindings, BindingKey,
+    };
     let plan = mounts.plan();
     let mut bars = BTreeSet::new();
     exact_core_plan::visit_native_tab_bars(mounts, true, include, |row, _| {
@@ -282,7 +286,15 @@ fn native_tab_hosts(
             {
                 return;
             }
-            *image |= face.node_type == NodeType::Image as u8;
+            if face.node_type == NodeType::Image as u8 {
+                *image |= literal_text(plan, &face, PropId::ImageSource).is_none_or(|src| {
+                    src.starts_with("symbol:")
+                        || bundled_tab_icon(src)
+                        || (remote_tab_icon(src)
+                            && !literal_text(plan, &face, PropId::Loading)
+                                .is_some_and(|s| s.eq_ignore_ascii_case("only-if-cached")))
+                });
+            }
             *name |= face.node_type == NodeType::Text as u8;
         }
     });

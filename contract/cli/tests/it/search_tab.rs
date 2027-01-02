@@ -30,9 +30,15 @@ fn only_a_native_tab_bar_can_host_a_sidebar_or_accessory_on_ios() {
         "{}\n        button role=\"tab\" press=pick(\"more\"):\n          text \"More\"\n",
         source.replace("  tab log", "  tab more \"/more\"\n  tab log")
     );
+    let photo = third.replace(
+        "text \"More\"",
+        "image \"https://example.org/icon.png\"\n          text \"More\"",
+    );
+    assert!(notices(&photo, "ios").is_empty());
     for broken in [
         &plain,
         &third,
+        &photo.replace("icon.png\"", "icon.png\" loading=\"only-if-cached\""),
         &action,
         &source.replace(
             "image \"symbol:list\"",
