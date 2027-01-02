@@ -79,8 +79,11 @@ impl Loader<'_, '_> {
                 .iter()
                 .any(|u| u.file.collections().iter().any(|c| c.partition.is_none()))
             && exact_library_build::file(self.app_root).is_some()
-            && exact_library_build::sources(self.app_root)
-                .is_ok_and(|own| self.data_calls().iter().all(|name| own.contains(name)))
+            && exact_library_build::sources(self.app_root).is_ok_and(|own| {
+                self.data_calls()
+                    .iter()
+                    .all(|name| name == "empty" || own.contains(name))
+            })
         {
             return Ok(Vec::new());
         }
