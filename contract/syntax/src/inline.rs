@@ -66,8 +66,8 @@ use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
 pub use owned::{
-    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, window_body, Refusal,
-    COPIES,
+    draws_window_rows, expand_with_keys, inlines_shared_calls, keys_calls, or_shared,
+    switches_window_rows, window_body, Refusal, COPIES,
 };
 pub use rename::attribute_values;
 pub(crate) use rename::map_attr_value;
@@ -294,20 +294,19 @@ pub use vnext::CallChainInterner;
 /// Expand the file's root: inline every use and lift every child's own
 /// declarations into it, every action call expanded (LLP 1089).
 pub fn expand(file: &File) -> Result<Expanded, SyntaxError> {
-    first(expand_all(file, false))
+    first(expand_with_keys(file, |file| expand_all(file, false)))
 }
 
 /// Expand the sources a view can read. Equal calls can share argument spans.
 pub fn expand_for_sources(file: &File) -> Result<Expanded, SyntaxError> {
-    first(expand_hygienic(
-        file,
-        (false, Expansion::Full(Places::Sources)),
-    ))
+    first(expand_with_keys(file, |file| {
+        expand_hygienic(file, (false, Expansion::Full(Places::Sources)))
+    }))
 }
 
 /// Expand with development source provenance for the mapped compiler entry.
 pub fn expand_mapped(file: &File) -> Result<Expanded, SyntaxError> {
-    first(expand_all(file, true))
+    first(expand_with_keys(file, |file| expand_all(file, true)))
 }
 
 fn first((expanded, mut errors): (Expanded, Vec<SyntaxError>)) -> Result<Expanded, SyntaxError> {
@@ -320,7 +319,9 @@ fn first((expanded, mut errors): (Expanded, Vec<SyntaxError>)) -> Result<Expande
 
 /// Expand a verification program with its declaration identities and no caller locations.
 pub fn expand_for_verification(file: &File) -> Result<Expanded, SyntaxError> {
-    first(expand_hygienic(file, (false, Expansion::Full(Places::Own))))
+    first(expand_with_keys(file, |file| {
+        expand_hygienic(file, (false, Expansion::Full(Places::Own)))
+    }))
 }
 
 /// Expand, recording every use that cannot be expanded and going on: a use
@@ -677,6 +678,7 @@ fn expand_once<'a>(
         errors: routes::restoration_errors(file),
         refused: 0,
         missing_injects: HashMap::new(),
+        sites_of_calls: vec![Owner::Root],
         instances: vec![Instance {
             component: source.name.clone(),
             number: 0,
@@ -740,7 +742,8 @@ fn expand_once<'a>(
         }
     }
     let mut refused = Refused::new();
-    let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut refused);
+    let calls = (file, &ctx.owned[..]);
+    let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, calls, &mut refused);
     refuse_members(refused, file, &ctx.instances, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {
@@ -948,6 +951,8 @@ struct Ctx<'a> {
     reach: std::cell::OnceCell<arms::Reach<'a>>,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
+    /// The owner around the call of each of `instances` that is expanded.
+    sites_of_calls: Vec<Owner>,
     /// A shared call site can lack different providers on different visits.
     /// Keep the first error's position and the union of missing declaration indices.
     missing_injects: HashMap<(crate::Span, &'a str), (usize, BTreeSet<usize>)>,

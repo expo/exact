@@ -543,7 +543,7 @@ fn extract_use(node: &mut Node, mode: &Extraction<'_>) -> Result<Option<Expr>, L
 
 fn refuse_each(node: &Node) -> Result<Option<Expr>, LowerError> {
     let message = if node.is_keyed_use() {
-        "To label a parent of a call with `key=`, replace `a11y-merge=true` with an explicit `aria-label=`."
+        "Replace `a11y-merge=true` with an explicit `aria-label=`. It cannot read the text of a call with `key=`, or of one under a condition whose read follows its own state."
     } else {
         "`a11y-merge=true` cannot merge across a `for` loop: provide an explicit `aria-label=` instead"
     };

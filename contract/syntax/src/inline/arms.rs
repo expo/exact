@@ -148,6 +148,8 @@ pub(super) struct Reach<'a> {
     /// Components that ask, send or run a timer. In a file with a request, also those with a state
     /// that starts from another value, because only in an arm may that value come from a request.
     busy: BTreeSet<&'a str>,
+    /// Components with a data resource.
+    reading: BTreeSet<&'a str>,
 }
 
 impl<'a> Reach<'a> {
@@ -160,11 +162,18 @@ impl<'a> Reach<'a> {
             busy: reaching(file, |c| {
                 asks(c) || !c.tasks.is_empty() || requests && c.states.iter().any(starts)
             }),
+            reading: reaching(file, |c| c.resources.iter().any(|r| !reads_device(r))),
         }
     }
 }
 
 impl Ctx<'_> {
+    /// Whether `nodes` call a component that reads data, itself or through another.
+    pub(super) fn reaches_read(&self, nodes: &[Node]) -> bool {
+        let reach = self.reach.get_or_init(|| Reach::new(self.file));
+        uses(nodes, &reach.reading)
+    }
+
     /// Whether an arm of a constant condition here takes its place, so that what the arm declares
     /// belongs to the owner around it. An arm that declares nothing stays, and so does the region
     /// that a row, a route's arm, the shell around tabs, a component's root, a request, a timer or
@@ -658,6 +667,17 @@ fn push_when(
     });
 }
 
+/// Whether the optional `subject` is `present`.
+fn option_gate(subject: &Expr, present: bool, span: crate::Span) -> Expr {
+    Expr::Match {
+        subject: crate::Part::new(subject.clone()),
+        var: "_".into(),
+        some: crate::Part::new(Expr::Bool(present, span)),
+        none: crate::Part::new(Expr::Bool(!present, span)),
+        span,
+    }
+}
+
 #[inline(never)]
 pub(super) fn inline_match(
     subject: &Expr,
@@ -669,15 +689,21 @@ pub(super) fn inline_match(
     out: &mut Vec<Node>,
 ) {
     let tag = ctx.tag();
-    let body = ctx.in_arm(tag, 0, Gate::Option, |ctx| {
+    let subject = subst_expr(subject, subst);
+    let gate = |arm: &[Node], present| {
+        Gate::Option(vnext::mounts(arm).then(|| option_gate(&subject, present, span)))
+    };
+    ctx.binders.push(some.0.clone());
+    let body = ctx.in_arm(tag, 0, gate(&some.1, true), |ctx| {
         inline_children(&some.1, 0, subst, ctx)
     });
-    let none = ctx.in_arm(tag, 1, Gate::Option, |ctx| {
+    ctx.binders.pop();
+    let none = ctx.in_arm(tag, 1, gate(none, false), |ctx| {
         inline_children(none, 1, subst, ctx)
     });
     out.push(Node::Match {
         tag,
-        subject: subst_expr(subject, subst),
+        subject,
         some: (some.0.clone(), body.into()),
         none: none.into(),
         span,

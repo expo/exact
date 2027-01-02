@@ -23,7 +23,8 @@ pub(in crate::inline) fn lift_tasks(
     routed: bool,
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
-    let shown = placement(ctx, span).filter(|_| !routed);
+    let optional = ctx.gates.iter().any(|g| matches!(g, Gate::Option(_)));
+    let shown = placement(ctx, span).filter(|_| !routed && !optional);
     let Some(shown) = shown else {
         let name = c.declared_name();
         let timer = c

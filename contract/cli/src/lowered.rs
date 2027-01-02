@@ -559,7 +559,9 @@ fn compile_file_lowered_with_holes<'a>(
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     contract_lower::FramingCensus::report_slot_expansion(file);
     // Each later try starts from what the build held before the first.
-    let again = contract_syntax::inline::inlines_shared_calls(file) || has_keyed_call(file);
+    let again = contract_syntax::inline::inlines_shared_calls(file)
+        || contract_syntax::inline::keys_calls(file)
+        || has_keyed_call(file);
     let held = again.then(|| {
         (
             warned.as_ref().map_or(0, |w| w.len()),

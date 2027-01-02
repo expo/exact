@@ -25,10 +25,6 @@ component Clock:
     assert_eq!(text(&r, "size"), "0");
     r.advance_timed(1_000.0);
     assert_eq!(text(&r, "size"), "2");
-
-    let ordinary = src.replace("  task refresh mount:\n    every(1000, tick)\n", "");
-    let err = contract::compile(&ordinary).unwrap_err();
-    assert_eq!(err.id, "syntax-child-request-state", "{err}");
 }
 
 #[test]

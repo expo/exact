@@ -132,7 +132,7 @@ impl<'a> Ctx<'a> {
     fn conditions(&self) -> impl Iterator<Item = Condition> + use<'_, 'a> {
         self.gates.iter().map(|gate| match gate {
             Gate::Shown(condition) => self.plain(condition),
-            // An optional match has no condition the root can use to mount the work.
+            // The root mounts no task in an optional match, and its places are not compared.
             _ => None,
         })
     }
