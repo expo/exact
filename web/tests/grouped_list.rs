@@ -182,11 +182,8 @@ fn publish(app: &Path, out: &Path, source: &str, development: bool) -> exact_op:
 fn app(path: &Path) -> std::path::PathBuf {
     let app = path.join("app");
     std::fs::create_dir(&app).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        include_str!("../../apps/hello/app.json"),
-    )
-    .unwrap();
+    let manifest = include_str!("../../apps/hello/app.json");
+    std::fs::write(app.join("app.json"), manifest).unwrap();
     app
 }
 
@@ -600,6 +597,7 @@ component App:
     list listStyle="inset-grouped":
       section:
         row:
+          image "symbol:star" alt=""
           text "Plain"
           image "symbol:forward-chevron" alt=""
         scroll swipeContent="item" swipeLeading=SwipeActions(ids=["pin"]):
@@ -615,7 +613,8 @@ component App:
             image "symbol:forward-chevron" alt=""
           button "Read" id="read" press=change
         scroll padding-left=8 swipeContent="third" swipeLeading=SwipeActions(ids=["save"]) swipeTrailing=SwipeActions(ids=["hide"]):
-          row id="third":
+          row id="third" gap=(n == 0 ? 12 : 8):
+            image "symbol:star" alt=""
             text "Third"
             image "symbol:forward-chevron" alt=""
           button "Save" id="save" press=change

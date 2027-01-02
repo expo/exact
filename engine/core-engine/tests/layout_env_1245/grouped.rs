@@ -1376,3 +1376,69 @@ fn swipe_content_keeps_the_grouped_disclosure() {
         assert_eq!(icons.collect::<Vec<_>>(), [plain; 3], "{target}");
     }
 }
+
+#[test]
+fn padded_swipe_keeps_the_leading_symbol_rules() {
+    use exact_core_plan::{native_tables::literal_string, BindingKey};
+    use exact_kernel_style::StyleId;
+
+    for flag in ["", "disabled=true", "destructive=true", "match", "choice"] {
+        let (attrs, icon) = if flag == "match" {
+            (
+                "",
+                "match icon:\n  some(i):\n    image \"symbol:star\"\n  none:",
+            )
+        } else if flag == "choice" {
+            (
+                "",
+                r#"image (icon == none ? "symbol:star" : "symbol:star-fill")"#,
+            )
+        } else {
+            (flag, "image \"symbol:star\"")
+        };
+        let source = format!(
+            r#"component App:
+  state icon: number? = some(1)
+  action save:
+    icon = none
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/first" {attrs}:
+          {}
+          text "Plain"
+          image "symbol:forward-chevron"
+        scroll padding-left=8 swipeContent="item" swipeLeading=SwipeActions(ids=["pin"]):
+          link id="item" href="/first" {attrs}:
+            {}
+            text "First"
+            image "symbol:forward-chevron"
+          button "Pin" id="pin" press=save
+"#,
+            icon.replace('\n', "\n          "),
+            icon.replace('\n', "\n            ")
+        );
+        for target in ["ios", "macos"] {
+            let plan = readable::compiled(&source, target);
+            let icons: Vec<_> = plan
+                .nodes
+                .iter()
+                .filter(|node| node.node_type == exact_schema::NodeType::Image as u8)
+                // Each link ends with a disclosure.
+                .step_by(2)
+                .map(|node| {
+                    [StyleId::Width, StyleId::Height, StyleId::TintColor].map(|key| {
+                        node.bindings
+                            .iter()
+                            .map(|id| plan.binding(id))
+                            .find(|b| b.is_style(key))
+                            .map(|b| literal_string(&plan, b.expr))
+                    })
+                })
+                .collect();
+            assert_eq!(icons.len(), 2);
+            assert_eq!(icons[0].iter().all(Option::is_some), flag != "match");
+            assert_eq!(icons[0], icons[1], "{target} {flag}");
+        }
+    }
+}

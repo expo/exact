@@ -32,6 +32,15 @@ pub(super) struct Place<'a> {
     pub(super) grow: &'a dyn Fn() -> Expr,
 }
 
+impl Place<'_> {
+    fn in_match(self) -> Self {
+        Self {
+            i: if self.i == 0 { usize::MAX } else { self.i },
+            ..self
+        }
+    }
+}
+
 /// How many texts come before a part: known, or chosen by one `if`'s
 /// condition (then, otherwise). Deeper choices count the fewer.
 #[derive(Clone)]
@@ -58,9 +67,14 @@ fn artwork(node: &Node, class: ClassRows<'_>) -> bool {
 
 pub(super) fn swipe_symbols(node: &mut Node, named: &dyn Fn(&[Attr]) -> bool, at: Place<'_>) {
     fn style(node: &mut Node, at: Place<'_>) {
-        if symbol(at.class.cx, node).is_some() {
+        if leading_symbol(at.class.cx, node) || symbol(at.class.cx, node).is_some() {
             *node = part(node, at, &mut Count::Known(0));
         } else if matches!(node, Node::When { .. } | Node::Match { .. }) {
+            let at = if matches!(node, Node::Match { .. }) {
+                at.in_match()
+            } else {
+                at
+            };
             for arm in node.child_lists_mut() {
                 for child in arm.iter_mut() {
                     style(child, at);
@@ -69,10 +83,14 @@ pub(super) fn swipe_symbols(node: &mut Node, named: &dyn Fn(&[Attr]) -> bool, at
         }
     }
     if let Node::Element {
-        attrs, children, ..
+        attrs,
+        children,
+        span,
+        ..
     } = node
     {
         if named(attrs) {
+            let tint = |plain| (at.tint)(super::row_tint(attrs, plain, *span));
             let last = children
                 .iter()
                 .filter(|n| !hidden(n))
@@ -86,6 +104,7 @@ pub(super) fn swipe_symbols(node: &mut Node, named: &dyn Fn(&[Attr]) -> bool, at
                             i,
                             last,
                             titled: false,
+                            tint: &tint,
                             ..at
                         },
                     );
@@ -160,10 +179,7 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
     {
         // A `match` has no condition to choose by: its arms count the
         // fewer, and a symbol in first place there is not a leading one.
-        let at = Place {
-            i: if i == 0 { usize::MAX } else { i },
-            ..at
-        };
+        let at = at.in_match();
         let start = Count::Known(texts.low());
         *texts = start.clone();
         let arm: Vec<Node> = some.1.iter().map(|c| part(c, at, texts)).collect();

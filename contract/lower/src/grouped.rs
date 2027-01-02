@@ -836,6 +836,18 @@ pub(crate) fn summary(attrs: &mut Vec<Attr>, drawn: bool, host: Option<&str>, sp
     gap
 }
 
+fn row_tint(attrs: &[Attr], plain: Expr, span: Span) -> Expr {
+    // A disabled row uses the tertiary label for its symbols too.
+    let ink = flagged(
+        attrs,
+        "destructive",
+        mv("destructive-color", span),
+        plain,
+        span,
+    );
+    by_flag(attrs, "disabled", TERTIARY, ink, span)
+}
+
 fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
     let Node::Element {
         tag,
@@ -871,20 +883,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
             [context, native_row(span, margins_said(attrs))].concat(),
         );
     }
-    // A destructive row's ink is the platform's (red in UIKit's list, the
-    // label's in the Mac's form, whose button says it); a disabled row is the
-    // tertiary label's grey, its symbols too, as UIKit draws one
-    // (`GroupedListIOS.swift`).
-    let tint = |plain: Expr| -> Expr {
-        let ink = flagged(
-            attrs,
-            "destructive",
-            mv("destructive-color", span),
-            plain,
-            span,
-        );
-        by_flag(attrs, "disabled", TERTIARY, ink, span)
-    };
+    let tint = |plain| row_tint(attrs, plain, span);
     let label = || Expr::Str(LABEL.into(), span);
     // @ref LLP 1116.019 D6 — a `button` row that is an action cell (a title, a symbol before
     // it at most, nothing at its trailing edge) is in the platform's action ink: the tint in

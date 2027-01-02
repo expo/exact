@@ -1457,8 +1457,9 @@ test('a leading swipe keeps grouped symbols and link focus on the content', asyn
         return [node.dataset.exactGroupedSymbol, width, height, fontWeight, color];
       };
       return {
-        plain: read(document.querySelector('svg')),
-        lead: link.firstElementChild.dataset.exactGroupedSymbol,
+        plain: read(document.querySelector('svg:last-child')),
+        star: read(document.querySelector('svg')),
+        leads: [...document.querySelectorAll('[data-exact-swipe] > :not(button) > svg:first-child')].map(read),
         arrows: [...document.querySelectorAll('[data-exact-swipe] > :not(button) > svg:last-child')].map(read),
         action: !!document.querySelector('button [data-exact-grouped-symbol]'),
         link: [getComputedStyle(link).textDecorationLine, getComputedStyle(link).outlineOffset],
@@ -1466,7 +1467,8 @@ test('a leading swipe keeps grouped symbols and link focus on the content', asyn
     })()`);
     expect(result.plain[0]).toBe('accessory');
     expect(result.arrows).toEqual(Array(3).fill(result.plain));
-    expect(result.lead).toBe('lead');
+    expect(result.star[0]).toBe('lead');
+    expect(result.leads).toEqual([result.star, result.star]);
     expect(result.action).toBe(false);
     expect(result.link).toEqual(['none', '-3px']);
   });

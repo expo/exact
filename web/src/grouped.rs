@@ -682,7 +682,7 @@ fn leading_rows(plan: &Plan) -> BTreeSet<NodesId> {
         .filter_map(|(site, _)| {
             let source = props::literal(plan, site, PropId::ImageSource)?;
             let (owner, kind) = symbol(plan, site, &source)?;
-            (kind == "lead").then_some(owner)
+            (kind == "lead" && marked(plan, &plan.node(owner))).then_some(owner)
         })
         .collect()
 }
