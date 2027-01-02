@@ -190,17 +190,7 @@ fn live_and_cold_paint_states_have_the_same_native_result() -> Result<()> {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     check_search_title_after_inline_header(&mut device)?;
     check_search_between_bottom_actions(&mut device)?;
-    let dialog = "          dialog aria-label=\"Confirm\":\n            text \"Continue?\"\n";
-    let popover = "          column id=\"tip\" popover=\"auto\":\n            text \"Help\"\n";
-    for (before, after) in [
-        ("", ""),
-        (dialog, ""),
-        ("", dialog),
-        (dialog, dialog),
-        ("", popover),
-    ] {
-        check_bottom_toolbar_of_a_default_viewport(&mut device, before, after)?;
-    }
+    check_bottom_toolbar_with_overlays(&mut device)?;
     device.delete()
 }
 
@@ -310,6 +300,27 @@ fn paint_only_changes_reconcile_the_affected_outlet() -> Result<()> {
     device.delete()
 }
 
+fn check_bottom_toolbar_with_overlays(device: &mut Simulator) -> Result<()> {
+    let dialog = "          dialog aria-label=\"Confirm\":\n            text \"Continue?\"\n";
+    let opener = r#"          header:
+            h2 "Review"
+            button "More" aria-haspopup="menu" popovertarget="more"
+"#;
+    let menu = r#"          column id="more" popover="auto" role="menu":
+            button "Add" press=grade popovertarget="more" popovertargetaction="hide"
+"#;
+    for (before, after) in [
+        (opener, menu),
+        ("", ""),
+        (dialog, ""),
+        ("", dialog),
+        (dialog, dialog),
+    ] {
+        check_bottom_toolbar_of_a_default_viewport(device, before, after)?;
+    }
+    Ok(())
+}
+
 /// The default viewport ends above the toolbar, which stays at the bottom of the safe area.
 fn check_bottom_toolbar_of_a_default_viewport(
     device: &mut Simulator,
@@ -336,7 +347,10 @@ component App:
         development: true,
         reference: false,
     };
-    let source = source.replace("          row role", &format!("{before}          row role"));
+    let source = source.replace(
+        "          text `Graded",
+        &format!("{before}          text `Graded"),
+    );
     let source = fixture("toolbar-only", &format!("{source}{after}"));
     let product = build::build_app_from(options, "toolbar-only", &source)?;
     let read = json!({"check-toolbar":"yes", "wait-for-clock":"settle"});
