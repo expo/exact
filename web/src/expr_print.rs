@@ -974,11 +974,36 @@ pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
 // Only one print of one expression shares these entries. Its lexical frame
 // stays fixed as the owner moves out. Refusal and list accounting can
 // change during that walk, so each is part of the key.
-#[derive(Default)]
-pub(super) struct Inline {
-    pub(super) values:
-        std::cell::RefCell<std::collections::HashMap<(u32, u32, bool, bool, bool), (Entry, bool)>>,
-    pub(super) functions: Option<std::cell::RefCell<String>>,
+pub(super) type Inline =
+    std::cell::RefCell<std::collections::HashMap<(u32, u32, bool, bool), (Entry, bool)>>;
+
+/// The value of a derive, printed in the scope of its owner.
+pub(super) fn derive_body(
+    plan: &Plan,
+    id: u32,
+    scope: &Scope,
+    errors: Option<&mut Vec<super::CollectedError>>,
+    traps: &mut bool,
+) -> Checked<Entry> {
+    let d = &plan.derives[id as usize];
+    #[cfg(test)]
+    tests::PRINTS.set(tests::PRINTS.get() + 1);
+    let mut value = super::lower_checked(plan, d.body, scope, errors, traps, None)
+        .map_err(|why| super::finite_eval::name_derives(plan, [id], why))?;
+    if scope.string_choices && value.condition_key.is_none() {
+        value.condition_key = Some(value.js.clone());
+    }
+    let bytes = value.js.len();
+    *traps |= finite_writes::finish_derive(plan, id, &mut value.js);
+    // A check or a count around a literal runs before the writes, as a read does.
+    value.const_literal &= value.js.len() == bytes;
+    value.option = plan.type_(d.ty).kind == exact_plan::TypeKind::Option;
+    // A settled derive is an evaluation of its own.
+    if !d.unsettled && crate::derive::list_steps(plan, d.body) {
+        value.js = format!("$derive(false,()=>{})", value.js);
+        value.const_literal = false;
+    }
+    Ok(value)
 }
 
 pub(super) fn inline_derive(
@@ -993,20 +1018,15 @@ pub(super) fn inline_derive(
     if let Some(kind) = scope.proof_kind {
         return super::analysis::proof_read(plan, scope, kind, id, option);
     }
+    if super::fns::shares(scope) {
+        if let Some(call) = super::component_derives::call(plan, id, scope, traps)? {
+            return Ok(call);
+        }
+    }
     let mut owner = scope.owner(plan, d.owner)?;
-    let functions = scope.guard_functions();
-    owner.in_guard |= scope.component_def.is_some()
-        && scope.string_choices
-        && plan.type_(d.ty).kind == TypeKind::Bool;
-    let key = (
-        id,
-        owner.shift(),
-        *traps,
-        Helper::ListSteps.needed(plan),
-        owner.in_guard,
-    );
+    let key = (id, owner.shift(), *traps, Helper::ListSteps.needed(plan));
     if let Some(inline) = &scope.inline {
-        if let Some((value, may_trap)) = inline.values.borrow().get(&key) {
+        if let Some((value, may_trap)) = inline.borrow().get(&key) {
             *traps = *may_trap;
             return Ok(value.clone());
         }
@@ -1019,37 +1039,13 @@ pub(super) fn inline_derive(
     {
         owner.inline = Some(Default::default());
     }
-    #[cfg(test)]
-    tests::PRINTS.set(tests::PRINTS.get() + 1);
-    let mut value = super::lower_checked(plan, d.body, &owner, errors, traps, None)
-        .map_err(|why| super::finite_eval::name_derives(plan, [id], why))?;
-    if scope.string_choices && value.condition_key.is_none() {
-        value.condition_key = Some(value.js.clone());
-    }
-    let bytes = value.js.len();
-    *traps |= finite_writes::finish_derive(plan, id, &mut value.js);
-    // A check or a count around a literal runs before the writes, as a read does.
-    value.const_literal &= value.js.len() == bytes;
-    value.option = option;
-    // A settled derive is an evaluation of its own.
-    if !d.unsettled && crate::derive::list_steps(plan, d.body) {
-        value.js = format!("$derive(false,()=>{})", value.js);
-        value.const_literal = false;
-    }
-    if let Some(functions) =
-        functions.filter(|_| owner.in_guard && value.js.len() > super::scope::NAMED)
-    {
-        value = value.guard_call(functions);
-    }
+    let mut value = derive_body(plan, id, &owner, errors, traps)?;
     scope.shorten(&mut value);
     if let Some(inline) = &scope.inline {
         // Bound the extra copies even when just one branch grows very large.
         let bytes = value.js.len();
-        if bytes <= super::scope::NAMED || bytes <= 64 * 1024 && inline.values.borrow().len() < 64 {
-            inline
-                .values
-                .borrow_mut()
-                .insert(key, (value.clone(), *traps));
+        if bytes <= super::scope::NAMED || bytes <= 64 * 1024 && inline.borrow().len() < 64 {
+            inline.borrow_mut().insert(key, (value.clone(), *traps));
         }
     }
     Ok(value)

@@ -958,8 +958,7 @@ pub(super) fn lower_ops(
                         }
                     }
                     let mut value = if op == Opcode::Concat {
-                        // A guard compares the resulting string at runtime.
-                        let folded = if scope.string_choices && !scope.in_guard {
+                        let folded = if scope.string_choices {
                             for arg in &mut args {
                                 finite_eval::unfold(plan, arg, scope, traps)?;
                             }

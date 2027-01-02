@@ -618,7 +618,7 @@ fn a_shared_style_keeps_the_known_result_of_a_long_test() {
         .collect::<Vec<_>>()
         .join(" + ");
     let source = format!(
-        "component App:\n  view:\n    column:\n      Tab(n=1)\n      Tab(n=2)\ncomponent Tab(n: number):\n  derive big = ({sum} > 9) ? false : false\n  view:\n    view width=(big ? 120 : 80)\n"
+        "component App:\n  view:\n    column:\n      Tab(n=1)\n      Tab(n=2)\ncomponent Tab(n: number):\n  derive big = ({sum} > 9) ? false : false\n  view:\n    view width=(big ? 120 : (big ? 120 : 80))\n"
     );
     let compiled = contract::compile_at_tier(&source, contract::ComponentTier::Frames).unwrap();
     let plan = Plan::new(&compiled);
@@ -626,6 +626,7 @@ fn a_shared_style_keeps_the_known_result_of_a_long_test() {
     let scope = Scope::in_body(&plan, Some(plan.component_defs[0].arm)).typed_choices();
     for probe in [false, true] {
         let mut scope = scope.clone();
+        scope.shares_fns = !probe;
         scope.validate_only = probe;
         let mut found = Vec::new();
         let (js, _) = crate::expr::finite(&plan, width, &scope, &mut |value| {
@@ -634,7 +635,6 @@ fn a_shared_style_keeps_the_known_result_of_a_long_test() {
         })
         .unwrap();
         assert_eq!(found, [Value::Number(80.)], "{js}");
-        assert_eq!(js.contains("$guard"), !probe, "{js}");
     }
 }
 

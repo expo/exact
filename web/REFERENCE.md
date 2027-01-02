@@ -1828,6 +1828,37 @@ component App:
       view width=(total > 0 ? 120 : 80) height=10
 ```
 
+A component that the page shares between its calls can hold such a chain too.
+The script holds the code of each long derived value once. A derived value is
+worked out only if the branch that reads it is taken:
+
+```contract
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      Meter(open=open, step=1)
+      Meter(open=open, step=2)
+
+component Meter:
+  props:
+    open: bool
+    step: number
+  derive unit = open ? step : 0
+  derive pair = unit + unit
+  derive total = pair + pair
+  view:
+    column:
+      text `${total}`
+      view width=(total > 4 ? 120 : 80) height=10
+```
+
+Inside a component a chain can be 100 values long. Declare a longer one in the
+root component and pass its last value as a prop.
+
 A tab can choose between two colours even when several conditions decide
 which tab is selected. The browser evaluates the condition. The build
 checks both colours.
