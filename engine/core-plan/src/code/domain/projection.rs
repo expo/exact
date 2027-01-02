@@ -44,18 +44,20 @@ pub(crate) fn optional_angle(p: &Plan, b: &BindingsRow, arm: Option<exact_plan::
     })
 }
 
+fn root_type(p: &Plan, key: exact_plan::SlotsId) -> Option<TypesId> {
+    let slot = p.slots.get(key.0 as usize)?;
+    (slot.owner.is_none() && !super::host_supplied(p, key) && p.router != Some(key))
+        .then_some(slot.ty)
+}
+
 fn optional(p: &Plan, steps: &[Step], ret: u64) -> Option<Vec<Value>> {
     let key = optional_slot(steps, ret)?;
-    let slot = p.slots.get(key.0 as usize)?;
-    let row = p.type_(slot.ty);
+    let row = p.type_(root_type(p, key)?);
     (row.kind == TypeKind::Option).then_some(())?;
     let ty = row.elem?;
     let mut values = if let Some(values) = members(p, ty) {
         values
     } else {
-        if slot.owner.is_some() || super::host_supplied(p, key) || p.router == Some(key) {
-            return None;
-        }
         let mut values = Vec::new();
         let mut read = |steps: &[Step]| {
             match steps {
@@ -69,7 +71,7 @@ fn optional(p: &Plan, steps: &[Step], ret: u64) -> Option<Vec<Value>> {
             }
             Some(())
         };
-        read(&decode(&p.code_at(slot.init))?.0)?;
+        read(&decode(&p.code_at(p.slot(key).init))?.0)?;
         for action in p
             .actions
             .iter()
@@ -156,7 +158,7 @@ pub(super) fn projected(p: &Plan, b: &BindingsRow, steps: &[Step], ret: u64) -> 
                 let subject = region.subject;
                 let rows = if let Some(slot) = crate::direct(&p.code_at(subject), Opcode::LoadSlot)
                 {
-                    let ty = p.type_(p.slots.get(slot as usize)?.ty);
+                    let ty = p.type_(root_type(p, exact_plan::SlotsId(slot as u32))?);
                     (ty.kind == TypeKind::List).then_some(())?;
                     field(p, ty.elem?, index)?
                 } else {
@@ -197,7 +199,7 @@ fn animation(p: &Plan, b: &BindingsRow, steps: &[Step]) -> Option<Vec<Value>> {
     parts.is_empty().then_some(())?;
     let mut choices = Vec::new();
     if let [(_, LoadSlot, slot)] = expr {
-        choices = members(p, p.slots.get(*slot as usize)?.ty)?;
+        choices = members(p, root_type(p, exact_plan::SlotsId(*slot as u32))?)?;
     } else {
         super::branch::<0>(p, b, expr, *join, &mut choices, &mut Default::default(), 0)?;
     }

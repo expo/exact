@@ -432,3 +432,32 @@ component App:
         .prepare(&p, &b, true, None, DYNAMIC.style_column)
         .is_some());
 }
+
+#[test]
+fn enum_members_do_not_make_late_component_state_available_at_boot() {
+    let p = contract::compile(
+        r#"enum Angle = "10deg" | "20deg"
+enum Duration = "100ms" | "200ms"
+component App:
+  view:
+    Card()
+component Card():
+  state angle: Angle? = some("10deg")
+  state duration: Duration = "100ms"
+  view:
+    view rotate=angle animation-duration=duration
+"#,
+    )
+    .unwrap();
+    assert!(p.slots.iter().all(|slot| slot.late));
+    for style in [
+        exact_schema::StyleId::Animation,
+        exact_schema::StyleId::Rotate,
+    ] {
+        let b = p.bindings.iter().find(|b| b.is_style(style)).unwrap();
+        assert!(
+            binding_closed_values(&p, &b, |_| Some(())).is_none(),
+            "{style:?}"
+        );
+    }
+}
