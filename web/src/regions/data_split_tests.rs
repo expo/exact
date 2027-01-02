@@ -84,6 +84,35 @@ fn field_retries_survive_only_in_the_shared_runtime_of_a_moved_view() {
     }
 }
 
+#[test]
+fn only_a_field_that_can_open_filled_keeps_its_opening_value() {
+    for (value, filled) in [
+        ("name", false),
+        ("seen", true),
+        ("copy", true),
+        ("searchParam(top(nav), \"q\")", true),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state name = ""
+  state seen = "" persist
+  derive copy = seen
+  action edit(value: string):
+    name = value
+    seen = value
+  view:
+    column:
+      input value={value} input=edit aria-label="Name"
+      text seen
+"#
+        ))
+        .unwrap();
+        assert_eq!(opens_filled(&Plan::new(&compiled)), filled, "{value}");
+    }
+}
+
 fn publish(app: &str, cold: ColdEntries, work: PublicationWork) -> (Envelope, tempfile::TempDir) {
     publish_at(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(app),

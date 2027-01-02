@@ -1068,11 +1068,13 @@ component App:
           image site alt=""
           text site
         link "Copy" href=site.toString() testId="copy"
+        link "Under" href=("/" + site.toString()) testId="under"
+        link "Edit" href=("/" + encodeURIComponent(site) + "/edit") testId="edit"
       text top(nav).url testId="address"
 `, null, async (page, mode, html) => {
   const warnings = [];
   page.on('console', message => message.type() === 'warning' && warnings.push(message.text()));
-  const sites = ['javascript:alert(1)', '/.//other.example/a', '/fine'];
+  const sites = ['javascript:alert(1)', '/.//other.example/a', '/fine', 'bad\n', ''];
   await page.route('https://site.example/**', route => route.fulfill({status: 404}));
   await page.route('https://site.example/', route => route.fulfill({contentType: 'text/html', body: html}));
   await page.route('https://site.example/sites', route => route.fulfill({json: sites}));
@@ -1080,9 +1082,28 @@ component App:
   await page.getByText('/fine', {exact: true}).waitFor();
   expect(await rows(page)).toEqual(sites);
   const read = (tag, name) => page.locator(tag).evaluateAll((nodes, name) => nodes.map(n => n.getAttribute(name)), name);
-  for (const link of ['row', 'copy']) expect(await read(`[data-testid="${link}"]`, 'href')).toEqual([null, null, '/fine']);
-  expect(await read('img', 'src')).toEqual(['', ...sites.slice(1)]);
+  for (const link of ['row', 'copy']) expect(await read(`[data-testid="${link}"]`, 'href')).toEqual([null, null, '/fine', null, '']);
+  expect(await read('[data-testid="under"]', 'href')).toEqual(['/javascript%3Aalert%281%29', null, null, null, '/']);
+  expect((await read('[data-testid="edit"]', 'href')).at(-1)).toBe(null);
+  expect(await read('link[rel=canonical]', 'href')).toEqual([]);
+  expect(await read('img', 'src')).toEqual(['', '/.//other.example/a', '/fine', '', '']);
   expect(warnings.some(text => text.startsWith('Unset canonical'))).toBe(mode === 'development');
+});
+
+published('an error beside the address of a canonical link still cancels the turn', 'canonical-error', `component App:
+  state n = 1
+  action more:
+    n = n + 1
+  view:
+    column:
+      head canonical=\`/count/\${n.toFixed(1)}\`
+      button "More" press=more
+      text \`\${n}\` testId="n"
+`, '/', async page => {
+  await page.evaluate(() => { Number.prototype.toFixed = () => { throw Error('broken'); }; });
+  await press(page, 'More');
+  expect(await page.getByTestId('n').textContent()).toBe('1');
+  expect(await page.locator('link[rel=canonical]').getAttribute('href')).toBe('/count/1.0');
 });
 
 published('a press before its module arrives keeps a stored field', 'early-stored', `routes nav:

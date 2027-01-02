@@ -20,7 +20,7 @@ use crate::projection::props::artwork::{pressed, Pressed};
 use crate::route_loading::{holding, PANES};
 use crate::{census::Census, plan::Plan, resource, view_texts};
 use exact_kernel_style::PropId;
-use exact_plan::RoutesRow;
+use exact_plan::{BindingKind, Opcode, RoutesRow};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -810,6 +810,21 @@ fn select_parts<'a>(
 
 /// Splits every document whose activation was emitted in module form. A route whose
 /// documents emitted different activations keeps them inline, bound to their own script.
+/// Whether a field can open with a value that the document lacks.
+fn opens_filled(plan: &Plan) -> bool {
+    let fills = |kind, id| {
+        kind == BindingKind::Prop && [PropId::Value as u16, PropId::Checked as u16].contains(&id)
+    };
+    (plan.bindings.iter().filter(|b| fills(b.kind, b.id)))
+        .flat_map(|b| crate::active::access(plan, b.expr, Opcode::LoadSlot))
+        .any(|id| {
+            let slot = &plan.slots[id as usize];
+            slot.persist
+                || plan.router.is_some_and(|router| router.0 == id)
+                || !exact_plan::bytecode::is_literal(plan, plan.code(slot.init))
+        })
+}
+
 pub(crate) fn split(
     plan: &Plan,
     documents: &[(String, String)],
@@ -1063,9 +1078,7 @@ pub(crate) fn split(
         drawings,
         checkbox,
         controls,
-        plan.slots.iter().any(|slot| {
-            slot.persist || !exact_plan::bytecode::is_literal(plan, plan.code(slot.init))
-        }),
+        opens_filled(plan),
         media,
         &groups,
         cooperative,

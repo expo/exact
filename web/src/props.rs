@@ -410,7 +410,7 @@ pub(crate) use crate::events::dataset;
 #[path = "data_names.rs"]
 mod data_names;
 #[path = "href_guard.rs"]
-mod href_guard;
+pub(crate) mod href_guard;
 pub(crate) use data_names::{data_name, ACTIVE_SITE_WORD};
 
 #[path = "paint_parts.rs"]

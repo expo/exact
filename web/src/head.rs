@@ -148,8 +148,10 @@ pub(crate) fn expression(
                 plan.facts.development,
                 "console.warn('Unset canonical',String(e.reason??e));",
             );
-            let caught = pick(plan.facts.development, "(e)");
-            format!("(()=>{{try{{return {url}}}catch{caught}{{{report}return ''}}}})()")
+            let trap = crate::projection::props::href_guard::trap(true);
+            format!(
+                "(()=>{{try{{return {url}}}catch(e){{if({trap})throw e;{report}return null}}}})()"
+            )
         })
     }
 }

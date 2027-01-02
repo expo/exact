@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const UNKNOWN: &str = "\u{1}";
 // Stands for one encoded segment. Any parameter of a route takes it, and no literal does.
 const SEGMENT: &str = "\u{2}";
-// Stands for text that holds no delimiter of an address, such as a number.
+// Stands for text that holds no delimiter of an address and can be empty.
 const PLAIN: &str = "\u{3}";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -37,15 +37,12 @@ pub(crate) fn dot_text(plan: &Plan, code: exact_plan::Code) -> bool {
 
 fn admitted(address: &str) -> bool {
     use crate::sanitize::{admit_url_scheme, UrlSink};
-    // `toString()` of a string can hold a scheme, which only the start of an address names.
+    // `/` before an empty text and another `/` name a host.
     !address.contains(UNKNOWN)
-        && !address.starts_with(PLAIN)
-        && admit_url_scheme(
-            &address.replace(SEGMENT, "a").replace(PLAIN, "a"),
-            UrlSink::Href,
-            &[],
-        )
-        .is_ok()
+        && ["a", ""].iter().all(|text| {
+            let address = address.replace(SEGMENT, "a").replace(PLAIN, text);
+            admit_url_scheme(&address, UrlSink::Href, &[]).is_ok()
+        })
 }
 
 fn matched(plan: &Plan, address: &str) -> bool {
@@ -264,7 +261,8 @@ fn fragment_sources(
             O::Call => match F::from_wire(id as u8)? {
                 F::EncodeURIComponent => Some(FragmentSources::text(PLAIN, false)),
                 F::EncodeRouteSegment => Some(FragmentSources::text(SEGMENT, false)),
-                F::ToString if ask == Ask::Refused => Some(FragmentSources::text(PLAIN, false)),
+                // The compiler leaves out the `toString()` of a text.
+                F::ToString if ask == Ask::Refused => Some(FragmentSources::text("0", false)),
                 F::SearchParam | F::Fragment | F::T => Some(FragmentSources::text(UNKNOWN, true)),
                 _ => missing.then(|| FragmentSources::text(UNKNOWN, true)),
             },

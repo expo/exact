@@ -40,17 +40,20 @@ pub(crate) fn guard(
             clear.push_str(",'data-exact-local':null");
         }
     }
-    // Mirror Trap::refused, and clear an address that the browser's check refuses, as it can come
-    // from a person. Other traps still cancel the turn.
-    let address = refused_link(plan, code);
+    let trap = trap(refused_link(plan, code));
+    format!("...(()=>{{try{{return {{{attrs}}}}}catch(e){{if({trap})throw e;{report}return {{{clear}}}}}}})()")
+}
+
+/// Whether the error `e` still cancels the turn. The others mirror `Trap::refused`. With `address`,
+/// they include an address that the browser's check refuses, as it can come from a person.
+pub(crate) fn trap(address: bool) -> String {
     let names = pick(address, "|Unsafe href$|href needs ");
     let known = format!(
         "/^(PathParameter:|StringTooLong$|ValueToo(Large|Deep)$|RangeCount$|IterationLimit${names})/.test(e.message)"
     );
-    let trap = if address {
+    if address {
         format!("!(e.reason||{known})")
     } else {
         format!("!{known}")
-    };
-    format!("...(()=>{{try{{return {{{attrs}}}}}catch(e){{if({trap})throw e;{report}return {{{clear}}}}}}})()")
+    }
 }

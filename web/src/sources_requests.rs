@@ -92,11 +92,15 @@ fn makes_dots(plan: &Plan, f: &exact_plan::FetchesRow) -> bool {
 pub(crate) fn unmoved(plan: &Plan, f: &exact_plan::FetchesRow) -> String {
     crate::resource::optional(makes_dots(plan, f), || {
         let path = plan.str(f.url).split('?').next().unwrap_or_default();
-        match path.split('/').filter(|s| matches!(*s, "." | "..")).count() {
-            0 => r".replace(/^[^?]*\/[.]{1,2}([/?#].*|$)/,'//')".into(),
+        let path = path.to_ascii_lowercase();
+        // Arguments are encoded, so only the source itself can write a dot as `%2e`.
+        let dot = choose(path.contains("%2e"), "(?:[.]|%2[eE])", "[.]");
+        let dots = |s: &&str| matches!(s.replace("%2e", ".").as_str(), "." | "..");
+        match path.split('/').filter(dots).count() {
+            0 => format!(r".replace(/^[^?]*\/{dot}{{1,2}}([/?#].*|$)/,'//')"),
             // The segments that the source itself declares stay.
             own => format!(
-                r".replace(/^([^?]*?\/[.]{{1,2}}(?=[/?]|$)){{{}}}.*/,'//')",
+                r".replace(/^([^?]*?\/{dot}{{1,2}}(?=[/?]|$)){{{}}}.*/,'//')",
                 own + 1
             ),
         }

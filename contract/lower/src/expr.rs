@@ -1100,7 +1100,10 @@ fn compile_call(
         // The plan's check of the call reads this row.
         l.ty_id(&Ty::from_roster(f.returns()))?;
     }
-    asm.call(f);
+    // Text is its own `toString()`.
+    if f != Stdlib::ToString || !given.first().is_some_and(Ty::is_string) {
+        asm.call(f);
+    }
     while *locals > base {
         *locals -= 1;
         asm.drop_local();
