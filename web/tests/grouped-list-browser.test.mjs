@@ -28,6 +28,8 @@ beforeAll(async () => {
       const route = product && url.pathname === '/detail' ? 'detail' : '';
       const name = product ?? url.pathname.slice(1);
       if (!reports?.[name] || reports[name].status !== 0) return new Response('', { status: 404 });
+      // A development page names a script of its own when its documents share a large one.
+      if (url.pathname.endsWith('.js')) return new Response(Bun.file(join(temp, name, url.pathname)));
       const headers = { 'Content-Type': 'text/html' };
       if (url.searchParams.has('cold')) headers['Content-Security-Policy'] = "script-src 'none'";
       return new Response(Bun.file(join(temp, name, route, 'index.html')), { headers });
@@ -1279,7 +1281,7 @@ test('a count keeps its digits beside a cut title and is read once with it', asy
   };
   const long = 'Notes about the garden and all that grows in it';
   const published = {
-    names: [`${long} 128`, 'Tasks', 'Drafts 0', 'Own', 'Guide', 'Mail 3'],
+    names: [`${long} 128`, 'Tasks', 'Drafts 0', 'Own', 'Guide', 'Mail 3', 'Archive'],
     rows: [[true, 1, ['128', true]], [false, 1, null]],
   };
   const size = (tab, width) => tab.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -1294,12 +1296,40 @@ test('a count keeps its digits beside a cut title and is read once with it', asy
       await page.evaluate("document.querySelector('button').click()");
       await fixtureReady(page, name, `document.querySelector('[data-testid="tasks"]').textContent==='Tasks1'`);
       expect(await read(page)).toEqual({
-        names: [long, 'Tasks 1', 'Drafts 0', 'Own', 'Guide', 'Mail 3'],
+        names: [long, 'Tasks 1', 'Drafts 0', 'Own', 'Guide', 'Mail 3', 'Archive'],
         rows: [[true, 1, null], [false, 1, ['1', true]]],
       });
     });
   } finally {
     await Promise.all([size(page, 1000), size(cold, 1000)]);
+  }
+});
+
+test('a growing value is cut in the room beside a title of its own width, or stands below it', async () => {
+  // For each row: whether the title is as wide as its words, whether the value reaches the end of
+  // the line, whether its text is cut, and whether it is below the title.
+  const read = () => cold.evaluate(`[...document.querySelectorAll('[data-testid]')].map(row=>{
+    const [title,value]=row.firstElementChild.children, line=title.parentElement.getBoundingClientRect();
+    const words=document.createRange(); words.selectNodeContents(title);
+    const t=title.getBoundingClientRect(), v=value.getBoundingClientRect();
+    return [Math.abs(t.width-words.getBoundingClientRect().width)<1,Math.abs(v.right-line.right)<1,
+      value.scrollWidth>value.clientWidth,v.top>=t.bottom-1];
+  })`);
+  const beside = [true, true, true, false];
+  const size = width => cold.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+  try {
+    for (const development of modes) {
+      await navigate(cold, `growing-values-${development}`, true);
+      for (const [width, font, below] of [[900, 16, 3], [390, 16, 2], [320, 16, 1], [390, 32, 1]]) {
+        await size(width);
+        await cold.evaluate(`document.documentElement.style.fontSize='${font}px'`);
+        const rows = await read();
+        expect(rows.slice(0, below)).toEqual(Array(below).fill(beside));
+        expect(rows.slice(below).map(row => row.slice(1))).toEqual(Array(3 - below).fill([true, true, true]));
+      }
+    }
+  } finally {
+    await size(1000);
   }
 });
 
@@ -1377,7 +1407,7 @@ test('a row that is a link underlines nothing, shows its focus and takes a press
       const inside=3+parseFloat(style.outlineOffset)<=0;
       return [link.dataset.testid,before,style.textDecorationLine,style.outlineStyle!=='none',inside];
     })`);
-    expect(links.map(([id]) => id)).toEqual(['notes', 'tasks', 'badge', 'own', 'guide', 'swiped']);
+    expect(links.map(([id]) => id)).toEqual(['notes', 'tasks', 'badge', 'own', 'guide', 'swiped', 'led']);
     for (const [id, before, focused, ring, inside] of links) {
       const line = id === 'own' || id === 'guide' ? 'underline' : 'none';
       expect([before, focused, ring], id).toEqual([line, line, true]);

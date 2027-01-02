@@ -72,6 +72,7 @@ pub(crate) struct PublicationWork {
     pub(crate) route_binding_visits: std::cell::Cell<usize>,
     pub(crate) url_subject_visits: std::cell::Cell<usize>,
     pub(crate) viewport_analyses: std::cell::Cell<usize>,
+    pub(crate) decoded_locks: std::cell::Cell<usize>,
     pub(crate) input_body_decodes: std::cell::Cell<usize>,
     pub(crate) input_verdicts: std::cell::Cell<usize>,
     /// The nodes, action bodies and records read for what the pages share.
@@ -105,8 +106,9 @@ pub(crate) struct PublicationWork {
     /// Seed: disable ActivationCache to verify byte-identical cached vs uncached parity.
     pub(crate) disable_activation_cache: bool,
     pub(crate) available_threads: Option<usize>,
-    /// Choose the workers as for a plan over `LARGE_PLAN` nodes.
+    /// Apply the worker and memory limits of a plan over `LARGE_PLAN` nodes.
     pub(crate) large_plan: bool,
+    pub(crate) preparation: std::cell::RefCell<Vec<&'static str>>,
     pub(crate) projection_threads:
         std::cell::RefCell<std::collections::HashSet<std::thread::ThreadId>>,
     /// Seed: the data split admits a read whose request reads only local state.
