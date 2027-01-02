@@ -1,5 +1,7 @@
 //! A session shares a decoded image among the nodes that currently name it.
 mod near;
+#[cfg(feature = "signed-live")]
+mod release;
 pub(super) use near::WINDOWS;
 
 use super::*;
@@ -151,6 +153,12 @@ impl Opening {
         row.source.as_str().into()
     }
 
+    /// The device pixels of a box with these sides.
+    pub(super) fn device(&self, (width, height): (f32, f32)) -> (i32, i32) {
+        let side = |n: f32| (n * self.scale.max(1) as f32).ceil() as i32;
+        (side(width), side(height))
+    }
+
     pub(super) fn prepare(images: api::Images, plan: &exact_plan::Plan, scale: i32) -> Self {
         use exact_core_plan::{direct, literal_value};
         use exact_plan::{BindingKind, BindingsRow, Opcode, StrId};
@@ -272,6 +280,14 @@ pub(super) fn stand_in<'a>(scene: &'a exact_scene::Snapshot, row: &ImageNodeRow)
 
 impl Cache {
     pub fn new(inputs: impl Into<Opening>, events: Sender<Action>) -> Self {
+        Self::with_codec(inputs, events, Default::default())
+    }
+
+    pub fn with_codec(
+        inputs: impl Into<Opening>,
+        events: Sender<Action>,
+        codec: heif::Codec,
+    ) -> Self {
         Self {
             #[cfg(feature = "commands")]
             imports: Default::default(),
@@ -289,19 +305,7 @@ impl Cache {
             soon: Vec::new(),
             next: 0,
             refused: 0,
-            codec: Default::default(),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn with_codec(
-        inputs: impl Into<Opening>,
-        events: Sender<Action>,
-        codec: heif::Codec,
-    ) -> Self {
-        Self {
             codec,
-            ..Self::new(inputs, events)
         }
     }
 
@@ -730,8 +734,7 @@ impl Cache {
             return;
         };
         let source = self.opening.source(row);
-        let device = |n: f32| (n * self.opening.scale.max(1) as f32).ceil() as i32;
-        let size = (device(item.node.width), device(item.node.height));
+        let size = self.opening.device((item.node.width, item.node.height));
         // The desktop shows an icon of the app at sizes of its own.
         let fit = if self.enlarged.contains(&row.node) || source.starts_with(ICON) {
             NONE
@@ -1370,7 +1373,12 @@ impl Photo {
     }
 }
 
-#[cfg(any(feature = "wayland-desktop", feature = "tray", feature = "videos"))]
+#[cfg(any(
+    feature = "wayland-desktop",
+    feature = "tray",
+    feature = "videos",
+    all(test, feature = "signed-live")
+))]
 impl Photo {
     /// The whole picture in squares with these sides. The page's own paint takes
     /// the pixels of a photograph, so this one needs a photograph of `icons`.
