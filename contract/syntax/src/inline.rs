@@ -19,7 +19,7 @@ use crate::parser::SyntaxError;
 use crate::scope::local_ids;
 use crate::Nodes;
 use ascribe::{ascribe_input, ascribe_use_args, untyped_leaf};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use use_node::Provided;
 
@@ -356,14 +356,35 @@ pub fn expand_checked_selective(
     unexpanded: &BTreeSet<String>,
     repeats: bool,
 ) -> (Expanded, Vec<SyntaxError>) {
+    expand_for_checks(file, capture_callers, unexpanded, repeats, Root::App)
+}
+
+/// Expand `file` as in the `checked` expansion, but with the calls apart that it now names
+/// ([`keep_calls_apart`]). What stays equal is held by both views.
+pub fn expand_apart(
+    file: &File,
+    capture_callers: bool,
+    checked: &Expanded,
+) -> (Expanded, Vec<SyntaxError>) {
+    let root = Root::Apart(&checked.root.view);
+    expand_for_checks(file, capture_callers, &checked.unexpanded, true, root)
+}
+
+fn expand_for_checks(
+    file: &File,
+    capture_callers: bool,
+    unexpanded: &BTreeSet<String>,
+    repeats: bool,
+    root: Root<'_>,
+) -> (Expanded, Vec<SyntaxError>) {
     let compiled = (!unexpanded.is_empty()).then_some(unexpanded);
     let places = Places::checked(repeats);
     let checked = |bodies| (capture_callers, Expansion::Checked { bodies, places });
-    let (mut expanded, mut errors) = expand_with_sites(file, checked(true), compiled);
+    let (mut expanded, mut errors) = expand_from(file, checked(true), compiled, root);
     // The shown bodies can pass a limit that the page itself keeps.
     let limit = |e: &SyntaxError| e.id.starts_with("syntax-inline-");
     if compiled.is_some() && !expanded.certain && errors.iter().any(limit) {
-        (expanded, errors) = expand_with_sites(file, checked(false), compiled);
+        (expanded, errors) = expand_from(file, checked(false), compiled, root);
     }
     expanded.unexpanded = unexpanded.clone();
     (expanded, errors)
@@ -439,10 +460,19 @@ fn expand_with_sites(
     flags: (bool, Expansion),
     compiled: Option<&BTreeSet<String>>,
 ) -> (Expanded, Vec<SyntaxError>) {
+    expand_from(file, flags, compiled, Root::App)
+}
+
+fn expand_from(
+    file: &File,
+    flags: (bool, Expansion),
+    compiled: Option<&BTreeSet<String>>,
+    root: Root<'_>,
+) -> (Expanded, Vec<SyntaxError>) {
     // Same-component calls first, each in its own component's scope (LLP
     // 1089 D7): lifting then substitutes caller and callee alike.
     let (called, mut called_errors) = calls::expand_file(file);
-    let (expanded, mut errors) = owned::expand_prepared(&called, flags, compiled, None, Root::App);
+    let (expanded, mut errors) = owned::expand_prepared(&called, flags, compiled, None, root);
     called_errors.append(&mut errors);
     (expanded, called_errors)
 }
@@ -453,6 +483,8 @@ enum Root<'a> {
     App,
     /// The checked view beside which this selection is built.
     Selection(&'a [Node]),
+    /// The checked view, of which this expansion tells more calls apart.
+    Apart(&'a [Node]),
     /// The body of a shared component, in a page with this router.
     Body(Option<&'a str>),
 }
@@ -581,9 +613,11 @@ fn expand_once<'a>(
         file,
         view: &renamed,
         checked: match root_kind {
-            Root::Selection(view) => Some(view),
+            Root::Selection(view) | Root::Apart(view) => Some(view),
             _ => None,
         },
+        selects: matches!(root_kind, Root::Selection(_)),
+        taken: matches!(root_kind, Root::Apart(_)).then(HashSet::new),
         certain: false,
         string_inputs: BTreeMap::new(),
         clock_readers: std::cell::OnceCell::new(),
@@ -592,7 +626,7 @@ fn expand_once<'a>(
         app_root,
         hidden_router: match root_kind {
             Root::Body(router) => router.filter(|name| source.declares(name)),
-            Root::App | Root::Selection(_) => None,
+            Root::App | Root::Selection(_) | Root::Apart(_) => None,
         },
         component_index,
         resolved_derives_cache: HashMap::new(),
@@ -804,9 +838,14 @@ struct Ctx<'a> {
     file: &'a File,
     /// The view that this expands.
     view: &'a [Node],
-    /// In a selection, the checked siblings starting at the next output position. A call can
+    /// In a selection and in an expansion with calls apart, the checked siblings starting at the next output position. A call can
     /// take a different number of positions, so this is only a candidate for reuse.
     checked: Option<&'a [Node]>,
+    /// Whether this is a [`Selection`].
+    selects: bool,
+    /// The lists of the checked view that an expansion with calls apart holds. A finding can count
+    /// the places that hold one list, so two lists here never become one.
+    taken: Option<HashSet<*const Node>>,
     /// See [`Expanded::certain`].
     certain: bool,
     /// First-declared component index by name for O(1) lookups during inlining.
@@ -1259,7 +1298,7 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         // The nodes of a call or a fill put in place have gone through here on their own.
         if let (Some(view), [node]) = (checked, &mut out[before..]) {
             if is_site || matches!(node, Node::Use { .. }) {
-                vnext::reuse_lists(node, view.get(before..));
+                vnext::reuse_lists(node, view.get(before..), &mut ctx.taken);
             }
         }
     }

@@ -536,6 +536,8 @@ struct Rewritten<'c, 'a> {
     /// What a view expanded later needs too.
     chrome: bool,
     a11y: bool,
+    /// Whether the view differs from what an expansion gives.
+    changed: bool,
 }
 
 enum Held<'c, 'a> {
@@ -559,6 +561,13 @@ impl<'a> Held<'_, 'a> {
         }
     }
 
+    /// Free the nodes, if this compile alone reads them.
+    fn forget_view(&mut self) {
+        if let Some(own) = self.own() {
+            own.expanded.root.view = Default::default();
+        }
+    }
+
     /// The program, if this compile alone reads its view.
     fn own(&mut self) -> Option<&mut Checked<'a>> {
         match self.input() {
@@ -578,7 +587,8 @@ fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<
     let a11y = crate::a11y_merge::needs_pass(view());
     let mut fallbacks = Vec::new();
     let mut held = Held::Program(program);
-    if carries || chrome || a11y {
+    let changed = carries || chrome || a11y;
+    if changed {
         let _phase = progress::phase("rewrite", || []);
         if held.own().is_none() {
             let checked = held.checked();
@@ -606,6 +616,7 @@ fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<
         fallbacks,
         chrome,
         a11y,
+        changed,
     })
 }
 
@@ -637,6 +648,7 @@ fn lower_expanded<'a>(
         fallbacks: carried_fallbacks,
         chrome,
         a11y,
+        changed,
     } = &mut *program;
     let (needs_chrome, needs_a11y) = (*chrome, *a11y);
     let checked = held.checked();
@@ -932,10 +944,12 @@ fn lower_expanded<'a>(
     let mut shared = full_ex.shared_calls().clone();
     // If lowering refuses the page, the caller compiles it with these calls apart.
     if result.is_ok() && !found.standing(&shared).is_empty() {
-        if let Some(own) = held.own() {
-            own.expanded.root.view = Default::default();
+        // The view with these calls apart holds the lists of this one, unless they were changed.
+        if *changed {
+            held.forget_view();
         }
         (found, shared) = reading.apart(held.checked(), found, shared);
+        held.forget_view();
     }
     cx.unnamed_calls = found.calls;
     if let Some(cap) = capture_out {

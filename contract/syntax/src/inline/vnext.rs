@@ -11,7 +11,7 @@ use crate::normalize_vnext::sizing;
 use crate::scope::local_ids;
 use crate::Nodes;
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// An app root has no call site. A shared body temporarily expanded as a
 /// root still receives its inputs from its callers.
@@ -283,7 +283,7 @@ pub(super) fn inline_element(
             inline_children(children, 0, subst, ctx)
         });
         let mut arm = panel_arm(tag, then, span);
-        reuse_lists(&mut arm[0], ctx.checked);
+        reuse_lists(&mut arm[0], ctx.checked, &mut ctx.taken);
         ctx.checked = outer;
         arm
     } else {
@@ -430,12 +430,21 @@ fn push_element(
 
 /// Let `node` hold the lists of its equal in the checked view, which `checked` starts with. A list
 /// that still differs keeps all lists above it apart, so this is done for each kind of node.
-pub(super) fn reuse_lists(node: &mut Node, checked: Option<&[Node]>) {
+/// With `taken`, a list of the checked view is held for one list here.
+pub(super) fn reuse_lists(
+    node: &mut Node,
+    checked: Option<&[Node]>,
+    taken: &mut Option<HashSet<*const Node>>,
+) {
     let Some(old) = checked.and_then(<[Node]>::first) else {
         return;
     };
-    let reuse = |list: &mut Nodes, old: &Nodes| {
-        if same_children(list, old) {
+    let mut reuse = |list: &mut Nodes, old: &Nodes| {
+        // A later place of a draw has the list of the first one already.
+        if list.as_ptr() != old.as_ptr()
+            && same_children(list, old)
+            && (taken.as_mut()).is_none_or(|taken| taken.insert(old.as_ptr()))
+        {
             list.clone_from(old);
         }
     };
@@ -646,7 +655,7 @@ pub(super) fn inline_compiled_use(
         }
         // Finish the arguments here. A later mutable walk of the root would detach the
         // child lists that the selection and the checked view share.
-        if ctx.checked.is_some() {
+        if ctx.selects {
             super::ascribe::ascribe_args(ctx.file, c, &mut args);
         }
     }

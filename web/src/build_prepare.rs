@@ -151,7 +151,7 @@ pub(crate) fn prepare_for(
     census.development = options.development;
     let mut local = None;
     let mut local_map = None;
-    let mut original = None;
+    let mut original = census.omitted.take();
     let mut kept = 0;
     let (source, installed, layout_warnings) = if let Some((source, installed)) = checked {
         (source, installed, Vec::new())

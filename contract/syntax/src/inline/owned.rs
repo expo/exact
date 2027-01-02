@@ -572,7 +572,7 @@ impl Ctx<'_> {
         // Only a component that draws its fill at several places multiplies it. The checks read
         // each place. The arm of a fill owns state alone, because a request or a timer has one
         // row at the root.
-        let mounts = self.checked.is_some() && !rows && self.draws_again(name);
+        let mounts = self.selects && !rows && self.draws_again(name);
         let (mut state, mut work) = (false, false);
         let here = self.fill.as_deref().filter(|fill| !fill.unknown);
         let mut pending = vec![(children, self.popover_child, Some(here))];
