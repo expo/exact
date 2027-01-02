@@ -65,6 +65,7 @@ struct IosRevision {
 
 #[derive(Clone, Debug, Default)]
 struct ActiveState {
+    release: bool,
     policies: runs::Policies,
     translation: Option<Box<(String, String)>>,
     revision: String,
@@ -221,6 +222,7 @@ impl DevServer {
             changed: Condvar::new(),
             reloaded: Mutex::default(),
             active: Mutex::new(Arc::new(ActiveState {
+                release,
                 revision: format!("{run_id}-0"),
                 ..ActiveState::default()
             })),
@@ -484,6 +486,7 @@ impl DevServer {
             };
         }
         let mut next = ActiveState {
+            release: self.release,
             policies: policies.clone(),
             translation,
             retained: active.retained.clone(),
@@ -1132,8 +1135,7 @@ fn respond(
             *policy = exact_static_web::preview_policy(policy, editors);
         }
     }
-    let page = page::script(&state.revision, state.since, policy.as_deref());
-    let page = (&page, policy.as_deref());
+    let page = (&*state, policy.as_deref());
     match resolved {
         Resolved::Redirect { status, location } => {
             if location.bytes().any(|b| b < 0x20 || b == 0x7f) {

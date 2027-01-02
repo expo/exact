@@ -432,17 +432,23 @@ value you have not changed in the page, which lets an edited initial value
 show. A mutation that is waiting for its reply finishes first, for up to five
 seconds.
 
-Tasks, CSS animations, media and frames start again, and so does what a module
-drew itself. Nothing is stored for this: a reload by hand starts the app as it
-does without an edit.
+With [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes),
+you can edit a story in its own tab or inside the gallery. On loopback or
+HTTPS, a compatible save keeps the field focused and the same text selected,
+even if you selected it backwards. Keep the frame in the same place with
+the same address and sandbox. A change to `web_previews` reloads the page.
+
+Other frames, tasks, CSS animations and media start again, and so does what
+a module drew itself. A reload by hand starts the app as it does without an edit.
 
 The page reloads, and the terminal says why, after
 
 - a change to a grant that a module of the page uses, a source module that
   the page did not have, a `fetch` origin in `app.json` or the use of
   WebAssembly
-- a change to the Content Security Policy, and after any edit of a page that
-  has one in development, such as a page with stateless packages
+- a change to the Content Security Policy or a save whose scripts the browser
+  cannot verify. Outside a gallery, pages with a policy in development still
+  reload, including pages with stateless packages
 - a change to a script in the document's head, or a page that starts from a
   module script
 - a failed build and its repair, and `r` in the terminal
@@ -929,19 +935,18 @@ if page == "scores":
     text `Score ${score}`
 ```
 
-The page reloads after a change to a view it has loaded, or to anything in the
-first script, such as state, an action, the navigation around the views, a view
-too small for a file of its own or one in the `else` of a test for a route. To
-give that view a file, name its route in an `if` or `elif`. The page also reloads
-if the edited view is the first to use something that the first script must bring,
-such as the first text field of the app.
+An edit of a loaded view or the shared script [starts the saved build in the
+open page](#edits-that-keep-the-open-page). The shared script holds state,
+actions, navigation and views too small for their own files. It also holds a
+view in the `else` of a test for a route. To give that view a file, name its
+route in an `if` or `elif`.
 
 Elements are numbered through the whole app. In development each view has spare
 numbers for new elements. Edits before, inside and after `if showKeys` use the
 same numbers reserved for Help. This also works when a screen in an `outlet`
 reads the flag through `inject`. A child route keeps its own spare numbers.
 If a view outgrows its space, the views after it get new numbers and a page
-that has loaded one of them reloads once. An app whose views were too small
+that has loaded one of them starts the saved build. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.
 
 The browser can keep a private copy of a public script at

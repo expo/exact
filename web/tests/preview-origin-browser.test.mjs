@@ -711,8 +711,13 @@ for (const [description, host, proxied] of [
     expect(await child.evaluate(() => location.origin)).toBe(`http://${host}:${proxy?.port ?? frames}`);
     const editors = localEditors(main, directLan ? lanHosts : []);
     expect(await read(/editor origins: (.+)\n/)).toBe(editors);
-    expect(await header(`http://${host}:${frames}/story`))
-      .toBe(normal.replace("frame-ancestors 'self'", 'frame-ancestors ' + editors));
+    const preview = await header(`http://${host}:${frames}/story`);
+    const nonce = /'nonce-[A-Za-z0-9+/]{22}=='/;
+    expect(normal).toMatch(nonce);
+    expect(preview).toMatch(nonce);
+    expect(preview.match(nonce)[0]).not.toBe(normal.match(nonce)[0]);
+    expect(preview.replace(nonce, '')).toBe(normal.replace(nonce, '')
+      .replace("frame-ancestors 'self'", 'frame-ancestors ' + editors));
   } finally {
     await browser?.close();
     proxy?.stop(true);

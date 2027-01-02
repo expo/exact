@@ -1,9 +1,8 @@
-// Takes a save into the open page of `exact dev` (LLP 1243.001 D7). The new build starts in a new
-// body of the same document, as on a page load, and its first turn takes over the state of the last
-// one. This script stands at the end of the head, before any script of the body, so that it can end
-// what those scripts start.
+// Takes a save into the open page of `exact dev` (LLP 1243.001 D7). The first turn of the
+// new build takes over the state of the last one. This script stands at the end of the head,
+// before any script of the body, so that it can end what those scripts start.
 (()=>{
-  const {dataset}=document.currentScript,root=document.documentElement;
+  const {dataset,nonce}=document.currentScript,root=document.documentElement;
   let [revision,since]=dataset.exactDev.split(' ');
   const policy=/*policy*/;
   const ask=(what,query,init)=>fetch('/__exact_dev/'+what+'?'+query,{cache:'no-store',...init});
@@ -15,6 +14,7 @@
   let running=[];
   function exactDevBegin(end,more){
     const stack=(Error().stack??'').split('\n').filter(line=>!line.includes('exactDev')).join('\n'),row={end,...more};
+    if(gallery&&stack.includes(location.origin+'/exact-preview.'))return row;
     row.by=/\/(exact-app-modules\/[\w-]+|exact-modules\.\w+|exact-pkg\/(?:local\/)?[\w-]+(?:\/[0-9a-f]{12,})?|assets\/app\.\w+)/.exec(stack)?.[1]??'';
     if(stack.includes(location.origin+'/'))running.push(row);
     return row;
@@ -24,12 +24,15 @@
     ||target===window.visualViewport||target===window.navigation||target===document.fonts
     ||target===screen.orientation||target===navigator.serviceWorker||target===navigator.connection
     ||target instanceof MediaQueryList;
+  const gallery=/*gallery*/;
   const events=EventTarget.prototype,{addEventListener:hear,removeEventListener:unhear}=events;
   const capture=options=>!!(typeof options==='object'?options?.capture:options);
   events.addEventListener=function exactDevHear(type,listener,options){
     const target=this??window;
     if(listener&&lasting(target))
       exactDevBegin(()=>unhear.call(target,type,listener,options),{target,type,listener,capture:capture(options)});
+    else if(gallery&&listener&&target instanceof Element)
+      gallery.listen(target,()=>unhear.call(target,type,listener,options));
     return hear.call(target,type,listener,options);
   };
   events.removeEventListener=function(type,listener,options){
@@ -74,11 +77,11 @@
   const runs=script=>!script.type||/^(module|(text|application)\/(java|ecma)script)$/.test(script.type);
   const scripts=list=>list.filter(([node])=>node.nodeName==='SCRIPT'&&(runs(node)||node.type==='importmap')).map(([,html])=>html).join('\n');
   // The published head replaces the last one. What a script added or a person's choice set stays.
-  function takeHead(next){
+  function takeHead(next,list){
     const old=new Map();
     for(const [node,html]of head)if(!isTitle(node))old.set(html,[...old.get(html)??[],node]);
     let after=null;
-    const kept=rows(next.head).filter(([node])=>!isTitle(node)).map(([node,html])=>{
+    const kept=list.filter(([node])=>!isTitle(node)).map(([node,html])=>{
       const live=old.get(html)?.shift()??document.importNode(node,true);
       if(!live.parentNode||after&&live.compareDocumentPosition(after)&4)after?after.after(live):document.head.prepend(live);
       after=live;
@@ -164,6 +167,9 @@
     requestAnimationFrame(()=>{scroll();requestAnimationFrame(scroll);});
   }
 
+  const csp=list=>list.filter(([node])=>node.httpEquiv?.toLowerCase()==='content-security-policy').map(([,html])=>html).join('\n');
+  // A save may change the inline scripts, but never the other sources or directives.
+  const rule=header=>header?.replace(/^script-src [^;]+/,sources=>sources.replace(/ '(?:sha256|nonce)-[\w+\/=]+'/g,''));
   const pause=ms=>new Promise(done=>later(done,ms));
   const needs=source=>/const exactNeeds=("(?:[^"\\]|\\.)*")/.exec(source)?.[1];
   const isError=body=>body.hasAttribute('data-exact-error');
@@ -176,18 +182,19 @@
     const reply=await fetch(location.href,{cache:'no-store'});
     const next=new DOMParser().parseFromString(await reply.text(),'text/html');
     if(isError(next.body))return 'failed';
-    if(!reply.ok)return 'refused';
+    if(!reply.ok||reply.redirected)return 'refused';
     const own=next.querySelector('script[data-exact-dev]');
     const [then,from]=own?.dataset.exactDev.split(' ')??[];
     const run=name=>name.slice(0,name.lastIndexOf('-')),count=name=>+name.slice(name.lastIndexOf('-')+1);
     if(!then||run(then)!==run(revision)||count(revision)<+from)return 'asked';
-    const rule=JSON.parse(/const policy=(.*);/.exec(own.text)[1]);
-    if(rule!==policy)return 'policy';
-    if(policy!==null)return 'inline';
-    const list=rows(next.head);
-    if(scripts(list)!==scripts(head))return 'head';
+    const header=reply.headers.get('Content-Security-Policy'),list=rows(next.head);
+    if(rule(header)!==rule(policy)||csp(list)!==csp(head))return 'policy';
+    if(policy!==null&&(!gallery||!nonce))return 'inline';
     const queue=[...next.body.querySelectorAll('script')].filter(runs);
     if(queue.some(script=>script.type==='module'))return 'module';
+    const regions=await gallery?.check(header,head,list,queue);
+    if(gallery&&!regions)return 'integrity';
+    if(scripts(list)!==scripts(head))return 'head';
     const load=async path=>{
       const file=await fetch(path);
       if(!file.ok)throw Error('Could not load '+path);
@@ -204,6 +211,12 @@
       opening.push(JSON.parse(own));
       code.forEach((text,i)=>{code[i]=text.replace('const regionContinuation='+runtime,()=>'const regionContinuation='+own);});
     }
+    if(gallery&&!runtime&&(regions.after?.size||opening.length))return 'integrity';
+    if(gallery&&runtime){
+      try{
+        if(!await gallery.preload(regions,'/'+JSON.parse(runtime),then,paths))return 'integrity';
+      }catch{return 'integrity';}
+    }
     const files=await Promise.all(opening.map(async path=>{await import('/'+path);return load('/'+path);}));
     const published=[...code,...files].join('\n'),want=needs(published);
     if(!want)return 'apart';
@@ -212,16 +225,18 @@
     // No frame is drawn between here and the end of the new build's first turn.
     const held=page.hold(),seen=look(old);
     const finish=endAll(by=>/^(exact-app-modules|exact-pkg|assets)\//.test(by)&&!published.includes(by));
-    page.leave();
+    page.leave(gallery?.previewRows(old));
     finish();
-    takeHead(next);
-    const body=document.adoptNode(next.body);
+    takeHead(next,list);
+    const body=gallery?old:document.adoptNode(next.body);
+    if(gallery)gallery.reopen(body,next.body,queue,held);
+    else old.replaceWith(body);
     body.exactHeld=held;
-    old.replaceWith(body);
     queue.forEach((script,i)=>{
       if(!script.isConnected)return;
       const copy=document.createElement('script');
       for(const {name,value}of script.attributes)if(name!=='src'&&name!=='integrity')copy.setAttribute(name,value);
+      if(gallery)copy.nonce=nonce;
       copy.text=code[i];
       script.replaceWith(copy);
     });
@@ -238,6 +253,8 @@
     const reply=page&&await ask('views',revision);
     const next=reply?.ok&&await reply.json();
     if(!next||Object.keys(next.paths).some(name=>name in page.loads&&next.paths[name]!==page.paths[name]))return false;
+    // New modules of a gallery need the integrity entries in the saved page.
+    if(gallery&&Object.keys(next.paths).some(name=>name!=='$sites'&&next.paths[name]!==page.paths[name]))return false;
     page.take(next.paths);
     revision=next.revision;
     return true;

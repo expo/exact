@@ -104,6 +104,133 @@ for (const engine of engines) test(`${engine} keeps the count through an edit of
     await stays();
   }), 60_000);
 
+const gallery = {
+  'app.json': JSON.stringify({
+    app: {name: 'Gallery', id: 'test.gallery.preview'}, modules: ['app-sources'],
+    web_previews: {paths: 'https://frames.invalid'}, web_routes: {client_shell: true},
+  }),
+  'app.contract': `routes nav:
+  gallery "/" Gallery
+  story "/story" Story
+
+component App:
+  view:
+    main:
+      outlet
+
+component Gallery:
+  view:
+    iframe src="/story" title="Preview" sandbox="allow-scripts allow-same-origin" width=360 height=240
+
+component Story:
+  state n = 0
+  action add:
+    n = n + 1
+  state draft = ""
+  resource label = title() as shape string else empty()
+  view:
+    column:
+      text "Before"
+      text label
+      button \`Count \${n}\` press=add testId="count"
+      input bind=draft testId="draft" aria-label="Draft"
+`,
+  'app.ts': counter['app.ts'],
+};
+
+// The browser must still enforce the document's script policy after the new build starts.
+async function refusesInline(input) {
+  assert.equal(await input.evaluate(() => new Promise(resolve => {
+    document.addEventListener('securitypolicyviolation', event => resolve(event.blockedURI), {once: true});
+    const script = document.createElement('script');
+    script.text = 'window.unpublished = true';
+    document.head.append(script);
+    if (window.unpublished) resolve('ran');
+    script.remove();
+  })), 'inline');
+}
+
+for (const engine of engines) for (const framed of [false, true]) {
+  const where = framed ? 'in the preview frame' : 'on the editor origin';
+  test(`${engine} keeps a gallery story open ${where}`, () => {
+    const files = {...gallery};
+    if (framed) files['app.contract'] = files['app.contract']
+      .replace('  state draft', '  action change(value: string):\n    draft = value\n  state draft')
+      .replace('bind=draft', 'value=draft input=change');
+    return dev(engine, files, async ({page, save, stays, log}) => {
+      const story = framed ? page.frameLocator('iframe') : page;
+      const input = story.getByTestId('draft');
+      await story.getByText('One').waitFor();
+      const began = await input.evaluate(() => performance.timeOrigin);
+      if (framed) {
+        assert.notEqual(await input.evaluate(() => location.origin), new URL(page.url()).origin);
+        assert.equal(await page.locator('iframe').getAttribute('sandbox'), 'allow-scripts allow-same-origin');
+      }
+      await story.getByText('Count 0').click();
+      await story.getByText('Count 1').waitFor();
+      await input.fill('unsaved');
+      await input.evaluate(node => node.setSelectionRange(1, 4, 'backward'));
+      for (const [file, from, to] of [['app.ts', 'One', 'Two'], ['app.contract', 'Before', 'After']]) {
+        save(file, [from, to]);
+        await story.getByText(to, {exact: true}).waitFor();
+        await stays();
+        assert.deepEqual(await input.evaluate(node => [
+          performance.timeOrigin, node === document.activeElement, node.value,
+          node.selectionStart, node.selectionEnd, node.selectionDirection,
+        ]), [began, true, 'unsaved', 1, 4, 'backward'], log());
+        assert.equal(await story.getByTestId('count').textContent(), 'Count 1');
+        await refusesInline(input);
+      }
+      await page.keyboard.type('X');
+      assert.equal(await input.inputValue(), 'uXved');
+    }, {path: framed ? '/' : '/story'});
+  }, 60_000);
+}
+
+test('a different preview origin reloads the gallery with the new policy', () =>
+  dev('chromium', gallery, async ({page, save, seen, log, text}) => {
+    await text('One');
+    const loaded = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
+    save('app.json', ['frames.invalid', 'stories.invalid']);
+    await loaded;
+    await text('One');
+    assert.equal(seen.loads, 2);
+    assert.match(log(), /an open page reloads, because its security policy changed/);
+  }, {path: '/story'}), 60_000);
+
+// Change only the update response. The subsequent navigation gets the original publication.
+for (const engine of engines) for (const framed of [false, true]) {
+  const where = framed ? 'in the frame' : 'on the editor origin';
+  test(`${engine} refuses unpublished gallery scripts ${where}`, () =>
+    dev(engine, gallery, async ({page, save, log}) => {
+      const story = framed ? page.frameLocator('iframe') : page;
+      const input = story.getByTestId('draft');
+      const text = value => story.getByText(value, {exact: true}).waitFor();
+      await text('One');
+      const origin = await input.evaluate(() => location.origin);
+      const script = 'sessionStorage.setItem("unpublished","ran")';
+      for (const [path, edit, file, from, to] of [
+        ['/story', body => body.replace('</body>', `<script>${script}</script></body>`), 'app.ts', 'One', 'Two'],
+        ['/story', body => swap(body, '{"imports":', '{ "imports":'), 'app.contract', 'Before', 'Middle'],
+        ['/regions/*.js', body => body + '\n' + script, 'app.contract', 'Middle', 'After'],
+      ]) {
+        const before = await input.evaluate(() => performance.timeOrigin);
+        await page.route(origin + path, async route => {
+          const response = await route.fetch();
+          const headers = {...response.headers(), 'cache-control': 'no-store'};
+          delete headers.etag;
+          await route.fulfill({response, headers, body: edit(await response.text())});
+        }, {times: 1});
+        const reload = page.waitForRequest(origin + '/__exact_dev/reload?integrity');
+        save(file, [from, to]);
+        await reload;
+        await text(to);
+        assert.notEqual(await input.evaluate(() => performance.timeOrigin), before, log());
+        assert.equal(await input.evaluate(() => sessionStorage.getItem('unpublished')), null);
+      }
+    }, {path: framed ? '/' : '/story'}), 60_000);
+}
+
 const desk = `component App:
   state items = ["a", "b", "c"]
   state shown = true

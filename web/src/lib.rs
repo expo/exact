@@ -616,8 +616,7 @@ fn prepare_inner(
     }
     page_scroll::admit(&plan, census, standalone, snapshot.is_some());
     scroll_clip::admit(&plan, census);
-    let preview_head =
-        previews.document_head(&census.frame_sizing, options.development, &mut assets);
+    let preview_head = previews.document_head(census, manifest, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_sides = census.sides;
     grouped::admit(&plan, map, app, census, &grouped_pointer);
