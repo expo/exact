@@ -1087,7 +1087,7 @@ fn grouped_leading_symbol_can_switch_between_two_roles() {
             false,
         ),
         (r#"(on ? "symbol:star" : "symbol:check")"#, false, false),
-        (r#"(on ? "symbol:sf/star" : "symbol:star")"#, false, false),
+        (r#"(on ? "symbol:sf/star" : "symbol:star")"#, true, true),
         (
             r#"(on ? "symbol:chevron-right" : "symbol:star")"#,
             false,
@@ -1140,6 +1140,102 @@ fn grouped_leading_symbol_can_switch_between_two_roles() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn grouped_row_of_a_symbol_choice_is_laid_out_as_a_literal_one() {
+    let value = r#"text "Favorites" testId="a"
+          text "3" testId="b""#;
+    let stack = r#"column:
+            text "Favorites" testId="a"
+            text "Three saved" testId="b""#;
+    let pair = r#"dl:
+            dt:
+              text "Favorites" testId="a"
+            dd:
+              text "3" testId="b""#;
+    let button = r#"button press=toggle testId="a":
+            text "Favorites"
+          text "3" testId="b""#;
+    for parts in [value, stack, pair, button] {
+        for font in [17., 53.] {
+            let frames = |source: &str| {
+                let plan = compile(&format!(
+                    r#"component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    list listStyle="inset-grouped" height=600:
+      section:
+        row testId="row":
+          image {source} alt="" testId="lead"
+          {parts}
+"#
+                ));
+                let mut sample = sample_at(402., 874.);
+                sample.font = font;
+                let mut engine = uikit(&plan, host(sample.viewport()));
+                engine.open("/").unwrap();
+                let mut scene = Snapshot::default();
+                sync_snapshot(&mut engine, &mut scene);
+                ["row", "lead", "a", "b"].map(|id| node_frame(&mut engine, &scene, id))
+            };
+            let literal = frames(r#""symbol:star""#);
+            for source in [
+                r#"(on ? "symbol:star" : "symbol:star-fill")"#,
+                r#"(on ? "symbol:sf/star" : "symbol:sf/star.fill")"#,
+            ] {
+                assert_eq!(frames(source), literal, "{source} font={font}\n{parts}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_symbol_choice_makes_no_action_and_adds_no_disclosure() {
+    use exact_core_plan::BindingKey;
+
+    let marks = |source: &str| {
+        let plan = compile(&format!(
+            r#"component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    list listStyle="inset-grouped":
+      section:
+        button press=toggle:
+          image {source} alt=""
+          text "Favorites"
+        link href="/a":
+          image {source} alt=""
+          text "Favorites"
+        link href="/b":
+          image {source} alt=""
+          dl:
+            dt:
+              text "Favorites"
+            dd:
+              text "3"
+"#
+        ));
+        let images = plan
+            .nodes
+            .iter()
+            .filter(|n| n.node_type == exact_schema::NodeType::Image as u8)
+            .count();
+        let action = plan
+            .bindings
+            .iter()
+            .any(|b| b.direct_text(&plan) == Some("-exact-grouped-action-color"));
+        (images, action)
+    };
+    assert_eq!(marks(r#""symbol:star""#), (5, true));
+    assert_eq!(
+        marks(r#"(on ? "symbol:star" : "symbol:star-fill")"#),
+        (3, false)
+    );
 }
 
 #[test]
