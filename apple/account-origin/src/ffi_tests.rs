@@ -306,13 +306,13 @@ fn a_start_time_in_the_opening_account_view() {
     }
 }
 
-#[cfg(feature = "account-modules")]
+#[cfg(feature = "account-module-streams")]
 fn take(host: &mut support::Host) -> Vec<exact_apple_session::app_modules::Notice> {
     let mount = host.origin.mount();
     crate::modules::Modules::take(&mut host.origin, mount, &[])
 }
 
-#[cfg(feature = "account-modules")]
+#[cfg(feature = "account-module-streams")]
 #[test]
 fn call_events_follow_the_committed_login() {
     use crate::modules::{Modules, Operation};

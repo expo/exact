@@ -14,8 +14,10 @@ struct Request {
     /// A press made this call.
     gesture: bool,
     shape: exact_js_value::Shape,
+    #[cfg(feature = "account-module-streams")]
     sequence: u64,
     /// Zero for a one-shot call. A latest-value stream needs only one slot.
+    #[cfg(feature = "account-module-streams")]
     capacity: usize,
     start: Option<(String, Vec<u8>)>,
 }
@@ -107,7 +109,9 @@ impl Providers {
                     device,
                     gesture,
                     shape,
+                    #[cfg(feature = "account-module-streams")]
                     sequence: 0,
+                    #[cfg(feature = "account-module-streams")]
                     capacity: if row.live {
                         let schema: serde_json::Value =
                             serde_json::from_str(plan.str(row.substitute)).unwrap_or_default();
@@ -133,6 +137,7 @@ impl Providers {
 
 pub(crate) enum Operation<'a> {
     Live,
+    #[cfg(feature = "account-module-streams")]
     Sample(&'a [u8]),
     Reply(bool, &'a [u8]),
     #[cfg(not(exact_host_appkit))]
@@ -190,7 +195,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                 if door.contended() {
                     return true;
                 }
+                #[cfg(feature = "account-module-streams")]
                 let stream = request.capacity != 0;
+                #[cfg(not(feature = "account-module-streams"))]
+                let stream = false;
                 notices.push(Notice::Start {
                     id,
                     stamp: AccountEngine::info(request.cap.engine()),
@@ -200,10 +208,14 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                     target: target.clone(),
                     args: args.clone(),
                 });
+                #[cfg(feature = "account-module-streams")]
                 if stream {
                     notices.push(Notice::Pull(id));
                 }
-            } else if request.sequence != 0 {
+                return false;
+            }
+            #[cfg(feature = "account-module-streams")]
+            if request.sequence != 0 {
                 // Swift waits after each sample. Keep the pull here until the door has room.
                 if door.pending_module_samples(&request.cap) >= request.capacity {
                     return true;
@@ -231,6 +243,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
             Operation::Live => {
                 // A running stream checks only local admission here. Sample checks
                 // the committed login under lease and queues the event if busy.
+                #[cfg(feature = "account-module-streams")]
                 if request.capacity != 0 && request.start.is_none() {
                     return door.module_admitted(&request.cap);
                 }
@@ -248,6 +261,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                 self.wake();
                 return false;
             }
+            #[cfg(feature = "account-module-streams")]
             Operation::Sample(body) => {
                 if door.pending_module_samples(&request.cap) >= request.capacity {
                     return false;

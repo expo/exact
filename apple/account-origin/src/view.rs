@@ -325,6 +325,13 @@ pub(crate) mod modules {
         v.provider(ticket).is_some_and(|m| m.perform(ticket, Operation::Retire))
     });
 
+    #[cfg(not(feature = "account-module-streams"))]
+    entry!(exact_origin_modules_publish(_v, _ticket: u64, _bytes: *const u8, _len: usize, take: &mut bool) -> bool {
+        *take = false;
+        false
+    });
+
+    #[cfg(feature = "account-module-streams")]
     entry!(exact_origin_modules_publish(v, ticket: u64, bytes: *const u8, len: usize, take: &mut bool) -> bool {
         *take = !bytes.is_null() && v.provider(ticket).is_some_and(|m| m.perform(ticket, Operation::Sample(slice::from_raw_parts(bytes, len))));
         *take

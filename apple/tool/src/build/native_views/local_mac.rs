@@ -1,5 +1,5 @@
 //! Mac launch handlers for Finder files and widget links (LLP 1115.002, LLP 1126.001 WP16).
-use super::{check_macos, local, messages, Packages, Path, Plan, WidgetFiles};
+use super::{check_macos, local, messages, Packages, Path, Plan, Pulls, WidgetFiles};
 use serde_json::Value;
 use std::fs;
 
@@ -56,8 +56,9 @@ fn widget_package(
 impl Packages {
     /// The account door and script iterators both pace the Swift provider.
     pub fn select_mac_streams(&mut self, archive: &mut crate::build::CoreArchivePlan) {
-        archive.script_streams = self.pull_streams && archive.ibex_carrier;
+        archive.script_streams = self.pulls == Pulls::Script && archive.ibex_carrier;
         self.use_stream_pulls(archive.script_streams, archive.piece == "account-origin");
+        archive.account_module_streams = self.pulls == Pulls::Account;
     }
 
     pub(super) fn select_mac_handlers(

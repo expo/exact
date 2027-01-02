@@ -84,7 +84,3 @@ extension AppDelegate {
   }
   app.callStartup = nil
 }
-
-@MainActor func pumpAccountModules(_ view: SessionView?) {
-  view?.pumpAppModules()
-}

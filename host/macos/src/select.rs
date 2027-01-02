@@ -400,6 +400,7 @@ selection_flags! {
         app_secrets: false,
         app_modules: false from app_modules,
         script_streams: false,
+        account_module_streams: false,
         module_emissions: false from exact_core_plan::host_facts::foreground_events(plan),
         mac_view_commands: false,
         lossless_changes: true from exact_core_plan::lossless_changes(plan),

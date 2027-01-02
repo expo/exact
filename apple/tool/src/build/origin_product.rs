@@ -208,7 +208,7 @@ pub(super) fn target_directory(
     if plan.app_modules {
         directory.as_mut_os_string().push("-app-modules");
     }
-    if plan.script_streams {
+    if plan.script_streams || plan.account_module_streams {
         directory.as_mut_os_string().push("-streams");
     }
     if plan.app_socket {
@@ -302,6 +302,9 @@ pub fn build_target_origin_archive_with_options(
     super::streams::archive(&plan.event_streams, &mut args, &mut flags);
     if account && plan.app_modules {
         args.extend(strings(&["--features", "account-modules"]));
+        if plan.account_module_streams {
+            args.extend(strings(&["--features", "account-module-streams"]));
+        }
     }
     if account && !plan.data_actor.is_empty() {
         account_actor(&plan.data_actor, plan.app_socket, &mut args);

@@ -846,6 +846,7 @@ pub struct CoreArchivePlan {
     pub event_streams: String,
     pub app_modules: bool,
     pub script_streams: bool,
+    pub account_module_streams: bool,
     pub module_emissions: bool,
     pub mac_view_commands: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
