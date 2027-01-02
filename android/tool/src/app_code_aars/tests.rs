@@ -1365,3 +1365,32 @@ fn kotlin_merge_receives_the_release_shrinker() {
         .contains(r#"R8_JAR="$r8_jar""#));
     assert!(!build.contains("$app_code_work/kotlin/proguard"));
 }
+
+#[test]
+fn root_manifest_or_libraries_justify_a_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let bytes = serde_json::to_vec(&KotlinAarsReceipt {
+        author_cleartext: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let dex = Default::default();
+    let read = || parse_receipt(Some(&bytes), Some(app), &dex);
+    assert!(read().unwrap_err().contains("P9"));
+    for (name, text) in [
+        ("AndroidManifest.xml", "<manifest/>"),
+        (
+            "app.json",
+            r#"{"code":{"kotlin":{"dependencies":["dev.test:a:1"]}}}"#,
+        ),
+    ] {
+        let file = app.join(name);
+        fs::write(&file, text).unwrap();
+        assert!(read().unwrap().is_some());
+        for check in [crate::check_contract_app, crate::check_plain_app] {
+            assert!(check(app).unwrap_err().contains(name));
+        }
+        fs::remove_file(file).unwrap();
+    }
+}

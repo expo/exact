@@ -328,23 +328,21 @@ app_code_meta_vars="has_app_code:has_app_code needs_ts:app_code_ts sends_http:ap
 for pair in $app_code_meta_vars; do
     eval "${pair#*:}=0"
 done
-if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
-    app_code_pack=0
-    if [ -n "$export_kit" ] && [ "$profile" != host-dev ]; then
-        app_code_pack=1
-    elif [ "$installed" = 1 ] && [ ! -f "$root/app-library/sdk/Cargo.toml" ]; then
-        app_code_pack=1
-    fi
-    host_tool exact-android-tool app-code-info \
-        "$app_dir" "$stage/assets/app.plan" "$has_collection" "$app_code_pack" > "$stage/app-code.meta"
-    while IFS='=' read -r meta_k meta_v; do
-        for pair in $app_code_meta_vars; do
-            [ "${pair%%:*}" = "$meta_k" ] || continue
-            eval "${pair#*:}=\$meta_v"
-            break
-        done
-    done < "$stage/app-code.meta"
+app_code_pack=0
+if [ -n "$export_kit" ]; then
+    app_code_pack=1
+elif [ "$installed" = 1 ] && [ ! -f "$root/app-library/sdk/Cargo.toml" ]; then
+    app_code_pack=1
 fi
+host_tool exact-android-tool app-code-info \
+    "$app_dir" "$stage/assets/app.plan" "$has_collection" "$app_code_pack" > "$stage/app-code.meta"
+while IFS='=' read -r meta_k meta_v; do
+    for pair in $app_code_meta_vars; do
+        [ "${pair%%:*}" = "$meta_k" ] || continue
+        eval "${pair#*:}=\$meta_v"
+        break
+    done
+done < "$stage/app-code.meta"
 
 dex_kotlin_stdlib="$kotlin_stdlib"
 if [ "$app_code_kotlin" = 1 ] && [ -n "${EXACT_KOTLIN_HOME:-}" ] && [ -f "$EXACT_KOTLIN_HOME/lib/kotlin-stdlib.jar" ]; then
@@ -362,7 +360,7 @@ set -- "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
 # With all plain HTTP permitted, the bytecode has nothing to add.
 if [ "$allow_cleartext" = 0 ] && [ -s "$stage/assets/app.ibc" ]; then set -- "$@" "$stage/assets/app.ibc"; fi
 if [ "${app_code_kotlin:-0}" = 0 ] && [ -f "$app_dir/app.json" ]; then
-    set -- "$@" --dependencies "$kotlin_work" "$profile"
+    set -- "$@" --dependencies "$kotlin_work" "$app_code_work/kotlin" "$profile"
 fi
 if [ "$offline" = 1 ]; then set -- "$@" --offline; fi
 if [ "$allow_cleartext" = 1 ]; then set -- "$@" --allow-cleartext; fi

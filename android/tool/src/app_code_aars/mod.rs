@@ -50,7 +50,9 @@ pub(crate) fn check_inputs(app: &Path, pack: bool) -> Result<()> {
     if path.is_file() {
         let config = crate::hybrid_verify::app_config(app)?;
         let package = crate::hybrid_verify::hybrid_package(&config)?;
-        let api = crate::minimum_sdk(&config, false)?;
+        let draws = crate::world_table::parse_worlds_value(&config)?.is_some()
+            || !crate::world_table::surfaces::declared(&config)?.is_empty();
+        let api = crate::minimum_sdk(&config, draws)?;
         let placeholders = exact_library_build::kotlin_manifest_placeholders(app)?;
         merge_manifests_with_author(
             &crate::hybrid_verify::hybrid_manifest(api, crate::TARGET_SDK),

@@ -3,6 +3,18 @@
 use super::*;
 use crate::ops::{dev, linux, platform_arms, release, windows};
 
+fn android_uses_pack(request: &Request) -> bool {
+    request.args.get("host-pack").is_some_and(Option::is_some)
+        || request.flags.get("export-host-pack") == Some(&true)
+        || (cfg!(windows) && request.verb == "build")
+        || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some_and(|root| {
+            let root = std::path::PathBuf::from(root);
+            !root.join("app-library/sdk/Cargo.toml").is_file()
+                && !exact_toolchain::manifest(&root)
+                    .is_ok_and(|core| core.parts.contains_key("android-builder"))
+        })
+}
+
 pub(super) fn check_report(
     request: &Request,
     target: &str,
@@ -145,7 +157,7 @@ pub(super) fn check_report(
                         coll.map.compiled_app_root(),
                         coll.plan.plan(),
                         true,
-                        false,
+                        android_uses_pack(request),
                     )
                     .and_then(|()| contract::check_android_collection(&coll.plan))
                     .map_err(Into::into),
@@ -788,22 +800,11 @@ pub(super) fn check_report(
                     .admitted_manifest()
                     .is_some_and(|(m, _)| m.json.pointer("/code/kotlin").is_some())
             {
-                let installed_missing_sdk =
-                    std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some_and(|root| {
-                        let root = std::path::PathBuf::from(root);
-                        !root.join("app-library/sdk/Cargo.toml").is_file()
-                            && !exact_toolchain::manifest(&root)
-                                .is_ok_and(|core| core.parts.contains_key("android-builder"))
-                    });
-                let has_pack = pack
-                    || request.flags.get("export-host-pack") == Some(&true)
-                    || (has_app_code && installed_missing_sdk)
-                    || cfg!(windows);
                 if let Err(message) = exact_android_tool::app_code::check_android(
                     app_dir,
                     &plan,
                     map.collection_source().is_some(),
-                    has_pack,
+                    android_uses_pack(request),
                 ) {
                     let key = if message.contains("AndroidManifest.xml") {
                         "AndroidManifest.xml".into()

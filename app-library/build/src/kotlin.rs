@@ -517,7 +517,11 @@ pub fn android_dependency_inputs(app: &Path) -> Result<Vec<PathBuf>, String> {
     let cfg = kotlin_maven::load_kotlin_config(app, "aarch64-linux-android")?;
     let mut inputs = cfg.local_jars;
     if !cfg.dependencies.is_empty() {
-        inputs.push(app.join(kotlin_maven::LOCK_FILE));
+        inputs.push(
+            app.canonicalize()
+                .map_err(|e| e.to_string())?
+                .join(kotlin_maven::LOCK_FILE),
+        );
     }
     Ok(inputs)
 }
@@ -526,6 +530,7 @@ pub fn android_dependency_inputs(app: &Path) -> Result<Vec<PathBuf>, String> {
 /// directory so no app JAR from an earlier plan can reach the shrinker.
 pub fn stage_android_dependencies(
     app: &Path,
+    stage: &Path,
     work: &Path,
     jar: &Path,
     release: bool,
@@ -536,7 +541,8 @@ pub fn stage_android_dependencies(
         return Ok(());
     }
     let deps = kotlin_maven::resolve_dependencies(app, work, jar, &cfg, target, release)?;
-    write_android_dependencies(&work.join("kotlin-deps.json"), &deps.artifacts)
+    fs::create_dir_all(stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+    write_android_dependencies(&stage.join("kotlin-deps.json"), &deps.artifacts)
 }
 
 struct PreparedJvmInputs {

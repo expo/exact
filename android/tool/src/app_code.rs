@@ -181,6 +181,7 @@ pub struct Info {
 pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Result<Info> {
     let langs = detect_all_for(app, Host::Android)?;
     if langs.is_empty() {
+        crate::app_code_aars::check_inputs(app, has_pack)?;
         return Ok(Info {
             has_app_code: false,
             is_kotlin: false,
@@ -601,6 +602,7 @@ mod tests {
         );
         fs::write(&file, "<manifest/>").unwrap();
         check_android(app, &p, false, false).unwrap();
+        assert!(info(app, &p, false, true).is_err());
         let error = check_android(app, &p, false, true).unwrap_err();
         assert!(
             error.contains("AndroidManifest.xml") && error.contains("--host-pack"),

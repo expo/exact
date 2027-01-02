@@ -500,10 +500,11 @@ fn signed_updates_pin_the_merged_manifest_without_compiled_code() {
     let app = staged.app.path();
     std::fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"dev.exact.manifest","name":"Manifest"},"code":{"kotlin":{"libraries":["probe.aar"]}}}"#,
+        r#"{"app":{"id":"dev.exact.manifest","name":"Manifest"},"code":{"kotlin":{"libraries":["probe.aar","second.aar"]}}}"#,
     )
     .unwrap();
     std::fs::write(app.join("probe.aar"), b"library").unwrap();
+    std::fs::write(app.join("second.aar"), b"second").unwrap();
     staged.stage(FACTS).unwrap();
     let json = String::from_utf8(staged.read("delivery.json")).unwrap();
     assert!(json.contains(&format!("{pin}#")));
@@ -515,4 +516,23 @@ fn signed_updates_pin_the_merged_manifest_without_compiled_code() {
         bootstrap["linked_capabilities"].clone()
     };
     assert_ne!(pins(&json), pins(&updated));
+    let config = std::fs::read_to_string(app.join("app.json")).unwrap();
+    std::fs::rename(app.join("probe.aar"), app.join("other.aar")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        config.replace("probe.aar", "other.aar"),
+    )
+    .unwrap();
+    staged.stage(FACTS).unwrap();
+    let renamed = String::from_utf8(staged.read("delivery.json")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        config
+            .replace("libraries", "dependencies")
+            .replace(r#"probe.aar","second.aar"#, "dev.test:a:1"),
+    )
+    .unwrap();
+    let missing = staged.stage(FACTS).unwrap_err();
+    assert!(missing.contains("exact dev android"), "{missing}");
+    assert_ne!(pins(&updated), pins(&renamed));
 }

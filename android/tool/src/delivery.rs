@@ -337,7 +337,16 @@ fn features(
         let mut archives = Sha256::new();
         let inputs = exact_library_build::android_dependency_inputs(app)?;
         if !inputs.is_empty() {
+            let root = io(app.canonicalize(), "locate app directory")?;
             for input in inputs {
+                let relative = input
+                    .strip_prefix(&root)
+                    .map_err(|_| format!("{} is outside the app directory", input.display()))?;
+                if relative == Path::new("kotlin.lock.json") && !input.is_file() {
+                    return Err("Missing kotlin.lock.json. Run `exact dev android` to resolve Android dependencies.".into());
+                }
+                archives.update(relative.to_string_lossy().replace('\\', "/").as_bytes());
+                archives.update([0]);
                 let bytes = io(fs::read(&input), &format!("read {}", input.display()))?;
                 archives.update(Sha256::digest(bytes));
             }
