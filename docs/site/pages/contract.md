@@ -1242,11 +1242,10 @@ component Feed(title: string):
         children
 ```
 
-Give each virtualized list an `estimated-item-height`. For a grouped style, put only `children` inside the list and supply one `for` of `section`s at each call. On the web, every call must give its sections the same labels, as described below. For rows you draw yourself, use `listStyle="none"`. With that style, [fixed views](#long-lists) can go beside `children` in one arm or both.
+Give each virtualized list an `estimated-item-height`. For a grouped style, put only `children` inside the list and supply one `for` of `section`s at each call. For rows you draw yourself, use `listStyle="none"`. With that style, [fixed views](#long-lists) can go beside `children` in one arm or both.
 
 A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. The compiler also copies the list in the following cases.
 
-- On native hosts, a call inside `if`, `match` or `for` supplies grouped sections or swipe actions to a virtualized list.
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
 
@@ -1257,7 +1256,8 @@ A component can also share a grouped list around `children` or with sections of 
 - For sections of its own, use `if` with conditions that read only the component's state. A `match`, a control or another component in a section gives each call a copy.
 - Text, `press`, `href` and `testId` in those sections can read props. Give other attributes literal strings, numbers or booleans. A computed style or `none` gives each call a copy, even on a row of text.
 - For a list around `children`, leave off `compact`, `class`, `role` and `cardInset`.
-- On the web, a list around `children` is copied when a header in it has an `id`, when the call is inside a `for` (also `for e in stack(nav)`) or in another shared component, or when the component draws `children` more than once. A virtualized list is also copied unless the sections of every call have the same labels: all with a `header` or all without, and the same for `footer`, with no condition in a label and no `class` or margin on a section or label.
+- On the web, a list around `children` is copied when a supplied header has an `id`, when the call is inside a `for` (also `for e in stack(nav)`) or another shared component, or when the component draws `children` more than once.
+- On the web, a virtualized list shares only if the sections of every call have the same labels: all or none with a `header`, and all or none with a `footer`. A condition in a label, or a `class` or margin on a label or section, also gives each call a copy.
 - On the web, a list with sections of its own is copied when a header has an `id` or is inside a `for`.
 - A sidebar gets a copy.
 - The first scroller sets the background of a route. In a route with a grouped list, a component with a list, a `scroll` or a box that scrolls gets a copy unless the compiler can tell that every branch puts the same kind of scroller first.

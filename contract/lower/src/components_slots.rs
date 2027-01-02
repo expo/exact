@@ -19,8 +19,6 @@ pub(crate) struct Scrolled<'a> {
     grouped: BTreeSet<&'a str>,
     /// Those whose `children` are the rows of a virtualized list.
     row_windows: BTreeSet<&'a str>,
-    /// Native windows whose supplied sections or swipe rows must stay in the caller's region.
-    regional: BTreeSet<&'a str>,
     /// Those of `grouped` whose supplied sections the web cannot share ([`web_copies`]).
     web_copies: BTreeSet<&'a str>,
     /// Those of `row_windows` whose list has a border.
@@ -83,18 +81,6 @@ impl<'a> Scrolled<'a> {
         }));
         let grouped = around(|_, tag, attrs| grouped_look(tag, attrs).is_some());
         let row_windows = around(|_, tag, attrs| crate::collection::is_virtual_list(tag, attrs));
-        let regional = if native && !row_windows.is_empty() {
-            holding(components, |c| {
-                let name = c.name.as_str();
-                grouped.contains(name) && row_windows.contains(name)
-                    || Node::walk(&c.view).any(|node| {
-                        matches!(node, Node::Use { name, children, .. }
-                            if row_windows.contains(name.as_str()) && children.iter().any(crate::swipe_rows::says))
-                    })
-            })
-        } else {
-            BTreeSet::new()
-        };
         let web_copies = if native || grouped.is_empty() {
             BTreeSet::new()
         } else {
@@ -107,7 +93,6 @@ impl<'a> Scrolled<'a> {
             }),
             grouped,
             row_windows,
-            regional,
             web_copies,
             bordered: around(|_, tag, attrs| {
                 crate::collection::is_virtual_list(tag, attrs)
@@ -179,20 +164,10 @@ impl<'a> Scrolled<'a> {
     /// draws the row the same way. A web window cannot hold the scroll of a swipe, and differently
     /// positioned fills stay inline.
     ///
-    /// `region` says whether an `if`, `match` or `for` holds the call, and `repeated` whether a loop
-    /// or a shared body can mount it more than once.
-    pub(crate) fn reads_children(
-        &self,
-        name: &str,
-        children: &[Node],
-        (region, repeated): (bool, bool),
-    ) -> bool {
-        // Updating the enclosing region can otherwise lose the owner of a window's rows. On the
-        // web the id of a supplied header does not say which mount of the call it is in.
-        if region && self.regional.contains(name)
-            || repeated && !self.native && self.in_sections(name)
-            || self.web_copies.contains(name)
-        {
+    /// `repeated` says whether a loop or a shared body can mount the call more than once.
+    pub(crate) fn reads_children(&self, name: &str, children: &[Node], repeated: bool) -> bool {
+        // The id of a supplied header does not say on the web which mount of the call it is in.
+        if repeated && !self.native && self.in_sections(name) || self.web_copies.contains(name) {
             return true;
         }
         let positioned = |n: &Node| match n {
@@ -204,7 +179,7 @@ impl<'a> Scrolled<'a> {
         }
         let swipe = children.iter().any(crate::swipe_rows::says);
         if self.in_window(name)
-            && (swipe && (!self.native || region)
+            && (swipe && !self.native
                 || !one_loop(children, self.bordered.contains(name), self.file))
             || Node::walk(children).any(windowed)
             || self.repeated.contains(name) && Node::walk(children).any(positioned)

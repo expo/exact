@@ -5,8 +5,8 @@ use crate::components::{
     component_inputs, reads_outer, reads_own_resource, router_read, ContextKey, SiteContexts,
 };
 use crate::components_admit_sites::{
-    attr_is_literal, attrs_of, holding, is_grouped_list, keeps, mostly_repeats, places_scroller,
-    propagate_dimension_props, prune_elements, reads_rows, route_choices, scrollers, Selection,
+    attr_is_literal, attrs_of, holding, keeps, mostly_repeats, places_scroller,
+    propagate_dimension_props, prune_elements, reads_rows, scrollers, RouteChoices, Selection,
     SiteFilter, UseContexts, ID_REFS,
 };
 use crate::components_costs::detail;
@@ -257,7 +257,7 @@ fn use_contexts<'a>(
                 let reads_place = at.dialog && around.reads_dialog(file, name, args, children)
                     || at.header && around.readouts.contains(name.as_str())
                     || at.scroller && scrollers.contains(name.as_str())
-                    || at.route && around.route_choices.contains(name.as_str())
+                    || at.route && around.route_choices.has(name)
                     || at.windowed && around.scrolled.has_window(name)
                     || (at.in_text || at.windowed) && around.pictures.contains(name.as_str());
                 let sized_scroll = strict
@@ -273,10 +273,7 @@ fn use_contexts<'a>(
                     (None, Some("open-guard"))
                 } else if holds_page(children) {
                     (None, Some("page_scroll"))
-                } else if around
-                    .scrolled
-                    .reads_children(name, children, (at.region, at.repeated))
-                {
+                } else if around.scrolled.reads_children(name, children, at.repeated) {
                     (None, Some("scroller_reads_children"))
                 } else if sized_scroll {
                     (None, Some("sized_children_scroll"))
@@ -313,12 +310,7 @@ fn use_contexts<'a>(
             }
             Node::WithStyle { .. } => at.bad |= strict,
             Node::Element { children, .. } if children.is_empty() => continue,
-            Node::Element {
-                tag,
-                attrs,
-                children,
-                ..
-            } => {
+            Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
                 let styled_list =
@@ -360,18 +352,10 @@ fn use_contexts<'a>(
                         || attrs.iter().any(|a| a.name == "class")
                             && crate::class::classed(attrs, &file.styles).iter().any(pin);
                 }
-                at.route |= !around.route_choices.is_empty()
-                    && attrs.iter().any(|a| a.name == "navigationKey")
-                    && Node::walk(children).any(|n| {
-                        is_grouped_list(n)
-                            || matches!(n, Node::Use { name, .. } if around.grouped.contains(name.as_str()))
-                    });
+                at.route |= around.route_choices.read_by(n);
                 at.scroller |= !around.scrollers.is_empty() && places_scroller(n, styles);
             }
-            Node::When { .. } | Node::Each { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
-                at.region = true;
-                at.repeated |= matches!(n, Node::Each { .. });
-            }
+            Node::Each { .. } => at.repeated = true,
             _ => {}
         }
         // This also visits the calls in the children of a call.
@@ -413,8 +397,6 @@ struct Place {
     /// Where an element around it changes how a scroller lowers.
     scroller: bool,
     route: bool,
-    /// Inside an `if`, `match` or `for`.
-    region: bool,
     /// Inside a `for` or a shared body.
     repeated: bool,
 }
@@ -430,9 +412,7 @@ struct Around<'a> {
     mounted: Option<BTreeMap<&'a str, Option<BTreeSet<String>>>>,
     /// Those with a `list` or a `scroll`.
     scrollers: BTreeSet<&'a str>,
-    /// Those whose first scroller depends on the call, where a route has a grouped list.
-    route_choices: BTreeSet<&'a str>,
-    grouped: BTreeSet<&'a str>,
+    route_choices: RouteChoices<'a>,
     /// Those with an `id`.
     ids: BTreeSet<&'a str>,
     /// Whether a paragraph can hold a shared call. The Android source host takes only the runs
@@ -484,8 +464,7 @@ impl<'a> Around<'a> {
             tied: holding(components, |c| {
                 naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
             }),
-            route_choices: route_choices(file),
-            grouped: holding(components, |c| Node::walk(&c.view).any(is_grouped_list)),
+            route_choices: RouteChoices::new(file),
             scrollers,
             scrolled: Scrolled::new(file, web.is_none()),
             readouts: holding(components, crate::components_frames::has_status),

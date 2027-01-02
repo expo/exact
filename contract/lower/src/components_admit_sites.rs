@@ -409,11 +409,6 @@ pub(crate) fn scrollers(components: &[Component]) -> BTreeSet<&str> {
     holding(components, |c| Node::walk(&c.view).any(scrolls))
 }
 
-/// Whether `n` is a `list` with the style that sets the background of its route.
-pub(crate) fn is_grouped_list(n: &Node) -> bool {
-    matches!(n, Node::Element { tag, attrs, .. } if NavPlace::grouped_list(tag, attrs))
-}
-
 /// Whether `n` is a scroller, or a box that an `overflow` of its own or of its class can scroll.
 pub(crate) fn may_scroll<'s>(n: &Node, style: &dyn Fn(&str) -> Option<&'s [Attr]>) -> bool {
     let overflow = |a: &Attr| a.name == "style" || a.name.contains("overflow");
@@ -429,25 +424,51 @@ pub(crate) fn may_scroll<'s>(n: &Node, style: &dyn Fn(&str) -> Option<&'s [Attr]
 /// The components whose first scroller depends on the call. A copy can discard an arm after
 /// substituting the caller's props, so such a call stays inline in a route with a grouped list,
 /// which takes its background from the first scroller.
-pub(crate) fn route_choices(file: &File) -> BTreeSet<&str> {
-    let components = &file.components;
-    if file.routes.is_none()
-        || !components
-            .iter()
-            .any(|c| Node::walk(&c.view).any(is_grouped_list))
-    {
-        return BTreeSet::new();
+#[derive(Default)]
+pub(crate) struct RouteChoices<'a> {
+    names: BTreeSet<&'a str>,
+    /// The components with a grouped list.
+    grouped: BTreeSet<&'a str>,
+}
+
+impl<'a> RouteChoices<'a> {
+    pub(crate) fn new(file: &'a File) -> Self {
+        let components = &file.components;
+        let grouped = holding(components, |c| Node::walk(&c.view).any(is_grouped_list));
+        if file.routes.is_none() || grouped.is_empty() {
+            return Self::default();
+        }
+        let style = |name: &str| {
+            let found = file.styles.iter().find(|s| s.name == name)?;
+            Some(&found.attrs[..])
+        };
+        let scrolling = holding(components, |c| {
+            Node::walk(&c.view).any(|n| may_scroll(n, &style))
+        });
+        let names = holding(components, |c| {
+            scrolling.contains(c.name.as_str()) && !NavPlace::stable_scroller(&c.view)
+        });
+        Self { names, grouped }
     }
-    let style = |name: &str| {
-        let found = file.styles.iter().find(|s| s.name == name)?;
-        Some(&found.attrs[..])
-    };
-    let scrolling = holding(components, |c| {
-        Node::walk(&c.view).any(|n| may_scroll(n, &style))
-    });
-    holding(components, |c| {
-        scrolling.contains(c.name.as_str()) && !NavPlace::stable_scroller(&c.view)
-    })
+
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    /// Whether `n` is a route that can take its background from a grouped list in it.
+    pub(crate) fn read_by(&self, n: &Node) -> bool {
+        let grouped = |n: &Node| match n {
+            Node::Use { name, .. } => self.grouped.contains(name.as_str()),
+            n => is_grouped_list(n),
+        };
+        !self.names.is_empty()
+            && attrs_of(n).any(|a| a.name == "navigationKey")
+            && Node::walk(std::slice::from_ref(n)).any(grouped)
+    }
+}
+
+fn is_grouped_list(n: &Node) -> bool {
+    matches!(n, Node::Element { tag, attrs, .. } if NavPlace::grouped_list(tag, attrs))
 }
 
 /// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, or

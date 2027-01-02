@@ -263,7 +263,7 @@ component Feed:
         "{app}  view:\n    column:\n      if true:\n{}component Feed{feed}",
         nest(body, 4)
     );
-    compare(&guarded, 0, &steps);
+    compare(&guarded, 2, &steps);
 }
 
 /// A feed with sections of its own, called with text, with no text and with a state.
@@ -472,7 +472,7 @@ fn swiped_rows_in_a_loop_or_a_choice_act_as_their_copies() {
     ] {
         let calls = nest(&format!("      Feed({calls}"), 2);
         let guarded = format!("{app}      {guard}\n{calls}component Feed{components}");
-        let last = compare(&guarded, 0, &steps);
+        let last = compare(&guarded, 2, &steps);
         assert!(
             last.iter().any(|line| line.contains("\"2 9 3 \"")),
             "{last:#?}"
