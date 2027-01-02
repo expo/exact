@@ -30,7 +30,16 @@ slideMotion.addEventListener('change',()=>{
     /*}else{*//*}shared*/slideUpdate?.();
   }
 });
-r.addEventListener('click',event=>{
+/*drafts{*/for(const type of ['input','change'])r.addEventListener(type,event=>{
+  if(!slideUpdate)return;
+  const next=nav.next;
+  slideFlush();
+  if(nav.stack.some(([id])=>id<next))return;
+  event.stopImmediatePropagation();
+  const n=event.target;
+  if(n.isConnected&&'model' in n&&typeof controlRepair==='function')controlRepair(n);
+},true);
+/*}else{*//*}drafts*/r.addEventListener('click',event=>{
   if(!slideUpdate)return/*page-fade{*/ slideAnimation?.skipTransition()/*}else{*//*}page-fade*/;
   const source=event.target instanceof Element?event.target:event.target.parentElement;
   slideFlush();

@@ -70,6 +70,10 @@ pub(crate) fn script(plan: &Plan) -> String {
         "page-fade",
         options.page_fade,
     );
+    // An edit can arrive while a reset waits for the browser to capture
+    // the old page. Finish that press before the field copies the text.
+    let drafts = options.page_fade && !plan.request_drafts().is_empty();
+    let capture = select_template(&capture, "drafts", drafts);
     let capture = select_template(&capture, "page-motion", blocks);
     if !blocks {
         return capture;

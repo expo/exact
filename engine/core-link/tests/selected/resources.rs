@@ -754,3 +754,32 @@ component App:
         assert_eq!(links.matches(marker).count(), 1);
     }
 }
+
+#[test]
+fn a_timed_preview_links_draft_reset_only_when_it_feeds_a_request() {
+    let marker = exact_plan::code_links::RESET_INPUTS;
+    for (arg, selected) in [("\"news\"", false), ("preview", true)] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state draft = ""
+  state preview = ""
+  resource result = lookup({arg}) as shape string
+  task debounce when draft != "" key=draft:
+    after(100, show)
+  action show:
+    preview = draft
+  view:
+    column:
+      input bind=draft aria-label="Draft"
+      text preview
+      text result
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let links = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(marker), selected);
+        assert_eq!(exact_core_link::archive_code(&plan).links(marker), selected);
+    }
+}

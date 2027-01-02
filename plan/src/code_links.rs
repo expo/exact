@@ -163,7 +163,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 37] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 38] {
         [
             (&mut self.resource_pages, "+resource-pages"),
             (&mut self.mutation_failures, "+mutation-failures"),

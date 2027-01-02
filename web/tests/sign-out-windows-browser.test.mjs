@@ -380,7 +380,7 @@ component App:
     await heading(page, 'private');
   });
 
-published('an upload in another window goes on after a sign-out', 'windows-upload', `${session}${tabs}
+published('a guarded sibling retires its upload at sign-out', 'windows-upload', `${session}${tabs}
 component App:
   resource session = getSession() as shape Session else empty()
   mutation saved as shape Session
@@ -414,7 +414,7 @@ component App:
   await press(other, 'Sign out');
   for (const window of [page, other]) await heading(window, 'login');
   saved.resolve();
-  expect(await ended).toBe('requestfinished');
+  expect(await ended).toBe('requestfailed');
 });
 
 published('the end of an earlier upload does not end the wait for a later sign-out', 'windows-later', `${session}${pending}
@@ -1046,11 +1046,11 @@ component App:
   expect(await kept()).toBe(0);
 });
 
-// In a queue, the first answer can reset while the next call still waits.
+// Only a write already on its way can race the next read.
 for (const [what, name, queue, then] of [
-  ['the call that signs out', 'windows-kept-race', '', ''],
-  ['a call that waits in a queue', 'windows-kept-queue', ' queue\n    then done', '\n  action done:'],
-]) published(`an answer that races ${what} is not stored`, name, `${session}source leave() -> Session:
+  ['an answer that races the call that signs out is not stored', 'windows-kept-race', '', ''],
+  ['a reset drops the waiting call and the next read can be stored', 'windows-kept-queue', ' queue\n    then done', '\n  action done:'],
+]) published(what, name, `${session}source leave() -> Session:
   method "POST"
   url "https://session.invalid/leave"
 routes nav:
@@ -1086,7 +1086,8 @@ component App:
   }
   await again;
   await page.getByText('Ann', {exact: true}).waitFor();
-  expect(await stored()).toBe(0);
+  expect(sent).toBe(1);
+  expect(await stored()).toBe(queue ? 1 : 0);
   for (const call of calls) call.resolve();
 });
 
@@ -1178,7 +1179,31 @@ component App:
   }, [], {}, engine);
 }
 
-const drafts = await Bun.file(new URL('../../engine/core-engine/tests/shared_settings/drafts.contract', import.meta.url)).text();
+const fixture = name => Bun.file(new URL(
+  `../../engine/core-engine/tests/shared_settings/${name}.contract`, import.meta.url)).text();
+
+async function watchDraft(page, {hold = false, fade = false} = {}) {
+  await page.clock.install({time: new Date('2026-01-01T00:00:00Z')});
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  await page.addInitScript(({hold, fade}) => {
+    if (fade) document.startViewTransition = () => ({
+      types: new Set(), ready: Promise.resolve(), finished: new Promise(() => {}), skipTransition() {},
+    });
+    const fetch = window.fetch;
+    window.sent = [];
+    window.fetch = async (url, options) => {
+      if (!url.startsWith('https://draft.example/')) return fetch(url, options);
+      const path = new URL(url).pathname;
+      sent.push([path, new Headers(options.headers).get('Authorization'), options.body || '']);
+      if (hold && path === '/save' && !window.finish) await new Promise(done => window.finish = done);
+      return Response.json('ok');
+    };
+  }, {hold, fade});
+  await page.reload();
+  return () => page.evaluate(() => sent.splice(0));
+}
+
+const drafts = await fixture('drafts');
 for (const guarded of [false, true]) {
   const source = guarded ? drafts
     .replace('state draft = ""', 'state draft = "" persist')
@@ -1189,26 +1214,12 @@ for (const guarded of [false, true]) {
       `drafts-${guarded}-${sibling}`, source, '/', async page => {
         const other = sibling ? await page.context().newPage() : page;
         if (sibling) await other.goto(page.url());
-        await page.clock.install({time: new Date('2026-01-01T00:00:00Z')});
-        await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
-        await page.addInitScript(() => {
-          const fetch = window.fetch;
-          window.sent = [];
-          window.fetch = async (url, options) => {
-            if (!url.startsWith('https://draft.example/')) return fetch(url, options);
-            const path = new URL(url).pathname;
-            sent.push([path, new Headers(options.headers).get('Authorization'), options.body || '']);
-            if (path === '/save' && !window.finish) await new Promise(done => window.finish = done);
-            return Response.json('ok');
-          };
-        });
-        await page.reload();
+        const requests = await watchDraft(page, {hold: true});
         const field = page.getByLabel('Draft');
         await field.fill('private');
         if (guarded) await page.clock.runFor(100);
         await press(page, 'Enqueue');
         await press(page, 'Enqueue');
-        const requests = () => page.evaluate(() => sent.splice(0));
         expect((await requests()).map(row => row[0])).toEqual(
           guarded ? ['/search/inbox', '/search/private', '/save'] : ['/search/inbox', '/save']);
         await press(other, 'Switch');
@@ -1226,3 +1237,35 @@ for (const guarded of [false, true]) {
       });
   }
 }
+
+published('a tab that keeps its visit ends its autosave even without reads', 'draft-visit',
+  await fixture('auto'), '/', async page => {
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    const requests = await watchDraft(page);
+    const field = page.getByLabel('Draft');
+    await field.fill('private');
+    await press(other, 'Switch');
+    await page.getByText('new', {exact: true}).waitFor();
+    await page.clock.runFor(101);
+    expect(await requests()).toEqual([]);
+    await field.fill('fresh');
+    await page.clock.runFor(101);
+    expect(await requests()).toEqual([['/save', 'Bearer new', '{"text":"fresh"}']]);
+  });
+
+published('an edit during the fade belongs to the login still on screen', 'draft-fade',
+  drafts.replace('    column:', '    main navigationKey=`${top(nav).id}`:'), '/', async page => {
+    await page.emulateMedia({reducedMotion: 'no-preference'});
+    const requests = await watchDraft(page, {fade: true});
+    await page.evaluate(() => document.querySelector('[data-testid=switch]').click());
+    expect(await page.getByTestId('token').textContent()).toBe('old');
+    await page.getByLabel('Draft').fill('private');
+    await page.clock.runFor(201);
+    expect(await page.getByTestId('token').textContent()).toBe('new');
+    expect(await requests()).toEqual([
+      ['/search/inbox', 'Bearer old', ''],
+      ['/search/inbox', 'Bearer new', ''],
+    ]);
+  }, [], {'app.json': JSON.stringify({name: 'Draft', app: {id: 'dev.example.draft', name: 'Draft'},
+    web_routes: {client_shell: true, transition: 'fade'}})});

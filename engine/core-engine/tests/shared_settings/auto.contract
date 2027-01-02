@@ -1,0 +1,30 @@
+routes nav:
+  home "/" Home
+source save(token: string, text: string) -> string:
+  url "https://draft.example/save"
+  header "Authorization" "Bearer {token}"
+  method "POST"
+  body json
+component App:
+  state token = "old" persist
+  provide:
+    token
+  action switch:
+    token = "new"
+    nav = reset(nav, "/")
+  view:
+    column:
+      outlet
+      button "Switch" press=switch testId="switch"
+      text token testId="token"
+component Home:
+  inject:
+    token: string
+  state draft = ""
+  mutation saved as shape string
+  task debounce when draft != "" key=draft:
+    after(100, submit)
+  action submit:
+    send saved = save(token, draft)
+  view:
+    input bind=draft aria-label="Draft" testId="draft"

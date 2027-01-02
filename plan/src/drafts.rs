@@ -26,11 +26,17 @@ impl Plan {
         }
         let mut automatic = BTreeSet::new();
         let reads = |code: Code, slots: &mut BTreeSet<SlotsId>| {
+            let mut sends = false;
             for op in bytecode::input_instructions(self, &self.code_at(code)).flatten() {
-                if op.op == Opcode::LoadSlot {
-                    slots.insert(SlotsId(op.args[0] as u32));
+                match op.op {
+                    Opcode::LoadSlot => {
+                        slots.insert(SlotsId(op.args[0] as u32));
+                    }
+                    Opcode::Send | Opcode::CallActionProp => sends = true,
+                    _ => {}
                 }
             }
+            sends
         };
         for resource in &self.resources {
             for arg in resource
@@ -45,22 +51,29 @@ impl Plan {
         let mut copies = alloc::vec::Vec::new();
         for timer in &self.timers {
             let mut inputs = BTreeSet::new();
-            reads(self.action(timer.action).body, &mut inputs);
-            automatic.extend(&inputs);
-            reads(timer.gate, &mut automatic);
-            reads(timer.key, &mut automatic);
+            let sends = reads(self.action(timer.action).body, &mut inputs);
+            reads(timer.gate, &mut inputs);
+            reads(timer.key, &mut inputs);
+            if sends {
+                automatic.extend(&inputs);
+            }
             if !inputs.is_empty() {
                 copies.push((inputs, timer.action));
             }
         }
+        // Follow a chain of tasks in both directions. A local preview
+        // of a field that never reaches a request survives a reset.
         loop {
-            let before = drafts.len();
+            let before = (drafts.len(), automatic.len());
             for (inputs, action) in &copies {
                 if !inputs.is_disjoint(&drafts) {
                     drafts.extend(writes(*action));
                 }
+                if writes(*action).any(|id| automatic.contains(&id)) {
+                    automatic.extend(inputs);
+                }
             }
-            if before == drafts.len() {
+            if before == (drafts.len(), automatic.len()) {
                 break;
             }
         }

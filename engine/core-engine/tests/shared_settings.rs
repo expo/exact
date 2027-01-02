@@ -792,6 +792,22 @@ component App:
     }
 }
 
+impl Window {
+    fn edit_draft(&mut self, text: &str) {
+        let node = self.node("draft");
+        self.engine.post(Event::Text {
+            node,
+            text: text.into(),
+        });
+        assert_eq!(self.engine.run(), Verdict::Accepted);
+    }
+
+    fn advance(&mut self, ms: f64) {
+        self.engine.post(Event::Clock { by_ms: Some(ms) });
+        while self.engine.run() == Verdict::Accepted {}
+    }
+}
+
 fn switch_with_draft(sibling: bool, guarded: bool, submitted: bool) {
     let mut source = include_str!("shared_settings/drafts.contract").to_owned();
     if guarded {
@@ -805,22 +821,10 @@ fn switch_with_draft(sibling: bool, guarded: bool, submitted: bool) {
     let store = Arc::new(Store::default());
     let mut window = Window::open(&app, &store, 1);
     window.engine.set_plain_clock();
-    let edit = |window: &mut Window, text: &str| {
-        let node = window.node("draft");
-        window.engine.post(Event::Text {
-            node,
-            text: text.into(),
-        });
-        assert_eq!(window.engine.run(), Verdict::Accepted);
-    };
-    let advance = |window: &mut Window, ms| {
-        window.engine.post(Event::Clock { by_ms: Some(ms) });
-        while window.engine.run() == Verdict::Accepted {}
-    };
     answer(&mut window, r#""ready""#);
-    edit(&mut window, "private");
+    window.edit_draft("private");
     if submitted {
-        advance(&mut window, 100.);
+        window.advance(100.);
         let search = window.engine.take_work();
         assert_eq!(search.len(), 1);
         assert!(search[0].url.ends_with("/private"));
@@ -845,7 +849,7 @@ fn switch_with_draft(sibling: bool, guarded: bool, submitted: bool) {
             body: br#""saved""#.to_vec(),
         },
     );
-    advance(&mut window, 200.);
+    window.advance(200.);
     let requests = window.engine.take_work();
     let sent: Vec<_> = requests
         .iter()
@@ -866,8 +870,8 @@ fn switch_with_draft(sibling: bool, guarded: bool, submitted: bool) {
         )]
     );
     assert_eq!(window.text("status"), "idle");
-    edit(&mut window, "fresh");
-    advance(&mut window, 200.);
+    window.edit_draft("fresh");
+    window.advance(200.);
     let fresh = window.engine.take_work();
     assert_eq!(fresh.len(), 2);
     assert!(fresh.iter().all(|r| r.headers[0].1 == "Bearer new"));
@@ -887,4 +891,25 @@ fn drafts_end_on_a_local_reset() {
 fn drafts_end_on_a_sibling_reset() {
     switch_with_draft(true, false, true);
     switch_with_draft(true, true, false);
+}
+
+#[test]
+fn a_sibling_that_keeps_its_visit_ends_its_autosave() {
+    let source = include_str!("shared_settings/auto.contract");
+    let app = ExactApp::new(contract::compile(source).unwrap());
+    let store = Arc::new(Store::default());
+    let mut window = Window::open(&app, &store, 1);
+    window.engine.set_plain_clock();
+    window.edit_draft("private");
+    Window::open(&app, &store, 2).press("switch");
+    window.wake();
+    assert_eq!(window.text("token"), "new");
+    window.advance(100.);
+    assert!(window.engine.take_work().is_empty());
+    window.edit_draft("fresh");
+    window.advance(100.);
+    let sent = window.engine.take_work();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].headers[0].1, "Bearer new");
+    assert!(String::from_utf8_lossy(&sent[0].body).contains("fresh"));
 }
