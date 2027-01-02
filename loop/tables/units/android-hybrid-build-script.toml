@@ -25,6 +25,7 @@ paths = [
     "android/hybrid/tests/build_script/abis.rs",
     "android/hybrid/tests/build_script/host_products.rs",
     "android/hybrid/tests/build_script/host_sources.rs",
+    "android/hybrid/tests/build_script/queries.rs",
     "android/hybrid/tests/build_script/signing.rs",
 ]
 

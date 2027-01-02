@@ -191,7 +191,9 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 - iOS sends hardware keyboard presses to the focused editor, control, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
 - On iOS, macOS, Android and Linux, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus. Windows is described below.
 - Android sends the keys of a hardware keyboard to the focused text field, or to a focused `canvas` or `view` with `tabindex`. `keycapture` runs first, from the outside in, then `keydown` from that element out. A `canvas` or `view` needs its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture` or a `keycapture` around it. A `keydown` around a field that has none does not run.
-- On Android, a focused button, link, checkbox or switch in a [toolbar, grid or tab list](controls.md#toolbars-and-grids) also sends its keys to an action on it or around it. In a grid it must be in a cell of a `role="row"`, and in a tab list it must have `role="tab"`. A control in a `radiogroup`, menu or dialog inside the group does not count. `exact check android` warns about each key handler that never runs and lists every place that uses it, and still warns for an action that only these controls reach.
+- On Android, a focused button, link, checkbox or switch in a [toolbar, grid or tab list](controls.md#toolbars-and-grids) also sends its keys to an action on it or around it. In a grid it must be in a cell of a `role="row"`, and in a tab list it must have `role="tab"`.
+- On Android, a focused pressable element with `role="option"` in a [`listbox`](controls.md#tabs-and-segmented-choices), or with `role="treeitem"` in a `tree`, does the same. If the listbox or tree has `aria-activedescendant`, or another element names it in `aria-controls`, the group routes keys only if it has both `tabindex` and its own key action. A focused `view` with `tabindex` can still hear keys directly through its own `keydown` or `keyup` action.
+- On Android, a nested `radiogroup`, `menu` or element with `role="dialog"` or `role="alertdialog"` keeps its controls out of the surrounding group. `exact check android` warns when it finds no target for a key handler and lists each use. It still warns about a handler that only the group’s controls reach.
 - On Android, a field’s action runs before the key edits the text, and `preventDefault()` does not keep the key from the field. The software keyboard sends no key from a field, so use `input` and `submit` there. TalkBack also sends the arrow keys to a [spinbutton](accessibility.md#build-a-stepper) that it adjusts.
 - Linux runs `keycapture` from the page or the open dialog in to the focused element, then `keydown` from that element out. When nothing has the focus, the page or dialog hears both. An action that takes only the key's name and calls neither `preventDefault()` nor `stopPropagation()` keeps the key from the elements around it. Shift, Control, Alt or Meta alone calls the action too, and `code` is always empty.
 - On Linux, `preventDefault()` in `keycapture` or `keydown` stops the key's usual work, such as typing in a field, moving the focus or pressing a button. In `keyup` it has no effect. A password field, an open menu and text that an input method is composing send no key. Neither does an Escape that hides a hint, cancels a drag or leaves a full screen that the app asked for.
@@ -519,7 +521,7 @@ component Rename:
 
 Put the button directly in the alert. Keep it enabled, leave off `destructive` and leave `cancel` off the dialog. Pressing **Keep name** or cancelling with Escape or Back runs `abandon` once. Saving or calling `close("edit")` skips it. For work after every dismissal, use the dialog's `close` event, as in [Confirm before removing a row](#confirm-before-removing-a-row).
 
-A `dialog role="alertdialog"` with no question (a `text`, a labelled `input` or a checkbox), without exactly one Cancel, or with more than three buttons is a list of choices instead of an alert. iOS shows it as an action sheet and macOS as a sheet of buttons:
+A `dialog role="alertdialog"` with no question (a `text`, a labelled `input` or a checkbox), without exactly one Cancel, or with more than three buttons is a list of choices instead of an alert. On iPad and Mac, a button in a split sidebar opens the choices in a popover at that row. Elsewhere iOS uses an action sheet and macOS uses a sheet of buttons.
 
 ```contract
 component Share:
@@ -672,7 +674,7 @@ For an iOS page menu, give the menu an ID that nothing else on the page has. The
 
 On iOS, an opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. A second `text` supplies a subtitle.
 
-On iOS and macOS, put one image before the label. Use a symbol such as `image "symbol:star"` or a bundled picture such as `image "assets/mark.png" alt="Work"`. The menu fits the picture to the size of a symbol and keeps its colors and proportions. The same rule applies to context menus, menus opened from an iOS bar and the rows of a Mac status menu or menu bar submenu.
+On iOS and macOS, put one image before or after the label. Use a symbol such as `image "symbol:star"` or a bundled picture such as `image "assets/mark.png" alt="Work"`. The menu fits the picture to the size of a symbol and keeps its colors and proportions. The same rule applies to context menus, menus opened from an iOS bar and the rows of a Mac status menu or menu bar submenu.
 
 Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. A fixed path shows the same picture in light and dark appearances.
 
@@ -697,6 +699,27 @@ component App:
 Native menu rows cannot fetch network pictures. iOS refuses a network URL. On macOS, if a row names a network URL or the bundled file is missing, a page button opens a popover instead. Context menus, status menus and menu bar submenus keep the row but omit its picture.
 
 Give an image that adds meaning an `alt` name. The item’s accessible name includes it before the text and subtitle. Write `alt=""` for decoration. An `aria-label` on the item replaces the whole name.
+
+In a native menu on iOS or macOS, two texts directly in an item with `display="flex"` share one title, unless the item also has `flex-direction="column"`. To show a title and a subtitle beside an image, put the texts in a `column`. The image can stand before or after the column. Before macOS 14.4, the Mac menu shows both texts as one title.
+
+```contract
+component App:
+  state archived = false
+  action archive:
+    archived = true
+  view:
+    column:
+      button "Folders" popovertarget="folders"
+      column id="folders" popover="auto" role="menu":
+        button role="menuitem" popovertarget="folders" popovertargetaction="hide" press=archive display="flex" align-items="center" gap=10 padding="10px 12px" text-align="start":
+          image "symbol:archive" alt=""
+          column gap=2:
+            text "Archive Folder"
+            text "Excludes this folder from updates." font-size=12
+      text (archived ? "Archived" : "Active")
+```
+
+On the web and Android, Exact leaves the styling of a custom menu item to you. Here, `padding` and `text-align` set the spacing and alignment. Give the column one or two texts. If you add a third text or a second image, `exact check ios` refuses the item. On macOS, the page button opens a popover instead of a native menu in that case.
 
 Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). For more choices, [open a submenu](#open-a-submenu).
 
@@ -882,7 +905,7 @@ component Card:
       text `Deck: ${deck}`
 ```
 
-Submenus work on the web, iOS, macOS, Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button). Windows shows the symbol beside **Move to deck**. In a menu on the page like this one, `exact check windows` refuses a picture that is not a `symbol:` image. On iOS the item takes one text label after an optional symbol or bundled picture and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
+Submenus work on the web, iOS, macOS, Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button). Windows shows the symbol beside **Move to deck**. In a menu on the page like this one, `exact check windows` refuses a picture that is not a `symbol:` image. On iOS the item takes one text label with an optional symbol or bundled picture before or after it and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
 
 In a native menu on iOS or macOS, you can also put independent action buttons directly in a `row role="group" aria-label="Text size"`. The row becomes a submenu named **Text size**. On macOS this works in context menus, at the top level of a status item menu, in menus opened from the menu bar and in a page button’s native pull-down.
 
@@ -1540,9 +1563,11 @@ component App:
 
 On iOS and macOS, put the bar and the list in the same relative column. The list fills the column, so rows can scroll behind the bar. On the bar, `-exact-scroll-content-inset="bottom #books 8px"` reserves the bar’s height for the list with `id="books"` and its vertical scroll indicator. The last row gets another 8 points of space. Omit `8px` for no extra gap.
 
+Add a second length for the vertical indicator. With a 40-point bar, `-exact-scroll-content-inset="bottom #books 8px 4px"` reserves 48 points for the content and 44 for the indicator. Use `bottom #books 20px 20px` for equal gaps or `bottom #books 0 20px` for the indicator alone. Both lengths must be nonnegative.
+
 If a bar stays mounted as the pane changes, use the same condition for the list’s `id=(compact ? "books" : "detail-books")` and the bar’s `-exact-scroll-content-inset=(compact ? "bottom #books 8px" : "bottom #detail-books 8px")`. Write a whole declaration for each choice. The previous list loses the bar’s inset as the new list gains it.
 
-When two visits of a route are on screen at once, or a view repeats, give each list its own ID with a template. With `` id=`books-${visit}` `` on the list, write `` -exact-scroll-content-inset=`bottom #books-${visit} 8px` `` on the bar. Only the ID can vary at runtime. Keep the gap fixed.
+When two visits of a route are on screen at once, or a view repeats, give each list its own ID with a template. With `` id=`books-${visit}` `` on the list, write `` -exact-scroll-content-inset=`bottom #books-${visit} 8px` `` on the bar. Only the ID can vary at runtime. Keep both gaps fixed.
 
 ```contract
 component App:
@@ -1561,7 +1586,7 @@ component App:
           text "Review your selection before checking out"
 ```
 
-Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. The target ID must be unique under the bar’s parent in the same navigation visit. You can wrap the list in a row to put an index beside it. Set `min-width=1` on the list so it has a positive width even when the index takes up most of the row. When the label wraps, the list and indicator clear the new height in the same layout. Removing the bar releases the gap too.
+Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. The target ID must be unique under the bar’s parent in the same navigation visit. You can wrap the list in a row to put an index beside it. Set `min-width=1` on the list so it has a positive width even when the index takes up most of the row. When the label wraps, the list and indicator clear the new height in the same layout. Hiding the bar, removing it or moving it fully outside the pane releases both reservations.
 
 On iOS the target can also be a native view of your own module. Give it the ID, as in `results-table id="results"`, and [hand out its scroll view](../../@main/modules/AUTHORING.md#keep-rows-above-a-bottom-bar-on-ios). On macOS, place the bar in flow below the native view.
 
@@ -3861,7 +3886,7 @@ An element that an `if` removes during a hold hears nothing more, so end the hol
 
 On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. A second finger neither ends the hold nor sends events. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A scroll bar inside the element keeps its own press, unless a container around it has `pointerdowncapture`: then the press and its end are heard as in Chromium. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself. A `dialog` also hears a press on its backdrop. As on the web, `offsetX` and `offsetY` are then measured from the dialog and can be negative. With `pointer-events="none"` it hears only the children that set `pointer-events="auto"`.
 
-On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game can't use them on Linux yet. An app with native modules, local reminders or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can use them, and so can an app with a collection.
+On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, and an element inside a button or a link. A [word of a text](controls.md#press-one-control-inside-another) hears them. An app with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game can't use them on Linux yet. An app with native modules, local reminders or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can use them, and so can an app with a collection.
 
 This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on every host:
 

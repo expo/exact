@@ -235,6 +235,8 @@ component App:
 
 A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected.
 
+On Windows, UI Automation gets the list box or tree, its items and which item is selected. A `row` or `gridcell` with a `press` is a data item that a client can press, and it is read as selected only while `aria-selected` is true. Exact does not pass on the `grid` role there, or the role and selection of a `row` or `gridcell` without a `press`. Put the selection of such a cell in its `aria-label`, such as "Friday 12, selected".
+
 On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid`, `treegrid` and an in-page `toolbar`. Name the container with `aria-label`. A toolbar’s buttons stay separate accessibility elements even though Tab visits the toolbar once. Give each layout row of a grid `role="row"` for [keyboard navigation](controls.md#toolbars-and-grids). VoiceOver reads the children of the row in place. An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
 
 On macOS, AppKit takes the known dimensions of a grid or table from `aria-rowcount` and `aria-colcount`, and each row’s index from `aria-rowindex`. Nest a `treeitem` under its parent item to give it a deeper disclosure level. Use `aria-expanded` on the parent and `aria-posinset` on each item. Omit `aria-expanded` on leaves. AppKit has no position or set size for an `option`. An app with a `collection`, `worlds`, `surfaces` or a [shader canvas](../../@main/contract/reference/docs/recipes/gpu-shader.md) cannot use tree roles or grid and table numbers on macOS.
@@ -383,7 +385,7 @@ The hosts move the screen reader themselves when a screen changes:
 
 On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="group" aria-label="Board" keydown=move`. Tab then stops at the box, and a click on it gives it the focus. A click on a button or field inside the box focuses that control instead. [Keyboard](interactions.md#keyboard) describes the keys that the box hears.
 
-`exact check linux` refuses any other value there, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as an `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it. On a `button` or a box with `press`, `tabindex=-1` makes Tab pass over it, and `tabindex=0` keeps the stop. The value can be a condition between the two.
+`exact check linux` refuses any other value there, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as an `input`, `scroll`, `canvas` or a `text` without `press` and `href`. Buttons and text fields take the focus without it. On a `button`, a link, or a box or text with `press`, `tabindex=-1` makes Tab pass over it, and `tabindex=0` keeps the stop. A click and `focus("id")` still give it the focus. The value can be a condition between the two. A [word inside a text](controls.md#press-one-control-inside-another) follows the same rules.
 
 On Linux, a [box with `press`](controls.md#press-a-widget-on-linux-and-windows) takes the focus without `tabindex` too.
 
@@ -440,7 +442,9 @@ A link inside a paragraph is a stop too, and the focus ring follows the link's w
 
 On Android, Tab reaches text fields, buttons, links and other controls, and each `canvas` or `view` that takes keys, in reading order. It passes by a link inside a paragraph.
 
-On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids), listbox and tree is one stop for the pressable controls in the toolbar, in the cells of the grid's rows, or with the role `tab`, `option` or `treeitem` in the others. The arrow keys move between them. A `keydown`, `keycapture` or `keyup` action on the group turns this off: each control keeps its own stop, and your action supplies the arrow keys. So does one on another element inside the group, except a text field or an element in a nested group.
+On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids), listbox and tree is one stop for the pressable controls in the toolbar, in the cells of the grid's rows, or with the role `tab`, `option` or `treeitem` in the others. The arrow keys move between them. A `keydown`, `keycapture` or `keyup` action on the group turns this off: each control keeps its own stop, and your action supplies the arrow keys. So does one on another element inside the group, except a pressable member of the group, a text field or an element in a nested group.
+
+On Android, a listbox or tree also leaves the arrow keys to your app if it has `aria-activedescendant`, or if another element names it in `aria-controls`. Each of its items then keeps its own stop.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`, and in [a `listbox` of `option` elements or a `tree` of `treeitem` elements](controls.md#tabs-and-segmented-choices). It leaves the focus to you in the groups whose keys that section asks you to write, and in a listbox or tree where the group or an element inside it has a `keydown`, `keycapture` or `keyup` action. Such an action on a text field or in a nested group does not count.
 

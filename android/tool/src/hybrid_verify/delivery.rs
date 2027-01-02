@@ -98,6 +98,9 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     let feature = ANDROID_COLLECTION.feature.as_bytes();
     reject_if!(library.windows(feature.len()).any(|bytes| bytes == feature) != collection =>
         "{LIB} does not match the packaged collection. Rebuild the APK.");
+    let pictures = exact_delivery::ANDROID_PICTURES;
+    reject_if!(library.windows(pictures.len()).any(|bytes| bytes == pictures.as_bytes()) != linked.contains(pictures) =>
+        "{LIB} picture reader does not match {BOOTSTRAP}. Rebuild the APK.");
     reject_if!(!linked.contains(ANDROID_HOST) || !feature_host().plan_files(&embedded).is_subset(linked) =>
         "{BOOTSTRAP} does not list the host features of the packaged plan; rebuild the APK");
     let id = apk_id(

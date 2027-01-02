@@ -501,3 +501,159 @@ fn a_signer_without_the_collection_checks_refuses_a_mac_collection() {
         .unwrap_err();
     assert!(error.to_string().contains("mac-collection"), "{error}");
 }
+
+#[cfg(feature = "android-pictures")]
+mod android_pictures {
+    use super::*;
+
+    fn android_picture_candidate() -> (Fixture, BundleManifest) {
+        let mut fixture = Fixture::new();
+        let host = FEATURE_HOSTS
+            .iter()
+            .find(|h| h.name == ANDROID_HOST)
+            .unwrap();
+        let features = &["images", "pictures"];
+        fixture
+            .envelope
+            .linked_capabilities
+            .extend(linked(host, features));
+        let update = candidate(&fixture, host, features, PLAN);
+        (fixture, update)
+    }
+
+    fn picture_binding(path: &str, bytes: &[u8]) -> String {
+        let digest = encode_hex(blob(bytes).sha256);
+        format!("{ANDROID_HOST}.file:{path}#{}", &digest[..16])
+    }
+
+    fn refused_picture(fixture: &Fixture, update: &BundleManifest, name: &str) -> String {
+        let signed = fixture.signed(2, update);
+        let why = fixture
+            .open()
+            .stage_update(signed.input(), SCHEMA)
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains(name), "{why}");
+        why
+    }
+
+    #[test]
+    fn an_android_picture_needs_its_own_binding_even_if_the_apk_has_the_name() {
+        let name = "assets/mark.png";
+        for binding in [Some(b"red".as_slice()), None, Some(b"green")] {
+            let (mut fixture, mut update) = android_picture_candidate();
+            fixture
+                .envelope
+                .linked_capabilities
+                .insert(picture_binding(name, b"red"));
+            update.assets.insert(name.into(), blob(b"blue"));
+            if let Some(bytes) = binding {
+                update
+                    .linked_capabilities
+                    .insert(picture_binding(name, bytes));
+            }
+            refused_picture(&fixture, &update, name);
+        }
+    }
+
+    #[test]
+    fn only_android_picture_paths_can_replace_bundled_files() {
+        for name in [
+            "assets/.hidden.png",
+            "assets/.dir/mark.png",
+            "ExactImages/foo.png",
+            "assets/font.ttf",
+        ] {
+            let (fixture, mut update) = android_picture_candidate();
+            update.assets.insert(name.into(), blob(b"blue"));
+            update
+                .linked_capabilities
+                .insert(picture_binding(name, b"blue"));
+            refused_picture(&fixture, &update, name);
+        }
+    }
+
+    #[test]
+    fn android_accepts_only_picture_bindings_satisfied_by_the_release() {
+        let (mut fixture, mut update) = android_picture_candidate();
+        let name = "assets/mark.png";
+        fixture
+            .envelope
+            .linked_capabilities
+            .insert(picture_binding(name, b"red"));
+        for path in [name, "ExactImages/mark.svg.png"] {
+            update.assets.insert(path.into(), blob(b"blue"));
+            update
+                .linked_capabilities
+                .insert(picture_binding(path, b"blue"));
+        }
+        fixture
+            .envelope
+            .linked_capabilities
+            .remove(ANDROID_PICTURES);
+        assert!(
+            refused_picture(&fixture, &update, "ExactImages/mark.svg.png")
+                .contains(ANDROID_PICTURES)
+        );
+        fixture
+            .envelope
+            .linked_capabilities
+            .insert(ANDROID_PICTURES.into());
+        let signed = fixture.signed(5, &update);
+        let mut store = fixture.open();
+        let id = store.stage_update(signed.input(), SCHEMA).unwrap();
+        for bytes in [PLAN, b"blue"] {
+            store.stage_blob(id, blob(bytes).sha256, bytes).unwrap();
+        }
+        store.activate_at(id, SCHEMA, || Some(NOW)).unwrap();
+        assert_eq!(
+            fixture.restart(store).select_launch().unwrap(),
+            ActiveRelease::Staged(id)
+        );
+    }
+
+    #[test]
+    fn an_older_apk_keeps_taking_the_pictures_it_shipped() {
+        let (mut fixture, mut update) = android_picture_candidate();
+        let name = "assets/mark.png";
+        fixture
+            .envelope
+            .linked_capabilities
+            .remove(ANDROID_PICTURES);
+        update.linked_capabilities.remove(ANDROID_PICTURES);
+        fixture
+            .envelope
+            .linked_capabilities
+            .insert(picture_binding(name, b"red"));
+        let mut newer = update.clone();
+        for (release, bytes) in [(&mut newer, b"blue".as_slice()), (&mut update, b"red")] {
+            release.assets.insert(name.into(), blob(bytes));
+            release
+                .linked_capabilities
+                .insert(picture_binding(name, bytes));
+        }
+        assert!(refused_picture(&fixture, &newer, name).contains(ANDROID_PICTURES));
+        let signed = fixture.signed(3, &update);
+        fixture.open().stage_update(signed.input(), SCHEMA).unwrap();
+    }
+
+    #[test]
+    fn apk_only_readers_refuse_changed_bundled_artwork() {
+        let (mut fixture, mut update) = android_picture_candidate();
+        let name = "assets/cover.png";
+        update.assets.insert(name.into(), blob(b"blue"));
+        update
+            .linked_capabilities
+            .insert(picture_binding(name, b"blue"));
+        for reader in ["app-files", "maps", "clipboard"] {
+            fixture
+                .envelope
+                .linked_capabilities
+                .insert(format!("{ANDROID_HOST}.apk-pictures:{reader}"));
+            let reason = refused_picture(&fixture, &update, name);
+            assert!(reason.contains(reader), "{reason}");
+        }
+        let reason = refused_picture(&fixture, &update, name);
+        assert!(reason.contains("app-files, clipboard, maps"), "{reason}");
+    }
+}

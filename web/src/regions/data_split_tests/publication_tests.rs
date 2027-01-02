@@ -17,7 +17,22 @@ fn split_notes_publishes_fewer_bytes_than_the_monolithic_one() {
             false,
         ),
     ] {
-        let (_, split) = publish(NOTES, ColdEntries::Automatic, work);
+        let (result, split) = publish(NOTES, ColdEntries::Automatic, work);
+        if smaller {
+            let url = result.result["regions"]["templates"]["notes"]
+                .as_str()
+                .unwrap();
+            let list =
+                std::fs::read_to_string(site(&split).join(url.trim_start_matches('/'))).unwrap();
+            for (button, caption) in [("\"row-\"", "\"title-\""), ("retry-list", "Couldn’t load")]
+            {
+                assert!(
+                    list.split("function ")
+                        .any(|body| body.contains(button) && body.contains(caption)),
+                    "{button} should build its own caption"
+                );
+            }
+        }
         let split = publication_bytes(&site(&split));
         assert_eq!(
             split < whole,

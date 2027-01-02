@@ -256,3 +256,94 @@ fn a_higher_tile_costs_little_in_columns_that_take_no_size_from_it() {
         }
     }
 }
+
+fn photo(edit: impl Fn(&mut BoxStyle)) -> BoxStyle {
+    let mut photo = style(Display::Block);
+    photo.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    edit(&mut photo);
+    photo
+}
+
+/// An image without a width of its own, as CSS resets leave it, takes its width from each source that
+/// it is given: one not loaded, one with a natural size, and a drawing that has only a ratio. The
+/// sizes are Chromium's and Firefox's.
+#[test]
+fn an_image_without_a_width_in_a_block_follows_its_source() {
+    let sources = [
+        UNLOADED,
+        loaded(40, 10),
+        drawing(40, 10),
+        loaded(4, 8),
+        UNLOADED,
+    ];
+    type Case = (fn(&mut BoxStyle), [[i32; 2]; 5]);
+    let cases: [Case; 5] = [
+        (
+            |s| s.max_size[0] = LengthValue::Percent(1.),
+            [[0, 0], [120, 30], [120, 30], [40, 80], [0, 0]],
+        ),
+        (|_| {}, [[0, 0], [400, 100], [120, 30], [40, 80], [0, 0]]),
+        (
+            |s| (s.size[1], s.max_size[0]) = (px(40.), LengthValue::Percent(1.)),
+            [[0, 40], [120, 40], [120, 40], [20, 40], [0, 40]],
+        ),
+        (
+            |s| s.size[1] = px(40.),
+            [[0, 40], [160, 40], [160, 40], [20, 40], [0, 40]],
+        ),
+        (
+            |s| (s.min_size[0], s.max_size[0]) = (px(70.), LengthValue::Percent(1.)),
+            [[70, 0], [120, 30], [120, 30], [70, 140], [70, 0]],
+        ),
+    ];
+    for (i, (edit, sizes)) in cases.into_iter().enumerate() {
+        let image = Node(photo(edit), sources[0], vec![]);
+        let holder = node(style(Display::Block), vec![image]);
+        let page = node(
+            style(Display::Block),
+            vec![node(sized(px(120.), LengthValue::Auto), vec![holder])],
+        );
+        let edits = sources[1..]
+            .iter()
+            .map(|&n| Edit::Text(3, n))
+            .collect::<Vec<_>>();
+        assert_fresh(page.clone(), &edits);
+        let turns = turns(&in_width(320), &page, &edits, Lay::Edited).0;
+        for (boxes, [width, height]) in turns.iter().zip(sizes) {
+            let size = |i: usize| [boxes[i].2.width, boxes[i].2.height];
+            assert_eq!(
+                [size(3), size(2)],
+                [[width, height], [120, height]].map(|s| s.map(units)),
+                "case {i}"
+            );
+        }
+    }
+}
+
+/// Tiles around images that have at most their width cost what they do around images of that width.
+#[test]
+fn a_grid_of_photos_costs_the_same_without_their_widths() {
+    let given = |s: &mut BoxStyle| s.size[0] = LengthValue::Percent(1.);
+    let most = |s: &mut BoxStyle| s.max_size[0] = LengthValue::Percent(1.);
+    let work = [photo(given), photo(most)].map(|photo| {
+        let tile = || {
+            node(
+                style(Display::Block),
+                vec![Node(photo.clone(), loaded(40, 20), vec![])],
+            )
+        };
+        let mut photos = style(Display::Grid);
+        photos.grid.columns = vec![GridTrackSize::Length(LengthValue::Percent(0.25)); 4];
+        let root = block(vec![node(photos, (0..24).map(|_| tile()).collect())]);
+        let edits = [
+            Edit::Window(290),
+            Edit::Text(3, loaded(40, 30)),
+            Edit::Window(320),
+        ];
+        let [work, _] = assert_fresh(root, &edits);
+        work
+    });
+    assert_eq!(work[0], work[1]);
+}

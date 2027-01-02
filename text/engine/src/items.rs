@@ -540,6 +540,12 @@ impl Flow {
         flow
     }
 
+    pub(crate) fn mark_line_feed(&mut self, byte: usize) {
+        let i = self.index(byte);
+        self.cells[i] = Cell::new(byte, '\n', TAG_FORCED_BREAK);
+        self.has_non_text = true;
+    }
+
     /// Single-pass constructor for plain single-style text with only repeated
     /// ASCII spaces to collapse, avoiding temporary `RawCell` storage and reallocs.
     pub(crate) async fn from_collapsed_spaces_steps(

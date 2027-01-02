@@ -977,7 +977,8 @@ fn web_progress(source: &str, args: &[&str]) -> (serde_json::Value, Vec<serde_js
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .filter(|row| {
             let web = |step: &str| row[step].as_str().is_some_and(|s| s.starts_with("web_"));
-            row["finding"].is_string() || web("phase") || web("ended")
+            let workers = row["limited_by"].is_string();
+            row["finding"].is_string() || workers || web("running") || web("phase") || web("ended")
         })
         .collect();
     (serde_json::from_slice(&output.stdout).unwrap(), rows)
@@ -1172,6 +1173,194 @@ fn check_progress_flag_reports_the_retry_on_standard_error() {
     let (result, rows) = web_progress(TWO_PAGES, &["check", "web", "--progress", "--json"]);
     assert_eq!(result["verdict"], "pass", "{result:#}");
     assert!(tells_first(&rows), "{rows:#?}");
+}
+
+#[test]
+fn check_reports_its_workers_and_the_time_they_wait_for_scripts() {
+    for (jobs, limit) in [("1", "jobs"), ("60", "processors maximum")] {
+        let (result, rows) = check_progress(&constant_arm_site("", ""), jobs);
+        assert_eq!(result["verdict"], "pass", "{result:#}");
+        let choice = rows.iter().find(|row| row["limited_by"].is_string());
+        let choice = choice.unwrap_or_else(|| panic!("{rows:#?}"));
+        assert!(
+            limit.contains(choice["limited_by"].as_str().unwrap()),
+            "{choice}"
+        );
+        let views = rows.iter().find(|row| row["ended"] == "web_views").unwrap();
+        assert_eq!(views["workers"], choice["workers"]);
+        for count in [
+            "scripts",
+            "script_ms",
+            "script_wait_ms",
+            "script_memory_wait_ms",
+        ] {
+            assert!(views[count].is_u64(), "{count}: {views}");
+        }
+        if jobs == "1" {
+            assert_eq!(views["workers"], 1);
+            assert_eq!(views["script_wait_ms"], 0);
+            assert_eq!(views["script_memory_wait_ms"], 0);
+        }
+    }
+}
+
+/// The workers of each build in `rows`, and what kept them from being more.
+fn limits(rows: &[serde_json::Value]) -> Vec<(u64, &str)> {
+    rows.iter()
+        .filter_map(|row| Some((row["workers"].as_u64()?, row["limited_by"].as_str()?)))
+        .collect()
+}
+
+#[test]
+fn every_web_build_takes_a_limit_for_its_threads() {
+    let site = pages_with(&[]);
+    let commands: [&[&str]; 6] = [
+        &["check"],
+        &["dev", "web", "--once"],
+        &["dev", "--release", "--once"],
+        &["build", "web"],
+        &["build", "--release", "--plan"],
+        &["--static-web", "build", ".", "--out", "dist", "--dev"],
+    ];
+    for command in commands {
+        let run = |jobs| web_progress(&site, &[command, &["--json", "--jobs", jobs]].concat());
+        // A check without a host reads the web only where the manifest names it.
+        if command != ["check"] {
+            let (result, rows) = run("1");
+            assert_eq!(result["verdict"], "pass", "{command:?}: {result:#}");
+            let limited = limits(&rows);
+            assert!(!limited.is_empty(), "{command:?}: {rows:#?}");
+            assert!(
+                limited.iter().all(|limit| *limit == (1, "jobs")),
+                "{command:?}: {limited:?}"
+            );
+        }
+        for wrong in ["0", "two"] {
+            let (refused, _) = run(wrong);
+            assert_eq!(
+                refused["findings"][0]["message"],
+                format!("`--jobs` takes an integer from 1 to 9223372036854775807, not `{wrong}`"),
+                "{command:?}"
+            );
+        }
+    }
+    for verb in ["check", "dev", "build"] {
+        let (refused, _) = web_progress(&site, &[verb, "ios", "--jobs", "2", "--json"]);
+        assert_eq!(
+            refused["findings"][0]["message"],
+            format!("Use --jobs with exact {verb} web, or omit --jobs.")
+        );
+    }
+}
+
+#[test]
+fn a_check_of_every_configured_host_limits_the_web() {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"test.progress","name":"Progress"},"host":{"web":{}}}"#;
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    let site = constant_arm_site("", "");
+    std::fs::write(app.path().join("app.contract"), site).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["check", "--jobs", "1"])
+        .env("EXACT_FRAMING_CENSUS", "progress")
+        .current_dir(app.path())
+        .output()
+        .unwrap();
+    let progress = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{progress}");
+    assert!(
+        progress.contains(r#""workers":1,"limited_by":"jobs""#),
+        "{progress}"
+    );
+}
+
+/// Ends the server also when the test fails.
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_dev_server_keeps_the_thread_limit_for_each_rebuild() {
+    use std::io::BufRead;
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    let site = constant_arm_site("", "");
+    write(
+        "app.json",
+        r#"{"app":{"id":"test.progress","name":"Progress"}}"#,
+    );
+    write("app.contract", &site);
+    let mut server = Command::new(env!("CARGO_BIN_EXE_exact"));
+    server
+        .args(["dev", "--no-interactive", "--port", "0", "--jobs", "1"])
+        .env("EXACT_FRAMING_CENSUS", "progress")
+        .current_dir(app.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut server = Server(server.spawn().unwrap());
+    let (send, lines) = std::sync::mpsc::channel();
+    let output = std::io::BufReader::new(server.0.stderr.take().unwrap());
+    std::thread::spawn(move || {
+        let mut lines = output.lines().map_while(Result::ok);
+        lines.try_for_each(|line| send.send(line))
+    });
+    let build = || {
+        let mut read = String::new();
+        while !read.contains("built (") {
+            let line = lines.recv_timeout(std::time::Duration::from_secs(60));
+            read += &(line.unwrap_or_else(|e| panic!("{e} after {read}")) + "\n");
+        }
+        read
+    };
+    for text in ["Page 0", "Home", "Start"] {
+        if text != "Page 0" {
+            write("app.contract", &site.replace("Page 0", text));
+        }
+        let progress = build();
+        let workers = progress.matches(r#""limited_by":"#).count();
+        let limited = progress
+            .matches(r#""workers":1,"limited_by":"jobs""#)
+            .count();
+        assert!(workers > 0 && workers == limited, "{text}: {progress}");
+    }
+}
+
+/// Two of the pages have buttons. A release projects them again to keep early presses.
+#[test]
+fn each_build_reports_its_workers_once() {
+    let mut routes = String::new();
+    let mut view = String::new();
+    for i in 0..20 {
+        let path = if i == 0 { "/".into() } else { format!("/p{i}") };
+        routes += &format!("  p{i} \"{path}\" render=build\n");
+        view += &format!("      if top(nav).name == \"p{i}\":\n        text \"Page {i}\"\n");
+        if i == 3 || i == 4 {
+            view += "        button `Add ${n}` press=add\n";
+        }
+    }
+    let source = format!(
+        "routes nav:\n{routes}component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    main:\n{view}"
+    );
+    let (result, rows) = check_progress(&source, "4");
+    assert_eq!(result["verdict"], "pass", "{result:#}");
+    let choices = rows.iter().filter(|row| row["limited_by"].is_string());
+    let builds = rows.iter().filter(|row| row["ended"] == "web_views");
+    assert_eq!(choices.count(), builds.count(), "{rows:#?}");
+
+    // Each tenth of the 20 pages, until the end of the phase tells the last one.
+    let first = rows.iter().position(|row| row["ended"] == "web_views");
+    let running = rows[..first.unwrap()]
+        .iter()
+        .filter(|row| row["running"] == "web_views" && row["documents"] == 20);
+    let finished: Vec<_> = running.filter_map(|row| row["finished"].as_u64()).collect();
+    assert!(finished.is_sorted(), "{finished:?}");
+    assert!((9..20).contains(&finished.len()), "{finished:?}");
 }
 
 #[test]

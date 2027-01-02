@@ -70,9 +70,10 @@ a host that cannot link these providers.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
-- Standalone iOS and macOS apps without collections can read labels and find
-  faces in still pictures with [`@exact/vision`](#exactvision). Standalone
-  Android apps without collections can find faces with `detectFaces`. On iOS,
+- Standalone iOS apps without collections, and macOS apps without an account
+  collection, can read labels and find faces in still pictures with
+  [`@exact/vision`](#exactvision). Standalone Android apps without
+  collections can find faces with `detectFaces`. On iOS,
   macOS, Android and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can read the [level of a playing sound](#show-the-level-of-a-playing-sound).
@@ -122,9 +123,9 @@ Contract action can also
 [show a number on the taskbar button](#show-a-number-on-the-apps-icon).
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
-an [app-owned module](AUTHORING.md) for each target. The built-ins table
-omits Windows. Run `exact check windows` to find unsupported built-ins
-in your app.
+an [app-owned module](AUTHORING.md) for each target. Run `exact check` with
+a target, such as `exact check windows`, to find unsupported built-ins in
+your app.
 
 When `exact check ios` reports `modules.send`, it names each operation
 the host cannot run, even if you imported it under an alias. Adding a
@@ -168,7 +169,7 @@ Check each package's entry for browser requirements.
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
-| [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
+| [`@exact/translation`](#exacttranslation) | Show the system translation panel or translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, sets of names such as
@@ -1292,9 +1293,11 @@ a person pastes into a field, use its
 
 On every host except the web, use `clipboardKinds` to decide when to show Paste.
 All six hosts support `writeImage` and [`readImage`](#paste-a-picture).
-When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
-only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
-be present and it has no effect. For other restrictions, see
+When a call is unavailable, `exact check` suggests an alternative. With
+collections, an iOS app with an account collection, a macOS app with a local
+collection and an Android app can use only `writeText`. Omit the options on
+iOS and macOS. On Android, only `localOnly` may be present and it has no
+effect. For other restrictions, see
 [clipboard limits by host](#clipboard-limits-by-host).
 
 | Operation | Options | Result | Grants |
@@ -1855,21 +1858,30 @@ by asking to read it. In a test, answer it with
 
 - On a web page with account sign-in, use `copyText`, `writeText` or
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
-- On iOS, omit Canvas drawers in `data/`. An app with `worlds` cannot
-  use `writeText` or `copyText`. Without collections, an app with `surfaces` or
-  `worlds` can use `readText`, `readImage`, `hasProbableWebURL`, `writeItems`, `writeHtml`,
-  `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
+- On iOS, omit Canvas drawers in `data/`. An app with a local collection or
+  `worlds` cannot use `copyText` or `writeText` without
+  [options](#keep-a-copy-short-or-private), and an app with any collection
+  or `worlds` cannot use `copyImage`. Without collections, an app with
+  `surfaces` or `worlds` can use `readText`, `readImage`, `hasProbableWebURL`,
+  `writeText` with options, `writeItems`, `writeHtml`, `writeImage`,
+  `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
-- On macOS, omit collections.
-- On Linux, omit remote images beside `app.ts` or a device-local collection,
-  and network requests other than those that the `app.ts` of an app with
-  [`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux)
-  sends. An app with an
-  [account collection](../docs/site/pages/sign-in.md) sends only the requests
-  of its sign-in and its profile, and cannot use `readImage`. With either
+- On macOS, an app with a local collection or no collection can use
+  [`copyText`](BUILTINS.md#copy-text),
+  [`copyImage`](BUILTINS.md#copy-a-picture) and, in Contract, `writeText`
+  without [options](#keep-a-copy-short-or-private). For the other clipboard
+  calls, omit collections. An app with an account collection cannot use any
+  clipboard call.
+- On Linux, beside `app.ts`, a device-local collection or reminders, omit
+  remote images and network requests other than those that `app.ts` sends
+  when the app uses
+  [`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux). An
+  app with an account collection can send
+  [the requests it declares in Contract](../docs/site/pages/sign-in.md#requests-of-a-linux-app-with-sign-in),
+  but cannot show any remote image or use `readImage`. With either
   collection, use a press to read the clipboard or call `copyText` or
-  `writeText`. The only other package the app can use is
-  `@exact/notifications`, and only without an account.
+  `writeText`, and the only other packages the app can use are
+  `@exact/login-item` and, without an account, `@exact/notifications`.
 - A Linux app with [reminders](#exactnotifications) can use each of these
   calls, even with a device-local collection or `app.ts`. The
   [limits on copying text](BUILTINS.md#copy-text) apply to `writeText` and
@@ -5397,13 +5409,23 @@ with Apple in this session and `"not-found"` for an unknown user.
 
 ### `@exact/translation`
 
-Translate a sentence inline on iOS 26 and macOS 26 or later. Use a
-standalone app without collections. On iOS, leave out Canvas drawers in
-`data/` too. Add `"packages": ["@exact/translation"]` in `app.json`.
+Use a standalone app without collections. On iOS, leave out Canvas drawers
+and worlds too. Add `"packages": ["@exact/translation"]` in `app.json`.
+
+For the system panel alone, set `host.ios.minimumOS` to `"17.4"` or later
+or `host.macos.minimumOS` to `"14.4"` or later. Import `presentTranslation`
+and declare `mutation shown as shape bool`. From a press, call
+`send shown = presentTranslation(text=sentence, element="original")` beside
+`text sentence id="original"`. Omit `element` to use the presenting view.
+The call returns true on dismissal or false if the named element is missing
+or out of sight. A second presentation in the same window gets `busy`.
+
+The three offline operations need iOS 26 or macOS 26 or later.
 Pass both languages as BCP 47 tags.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
+| `presentTranslation` | `text: string`, optional `element: string` | `bool` | none |
 | `translationStatus` | `source: string`, `target: string` | `string` | none |
 | `prepareTranslation` | `source: string`, `target: string` | `string` | none |
 | `translate` | `source: string`, `target: string`, `text: string`, `id: string` | `TranslatedText` | none |

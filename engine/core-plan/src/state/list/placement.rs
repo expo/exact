@@ -41,7 +41,7 @@ pub(super) struct Placement {
     /// The last reveal ends at the end of the list.
     pub(super) to_end: bool,
     /// A reveal ran since the last host report.
-    directed: bool,
+    pub(super) directed: bool,
     /// Passes that measured rows before the end of a replacement, since the last report or
     /// change of the rows.
     pub(super) steps_back: u8,

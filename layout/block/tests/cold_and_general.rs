@@ -91,6 +91,8 @@ mod scroll;
 mod sheets;
 #[path = "cold_and_general/shown_lines.rs"]
 mod shown_lines;
+#[path = "cold_and_general/shrinking_images.rs"]
+mod shrinking_images;
 #[path = "cold_and_general/sidebars.rs"]
 mod sidebars;
 #[path = "cold_and_general/spans.rs"]

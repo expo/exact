@@ -16,12 +16,25 @@ pub fn is_simple_leaf(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
 /// percentage of a height that is not known is `auto`.
 #[cold]
 pub fn is_image_in_flow(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
+    !style.size[0].is_auto() && has_image_lengths(style, source)
+}
+
+/// Whether the leaf is an image in a block whose height or natural size gives its width. A limit to
+/// its height would limit the width too, by the ratio.
+#[cold]
+pub fn is_image_without_width(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
+    style.size[0].is_auto()
+        && !style.size[1].is_percentage()
+        && [style.min_size[1], style.max_size[1]] == [LengthValue::Auto; 2]
+        && has_image_lengths(style, source)
+}
+
+fn has_image_lengths(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
     let given = |v: &LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
     let mut all = [style.size, style.min_size, style.max_size]
         .into_iter()
         .flatten();
     style.leaf_sizing.is_replaced()
-        && given(&style.size[0])
         && all.all(|v| v.is_auto() || given(&v))
         && !source.text_can_overflow()
 }
@@ -115,14 +128,15 @@ pub fn measure_open_image(
     Some((w, w, h, None))
 }
 
-/// The content width of an image whose own width is a percentage without a basis: its natural
-/// width, or the width that its height gives. A percentage of a height counts as `auto`: the caller
-/// knows that there is none around it.
+/// The content width of an image without its own width: its natural width, or the width that its
+/// height gives. A percentage of a height counts as `auto`: the caller knows that there is none
+/// around it. `basis` is the width that its padding in percent refers to.
 #[cold]
 #[inline(never)]
 pub fn natural_image_width(
     style: &BoxStyle,
     source: &dyn MeasureLeaf,
+    basis: Option<U>,
     calc: &CalcTable,
 ) -> Option<U> {
     // A limit to the height would limit the width by the ratio.
@@ -132,7 +146,7 @@ pub fn natural_image_width(
     {
         return None;
     }
-    let edges = box_edges(style, None, calc).ok()?;
+    let edges = box_edges(style, basis, calc).ok()?;
     let height = resolve_length(style.size[1], None, calc).ok()?;
     let height = height.map(|v| style.specified_border_size(v, 1, edges[1]) - edges[1]);
     Some(measure_image(style, source, [None, height], edges)?[0])
@@ -207,19 +221,19 @@ fn measure_sized_leaf(
     }
     let LeafConstraints { min, max, known } =
         LeafConstraints::new(style, space, edges, tree.calc_table(), false, None).ok()?;
-    let mut measure = |sizes| measure_leaf_cached(tree, node, src, space.env, sizes, memos);
-    let (_, natural_width, mut natural_height, mut baseline) = match measure(known) {
-        Some(answer) => answer,
-        None => measure_open_image(style, src, known, edges)?,
+    let mut measure = |sizes: [Option<U>; 2]| {
+        // No memo holds an image whose size follows from a ratio, so that is not asked first.
+        let open = style.leaf_sizing.is_replaced() && sizes.contains(&None);
+        open.then(|| measure_open_image(style, src, sizes, edges))
+            .flatten()
+            .or_else(|| measure_leaf_cached(tree, node, src, space.env, sizes, memos))
     };
+    let (_, natural_width, mut natural_height, mut baseline) = measure(known)?;
     let clamp = |width: U| width.min(max[0]).max(min[0]);
     let mut width = clamp(natural_width);
     if width != natural_width {
         let known = [Some(width), known[1]];
-        (_, _, natural_height, baseline) = match measure(known) {
-            Some(answer) => answer,
-            None => measure_open_image(style, src, known, edges)?,
-        };
+        (_, _, natural_height, baseline) = measure(known)?;
         // With both sizes open, the ratio gives the width again from the rounded height.
         if style.leaf_sizing.is_replaced() && style.size == [LengthValue::Auto; 2] {
             let known = [None, Some(natural_height)];

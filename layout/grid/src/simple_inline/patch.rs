@@ -127,19 +127,19 @@ pub(super) fn try_patch_prev_grid(
     let (s, kids, calc) = (info.style, info.children, tree.calc_table());
     let geom = BoxGeometry::new(s, kind, calc).ok()?;
     let norm = sp.normalize_for(info.deps, info.hints);
-    let ((key, laid_out), old_size, baselines, proof) = arena.with(pf, |f| {
+    let ((key, laid_out), old_size, baselines, proof, sticks_out) = arena.with(pf, |f| {
         let stands = f.node == node
             && info.style_epoch <= f.key.1
             && f.children.len() == kids.len()
             && f.out_of_flow.is_empty()
             && f.scroll.is_none()
-            && matches!(f.proof, HeightProof::Definite | HeightProof::Measured)
-            && f.overflow == border_box(f.size);
+            && matches!(f.proof, HeightProof::Definite | HeightProof::Measured);
         (
             (stands.then_some(f.key.0), f.key.1),
             f.size,
             f.baselines,
             f.proof,
+            f.overflow != border_box(f.size),
         )
     });
     if arena.space(key?) != norm {
@@ -214,6 +214,7 @@ pub(super) fn try_patch_prev_grid(
         list,
         size: old_size,
         baselines,
+        sticks_out,
     };
     if reads_minimums {
         patch.keeps_shares(cold)?;
@@ -228,14 +229,19 @@ pub(super) fn try_patch_prev_grid(
         list,
         size,
         baselines,
+        sticks_out,
         ..
     } = patch;
-    if shrinks && !arena.holds_overflow(tree, &list, size.height) {
-        return None;
+    let mut overflow = border_box(size);
+    if sticks_out || shrinks {
+        for c in list.iter() {
+            let reach = arena.with(c.fragment, |f| f.overflow_for_parent(tree.style(f.node)));
+            overflow = union(overflow, reach, c.offset);
+        }
     }
     debug_assert!(size == old_size || proof == HeightProof::Measured);
     budget.charge(touched * 3 + 3);
-    let made = (size, list, baselines, border_box(size), None, proof);
+    let made = (size, list, baselines, overflow, None, proof);
     let id = publish_grid(ctx, sp, &info, geom.padding, made);
     if let Some(serial) = prev_serial {
         cold.set_last_serial(serial);
@@ -280,6 +286,8 @@ struct Patch<'a, 'b> {
     list: ChildList,
     size: LayoutSize,
     baselines: Baselines,
+    /// Whether an item can reach out of the grid, in the earlier layout or now.
+    sticks_out: bool,
 }
 
 impl Patch<'_, '_> {
@@ -481,8 +489,9 @@ impl Patch<'_, '_> {
             let place = positioned_item_offset(&geometry.ok()?, info.style, size, calc)?;
             Some(place.0.y)
         };
+        // A higher row never moves it up, so what the lowest and the highest row agree on holds in any.
         let y = place(LayoutUnit::ZERO)?;
-        (place(size.height + LayoutUnit::from_raw(1 << 16)) == Some(y))
+        (place(LayoutUnit::MAX) == Some(y))
             .then(|| i64::from(placed.offset.y.raw()) - i64::from(y.raw()))
     }
 
@@ -586,12 +595,12 @@ impl Patch<'_, '_> {
             insert_or_reuse_childless(self.ctx, cold, slot, (ch, &info), &geometry.space, solved)
         };
         let placed = positioned_item_offset(&geometry, cs, child.size, calc)
-            .filter(|_| child.proof != HeightProof::Unproved)
-            .filter(|&(offset, _)| rect_fits_in_box(child.overflow, offset, self.size));
+            .filter(|_| child.proof != HeightProof::Unproved);
         let Some((offset, flow)) = placed else {
             arena.release(id);
             return None;
         };
+        self.sticks_out |= !rect_fits_in_box(child.overflow, offset, self.size);
         // Removing a projection can change the exported line without resizing the item.
         let (height, lines) = (child.size.height, child.baselines);
         let ends = [0, self.kids.len() - 1];
