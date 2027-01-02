@@ -611,7 +611,7 @@ pub(crate) fn script(
         permissions: commands.permission_send,
         models: commands.model_send,
         timeouts: plan.has_timeouts(),
-        token: crate::routes::requests::sends_token(plan),
+        private: crate::resource::sources::requests::private_reads(plan),
         pictures: plan.has_pictures(),
         kept: plan.facts.kept_pictures.is_some(),
         split_reads: &split_reads,
