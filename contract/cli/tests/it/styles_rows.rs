@@ -1320,20 +1320,19 @@ fn a_table_shows_the_first_version_that_fits_only_inside_a_block() {
     let compile = |tag: &str| {
         let fits = |t| if t == tag { FITS } else { "" };
         let mut source = format!("component App\n  view\n    view{}\n", fits("view"));
+        let cell = if tag == "th" { "th" } else { "td" };
         for words in ["Long", "L"] {
             source += &format!("      table{}\n", fits("table"));
             for part in ["thead", "tbody", "tfoot"] {
-                let [part_fits, row, cell] = [part, "tr", "td"].map(fits);
-                source += &format!("        {part}{part_fits}\n          tr{row}\n            td{cell}\n              text \"{words}\"\n");
+                let [part_fits, row, cell_fits] = [part, "tr", cell].map(fits);
+                source += &format!("        {part}{part_fits}\n          tr{row}\n            {cell}{cell_fits}\n              text \"{words}\"\n");
             }
         }
         contract::compile(&source)
     };
-    for tag in ["view", "td"] {
-        let compiled = compile(tag);
-        assert!(compiled.is_ok(), "{tag}: {:?}", compiled.err());
-    }
-    for tag in ["table", "thead", "tbody", "tfoot", "tr"] {
+    let compiled = compile("view");
+    assert!(compiled.is_ok(), "{:?}", compiled.err());
+    for tag in ["table", "thead", "tbody", "tfoot", "tr", "td", "th"] {
         let error = compile(tag).unwrap_err();
         assert_eq!(error.id, "lower-attr-tag", "{tag}: {error}");
         let says = format!("does not work on a `{tag}`; put it on a `view`");
