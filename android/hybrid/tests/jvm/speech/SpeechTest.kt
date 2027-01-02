@@ -1,6 +1,9 @@
 package exact.local.speech_synthesis
 
 import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Handler
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
@@ -16,6 +19,7 @@ data class SpeechSynthesisVoice(val voiceURI: String, val name: String, val lang
     val quality: String, val localService: Boolean, val default: Boolean)
 internal typealias SpeechAudioSession = String
 data class SpeechUtteranceInfo(val id: String)
+data class SpeechSynthesisAudioStatus(val outputVolumeZero: Boolean, val secondaryAudioShouldBeSilencedHint: Boolean)
 
 fun main() {
     val session = ExactModuleContext()
@@ -62,8 +66,8 @@ fun main() {
     Handler.drain()
     val first = replies[replies.lastIndex - 1].getOrThrow().id
     check(voice.mode == TextToSpeech.QUEUE_ADD && voice.id == replies.last().getOrThrow().id)
-    val unsupported = suspend { speak(call(), "tea", "en", null, false, audioSession = "ambient") }
-    unsupported.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
+    val unknown = suspend { speak(call(), "tea", "en", null, false, audioSession = "loud") }
+    unknown.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
     Handler.drain()
     val refusal = replies.removeAt(replies.lastIndex).exceptionOrNull()
     check(refusal is ExactCallFailure && refusal.code == "invalidArgument")
@@ -277,5 +281,73 @@ fun main() {
     expect(openEnd, open, "canceled")
     stream.close()
     Handler.drain()
+    checkAudioStatus()
     println("SpeechTest passed")
+}
+
+private fun checkAudioStatus() {
+    val app = Context()
+    val audio = AudioManager()
+    app.services[AudioManager::class.java] = audio
+    val session = ExactModuleContext()
+    fun call() = ExactModuleContext(androidContext = app, session = session)
+    val seen = mutableListOf<SpeechSynthesisAudioStatus>()
+    fun expect(count: Int, zero: Boolean, hint: Boolean) {
+        Handler.drain()
+        check(seen.size == count && seen.last() == SpeechSynthesisAudioStatus(zero, hint)) { "$count: $seen" }
+    }
+    val lease = call()
+    var ended = false
+    suspend { speechSynthesisAudioStatus(lease) { seen.add(it) } }
+        .startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow(); ended = true })
+    expect(1, zero = false, hint = false)
+    fun changed() = app.receivers.single().onReceive(app, Intent())
+    audio.volume = 0
+    changed()
+    expect(2, zero = true, hint = false)
+    changed()
+    audio.volume = 1
+    expect(2, zero = true, hint = false)
+    changed()
+    expect(3, zero = false, hint = false)
+
+    val speech = AudioAttributes(AudioManager.STREAM_MUSIC, AudioAttributes.CONTENT_TYPE_SPEECH)
+    val music = AudioAttributes(AudioManager.STREAM_MUSIC, AudioAttributes.CONTENT_TYPE_MUSIC)
+    audio.play(AudioAttributes(AudioManager.STREAM_ACCESSIBILITY, AudioAttributes.CONTENT_TYPE_SPEECH))
+    expect(3, zero = false, hint = false)
+    audio.play(speech)
+    expect(4, zero = false, hint = true)
+    audio.play()
+    expect(5, zero = false, hint = false)
+
+    // The app's own speech is no other sound once it starts. Until then a voice is another app's.
+    val spoken = mutableListOf<String>()
+    suspend { speak(call(), "茶", "ja-JP", null, false, audioSession = "ambient") }
+        .startCoroutine(Continuation(EmptyCoroutineContext) { spoken.add(it.getOrThrow().id) })
+    Handler.drain()
+    val voice = TextToSpeech.current
+    voice.ready(0)
+    Handler.drain()
+    audio.play(speech)
+    expect(6, zero = false, hint = true)
+    audio.play()
+    expect(7, zero = false, hint = false)
+    voice.listener.onStart(spoken.single())
+    Handler.drain()
+    audio.play(speech)
+    expect(7, zero = false, hint = false)
+    audio.play(speech, music)
+    expect(8, zero = false, hint = true)
+    audio.play(speech)
+    expect(9, zero = false, hint = false)
+    voice.listener.onDone(spoken.single())
+    Handler.drain()
+    audio.play(speech)
+    expect(10, zero = false, hint = true)
+
+    lease.close()
+    Handler.drain()
+    check(ended && app.receivers.isEmpty() && audio.callbacks.isEmpty()) { "still observing" }
+    session.close()
+    Handler.drain()
 }

@@ -1,9 +1,9 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -828,9 +828,7 @@
-             .active
-             .map(|release| self.release_receipt(release))
-             .transpose()?;
+@@ -847,9 +847,7 @@
+             Some(Err(error)) if error.is_damage() => None,
+             receipt => receipt.transpose()?,
+         };
 -        let older = active_receipt
 -            .as_ref()
 -            .is_some_and(|receipt| receipt.runtime_abi > self.envelope.runtime_abi);

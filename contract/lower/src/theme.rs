@@ -276,7 +276,7 @@ impl Lowerer<'_> {
         self.sharing.properties = crate::var_tokens::Properties::new(file);
         crate::icons::clear(&mut self.cx, targets);
         self.cx.roles.clear();
-        crate::control_roles::note_accent(&mut self.cx, None, None);
+        self.cx.accents.clear();
         self.cx.axes.clear();
         self.cx.candidates.clear();
         self.cx.rows.clear();
@@ -295,6 +295,21 @@ impl Lowerer<'_> {
         });
         let Some((mut design, origin)) = found else {
             return exact_kernel_style::style::theme::declarations([]);
+        };
+        let host = self
+            .cx
+            .named_host
+            .or(self.cx.shortcut_platform)
+            .unwrap_or("");
+        let scoped = match forma::select_accent(&mut design, host) {
+            Ok(value) => value.map(|accent| {
+                let span = self.token_span(&origin, accent.line, accent.col);
+                (accent, span)
+            }),
+            Err(d) => {
+                self.design_refusal(&d, &origin, &[]);
+                return declared_colours(file.theme.as_ref());
+            }
         };
         // The axes it declares, before its fold: a refused token leaves them
         // for `setMode` and the pins, so the build says the design's refusal
@@ -434,6 +449,19 @@ impl Lowerer<'_> {
         // A synthetic token from a literal no colour row is known to read
         // (a `fn`'s, a state's) is dropped when it does not fold.
         let mut refused: Vec<(forma::Diagnostic, Vec<scan::Synthetic>)> = Vec::new();
+        if let Some(other) = scoped
+            .as_ref()
+            .and_then(|(accent, _)| accent.alternate_design(&design))
+        {
+            let mut failed = false;
+            fold(&other, &mut said.synthetic, &mut |d, synthetic| {
+                self.design_refusal(d, &origin, synthetic);
+                failed = true;
+            });
+            if failed {
+                return declared_colours(file.theme.as_ref());
+            }
+        }
         let capture =
             self.sites.is_some() && (file.design.is_some() || !file.package_designs.is_empty());
         let trace = capture && design.tokens.iter().any(|t| !t.whens.is_empty());
@@ -466,11 +494,7 @@ impl Lowerer<'_> {
         if self.package_references(&folding, file) {
             return exact_kernel_style::style::theme::declarations([]);
         }
-        crate::control_roles::note_accent(
-            &mut self.cx,
-            forma::white_over(&folding, "AccentColor"),
-            forma::accent_as_text(&folding),
-        );
+        crate::control_roles::note_accent(&mut self.cx, &folding, scoped);
         for e in crate::params::folded(&kinded, &folding, &overridden, None) {
             self.push(e);
         }

@@ -11,6 +11,7 @@ use contract_syntax::scope::{Kind, Scope};
 use contract_syntax::{Expr, Field, File, ModuleDecl, ModuleKind, ShapeDecl, Span, Stmt, TypeExpr};
 use exact_module_schema::local;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 
 /// What a call's literals are checked against: the canvases' surface names
 /// the file places, and its shapes, by name.
@@ -671,7 +672,8 @@ pub(crate) struct HostOption {
     pub package: &'static str,
     pub operation: &'static str,
     pub field: &'static str,
-    pub refusal: fn(&str, bool) -> Option<String>,
+    /// Takes the app, the host and whether the call sets the option.
+    pub refusal: fn(&Path, &str, bool) -> Option<String>,
 }
 
 pub(crate) const HOST_OPTIONS: &[HostOption] = &[
@@ -679,16 +681,16 @@ pub(crate) const HOST_OPTIONS: &[HostOption] = &[
         package: local::passkeys::PACKAGE_ID,
         operation: local::passkeys::SIGNAL,
         field: "displayName",
-        refusal: local::passkeys::name_refusal,
+        refusal: |_, host, present| local::passkeys::name_refusal(host, present),
     },
     HostOption {
         package: "local/speech-synthesis",
         operation: "speak",
         field: "audioSession",
-        refusal: |host, present| {
-            (present && host != "ios").then(|| {
+        refusal: |app, host, present| {
+            (present && host != "ios" && local::install::speech_needs_ios(app)).then(|| {
                 format!(
-                    "On `{host}`, `speak` uses the default audio session. Omit `audioSession` in Contract or TypeScript."
+                    "This copy of `local/speech-synthesis` refuses `audioSession` on `{host}`. Take it out of `packages`, move modules/speech-synthesis aside and install it again, or omit `audioSession` in Contract or TypeScript."
                 )
             })
         },
@@ -696,7 +698,7 @@ pub(crate) const HOST_OPTIONS: &[HostOption] = &[
 ];
 
 /// Check each surviving call before lowering fills absent options with `none`.
-pub(crate) fn host_options(file: &File, host: &str) -> Result<(), Vec<CompileError>> {
+pub(crate) fn host_options(app: &Path, file: &File, host: &str) -> Result<(), Vec<CompileError>> {
     let options: Vec<_> = file
         .modules
         .iter()
@@ -720,7 +722,7 @@ pub(crate) fn host_options(file: &File, host: &str) -> Result<(), Vec<CompileErr
             _ => None,
         });
         let present = !matches!(option, None | Some((Expr::None(_), _)));
-        if let Some(message) = (rule.refusal)(host, present) {
+        if let Some(message) = (rule.refusal)(app, host, present) {
             errors.push(error(
                 "contract-module-target-unsupported",
                 message,

@@ -212,6 +212,16 @@ mod host_session {
     }
 
     #[test]
+    fn a_damaged_stage_does_not_keep_a_retired_stream() {
+        let mut app = Fixture::new();
+        drop(installed(&app, 1, b"one"));
+        std::fs::write(app.dir.path().join("stage.json"), b"[").unwrap();
+        switch(&mut app, "second.app");
+        switch(&mut app, "third.app");
+        assert!(!app.dir.path().join("blobs").exists());
+    }
+
+    #[test]
     fn retirement_waits_for_a_stable_release_and_preserves_quarantine() {
         let mut app = Fixture::new();
         let first = app.root.domain.clone();

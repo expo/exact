@@ -102,7 +102,7 @@ impl App {
                     gesture,
                     ..
                 } => Some((id, target.rsplit('.').next().unwrap().into(), gesture)),
-                Notice::Cancel(_) => None,
+                Notice::Cancel(_) | Notice::Pull(_) => None,
             })
             .collect()
     }
@@ -304,7 +304,7 @@ fn check_view_control(test_id: &str, send: impl FnOnce(*mut c_void, &exact_scene
     let mut host = world.launch(Startup::Active);
     let mount = host.origin.mount();
     let notices = host.origin.take(mount, &[]);
-    let [Notice::Start { id, .. }] = notices.as_slice() else {
+    let [Notice::Start { id, .. }, Notice::Pull(_)] = notices.as_slice() else {
         panic!("expected the login setting");
     };
     assert!(host.origin.perform(*id, Operation::Live));
@@ -314,6 +314,7 @@ fn check_view_control(test_id: &str, send: impl FnOnce(*mut c_void, &exact_scene
         .origin
         .perform(*id, Operation::Sample(&setting("notRegistered"))));
     host.settle();
+    assert!(matches!(host.origin.take(mount, &[]).as_slice(), [Notice::Pull(p)] if p == id));
     let engine = host.engine();
     let shown = engine.take_revision().unwrap().unwrap().header;
     let ack = Acknowledgement::new(shown.session, shown.revision, shown.generation);
@@ -353,4 +354,265 @@ fn check_view_control(test_id: &str, send: impl FnOnce(*mut c_void, &exact_scene
         exact_account_view_free(view);
     }
     assert_eq!(started.len(), 1);
+}
+
+fn stream_world(target: &str) -> World {
+    let mut world = World::local();
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("modules/recorder");
+    std::fs::create_dir_all(package.join(target)).unwrap();
+    std::fs::write(package.join(target).join("Recorder.swift"), "").unwrap();
+    std::fs::write(
+        package.join("module.contract"),
+        "module:\n  stream titles: string lossless(2)\n",
+    )
+    .unwrap();
+    let entry = dir.path().join("app.contract");
+    let source = support::source(world.port, true)
+        .replace(
+            "  action typeDraft(v: string):",
+            r#"  state reading = true
+  resource caption = titles() when reading as shape string else empty()
+  state heard = ""
+  task collect when current(caption) key=caption:
+    change(remember)
+  action remember:
+    heard = `${heard}/${caption}`
+  action stop:
+    reading = false
+  action typeDraft(v: string):"#,
+        )
+        .replace(
+            "      if failed(account):",
+            r#"      text caption
+      button "Stop" press=stop testId="stop"
+      if failed(account):"#,
+        );
+    std::fs::write(
+        &entry,
+        format!("use titles from \"local/recorder\"\n{source}"),
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(support::root().join("apps/notes/release/app.json"))
+        .unwrap()
+        .replace(":8787", &format!(":{}", world.port));
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["packages"] = serde_json::json!(["local/recorder"]);
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    let contract::PortCompiled::Collection(app) =
+        contract::compile_path_ported_for_target(&entry, target).unwrap()
+    else {
+        panic!("the notes are a collection")
+    };
+    world.app = app;
+    world
+}
+
+fn sample(app: &mut App, window: u64, ticket: u64, value: &str) -> bool {
+    use crate::view::modules::exact_origin_modules_publish;
+    let body = serde_json::to_vec(value).unwrap();
+    let view = app.view(window);
+    let mut taken = false;
+    // The view borrows the live origin for this call only.
+    unsafe {
+        let accepted =
+            exact_origin_modules_publish(view, ticket, body.as_ptr(), body.len(), &mut taken);
+        exact_account_view_free(view);
+        assert_eq!(accepted, taken);
+    }
+    taken
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fault {
+    None,
+    WaitForBoth,
+    IgnoreStop,
+    ReuseTicket,
+}
+
+fn read_titles(world: &World, fault: Fault) -> Result<(), Fault> {
+    let mut app = App::launch(world);
+    let mut former = None;
+    for subject in ["acct-a", "acct-b"] {
+        app.carrier.pick(subject);
+        app.press(A, "sign-in");
+        let slow = app.begun(A, "titles", false);
+        let fast = app.begun(B, "titles", false);
+
+        if let Some(old) = former {
+            let ticket = if fault == Fault::ReuseTicket {
+                fast
+            } else {
+                old
+            };
+            if sample(&mut app, B, ticket, "previous login") {
+                return Err(Fault::ReuseTicket);
+            }
+        }
+        // The other provider has yet to produce its first sample.
+        for value in ["first", "second", subject] {
+            if fault != Fault::WaitForBoth {
+                assert!(sample(&mut app, B, fast, value));
+            }
+            app.settle();
+            if app.engine(B).resource("caption").unwrap().as_str() != Some(value) {
+                return Err(Fault::WaitForBoth);
+            }
+        }
+        assert!(!app.engine(A).engine().resource_is_current("caption"));
+        if fault != Fault::IgnoreStop {
+            app.press(A, "stop");
+        }
+        if !matches!(app.origin.take(app.views[&A], &[]).as_slice(), [Notice::Cancel(id)] if *id == slow)
+        {
+            return Err(Fault::IgnoreStop);
+        }
+        assert!(!sample(&mut app, A, slow, "late"));
+        app.close(A);
+        assert!(sample(&mut app, B, fast, "still reading"));
+        app.open(A);
+        app.settle();
+        let reopened = app.begun(A, "titles", false);
+        app.close(A);
+        assert!(!app.origin.perform(reopened, Operation::Live));
+        app.press(B, "sign-out");
+        assert!(!sample(&mut app, B, fast, "late"));
+        former = Some(fast);
+        app.open(A);
+        app.settle();
+    }
+    Ok(())
+}
+
+#[test]
+fn package_streams_follow_the_window_reader_and_login() {
+    for target in ["ios", "macos"] {
+        let world = stream_world(target);
+        read_titles(&world, Fault::None).unwrap();
+        for fault in [Fault::WaitForBoth, Fault::IgnoreStop, Fault::ReuseTicket] {
+            assert_eq!(read_titles(&stream_world(target), fault), Err(fault));
+        }
+    }
+}
+
+#[test]
+fn only_the_readers_window_can_use_its_ticket() {
+    use crate::view::modules::*;
+    for target in ["ios", "macos"] {
+        let world = stream_world(target);
+        let mut app = App::signed_in(&world, Seed::None);
+        let ticket = app.begun(B, "titles", false);
+        let body = br#""finished""#;
+        assert!(!sample(&mut app, A, ticket, "wrong window"));
+        // Each view borrows the origin until the matching free.
+        unsafe {
+            let other = app.view(A);
+            assert!(!exact_origin_modules_live(other, ticket));
+            let mut len = usize::MAX;
+            assert!(exact_origin_modules_issuer(other, ticket, &mut len).is_null());
+            assert_eq!(len, 0);
+            assert!(!exact_origin_modules_reply(
+                other,
+                ticket,
+                true,
+                body.as_ptr(),
+                body.len()
+            ));
+            #[cfg(not(exact_host_appkit))]
+            assert!(!exact_origin_modules_retire(other, ticket));
+            exact_account_view_free(other);
+            assert!(sample(&mut app, B, ticket, "still open"));
+            let owner = app.view(B);
+            assert!(exact_origin_modules_live(owner, ticket));
+            assert!(!exact_origin_modules_issuer(owner, ticket, &mut len).is_null());
+            assert!(exact_origin_modules_reply(
+                owner,
+                ticket,
+                true,
+                body.as_ptr(),
+                body.len()
+            ));
+            assert!(!exact_origin_modules_live(owner, ticket));
+            exact_account_view_free(owner);
+        }
+        app.settle();
+        assert_eq!(
+            app.engine(B).resource("caption").unwrap().as_str(),
+            Some("finished")
+        );
+    }
+}
+
+#[test]
+fn a_reader_opened_signed_out_starts_at_sign_in() {
+    for target in ["ios", "macos"] {
+        let world = stream_world(target);
+        let mut app = App::launch(&world);
+        assert_eq!(app.states(), ["signed-out"; 2]);
+        assert!(app.started(A, false).is_empty());
+        assert!(!app.engine(A).engine().resource_is_current("caption"));
+        assert_eq!(
+            app.engine(A).resource("caption").unwrap().as_str(),
+            Some("")
+        );
+        app.carrier.pick("acct-a");
+        app.press(A, "sign-in");
+        let ticket = app.begun(A, "titles", false);
+        assert!(sample(&mut app, A, ticket, "Reading"));
+        app.settle();
+        assert_eq!(
+            app.engine(A).resource("caption").unwrap().as_str(),
+            Some("Reading")
+        );
+    }
+}
+
+#[test]
+fn a_busy_login_bounds_lossless_samples_per_reader() {
+    for target in ["ios", "macos"] {
+        let world = stream_world(target);
+        let mut app = App::signed_in(&world, Seed::None);
+        let [a, b] = [A, B].map(|window| {
+            let notices = app.origin.take(app.views[&window], &[]);
+            let [Notice::Start { id, .. }, Notice::Pull(first)] = notices.as_slice() else {
+                panic!("no initial demand")
+            };
+            assert_eq!(id, first);
+            assert!(app.origin.perform(*id, Operation::Live));
+            *id
+        });
+        let pulled = |app: &mut App, window, ticket| {
+            let notices = app.origin.take(app.views[&window], &[]);
+            matches!(notices.as_slice(), [Notice::Pull(id)] if *id == ticket)
+        };
+        let backend = world.backend();
+        let lease = exact_secrets::LeasedBackend::lease(&backend).unwrap();
+        // Try one sample past the last pull to check the bridge's bound independently.
+        let mut sent = 0;
+        while sent < 100 && sample(&mut app, A, a, &sent.to_string()) {
+            sent += 1;
+            assert_eq!(pulled(&mut app, A, a), sent < 2);
+        }
+        assert_eq!(sent, 2);
+        assert!(sample(&mut app, B, b, "independent"));
+        assert!(pulled(&mut app, B, b));
+        assert_eq!(app.engine(A).slot("heard").unwrap().as_str(), Some(""));
+        drop(lease);
+        app.settle();
+        for i in sent..100 {
+            assert!(pulled(&mut app, A, a));
+            assert!(sample(&mut app, A, a, &i.to_string()));
+        }
+        app.settle();
+        let expected = (0..100).map(|i| format!("/{i}")).collect::<String>();
+        assert_eq!(
+            app.engine(A).slot("heard").unwrap().as_str(),
+            Some(expected.as_str())
+        );
+        assert_eq!(
+            app.engine(B).slot("heard").unwrap().as_str(),
+            Some("/independent")
+        );
+    }
 }

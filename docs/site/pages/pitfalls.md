@@ -797,6 +797,15 @@ If a constant removes a branch, the publisher first checks the full plan for err
 grep -E '"phase":"web_prepare"|"ended":"web_views"' progress.txt
 ```
 
+To see what a save of `app.ts` costs, run `exact dev web` with the same variable, edit the file and read the ending lines.
+
+```sh
+EXACT_FRAMING_CENSUS=progress exact dev web --no-interactive 2> progress.txt
+grep -E '"ended":"web_(prepare|assets)"' progress.txt
+```
+
+When only the code inside `app.ts` changed, the `web_prepare` line has `reused_files` and splits its time. `typescript_ms` and `bundle_ms` are the checker and the bundler, which can run side by side. `readdress_ms` is the time to put the module's new address into the `rewritten_files`, and `policies_ms` the time to compute the policies of the documents. `web_assets` writes the site.
+
 On a large site, you can start fixing errors while the check runs. In a terminal, `exact check web` shows the number found so far and the latest error. Use `--progress` to keep a record on standard error, even with `--json`.
 
 ```sh
