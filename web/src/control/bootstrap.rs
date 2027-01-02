@@ -154,8 +154,12 @@ impl Hooks {
         } else {
             observations
         };
-        let first = pick(!settle.is_empty(), "controlSettle();");
-        let parsed = optional(!early, || "if(performance.getEntriesByType('navigation')[0]?.type==='back_forward'){const parsed=()=>setTimeout(()=>setTimeout(()=>{/*control.settle*/controlSnapshot()}));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',parsed,{once:true});else parsed();}".replace("/*control.settle*/", first));
+        let read = if settle.is_empty() {
+            "controlSnapshot()"
+        } else {
+            "{controlSettle();controlSnapshot()}"
+        };
+        let parsed = optional(!early, || "if(performance.getEntriesByType('navigation')[0]?.type==='back_forward'){const parsed=()=>setTimeout(()=>setTimeout(()=>/*control.read*/));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',parsed,{once:true});else parsed();}".replace("/*control.read*/", read));
 
         Ok(owned(&format!("{settle}{unread}{restored}{observations}{parsed}{kept}")).into_owned())
     }
