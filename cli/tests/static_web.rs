@@ -1201,6 +1201,29 @@ fn check_reports_its_workers_and_the_time_they_wait_for_scripts() {
     }
 }
 
+/// Two of the pages have buttons. A release projects them again to keep early presses.
+#[test]
+fn each_build_reports_its_workers_once() {
+    let mut routes = String::new();
+    let mut view = String::new();
+    for i in 0..20 {
+        let path = if i == 0 { "/".into() } else { format!("/p{i}") };
+        routes += &format!("  p{i} \"{path}\" render=build\n");
+        view += &format!("      if top(nav).name == \"p{i}\":\n        text \"Page {i}\"\n");
+        if i == 3 || i == 4 {
+            view += "        button `Add ${n}` press=add\n";
+        }
+    }
+    let source = format!(
+        "routes nav:\n{routes}component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    main:\n{view}"
+    );
+    let (result, rows) = check_progress(&source, "4");
+    assert_eq!(result["verdict"], "pass", "{result:#}");
+    let choices = rows.iter().filter(|row| row["limited_by"].is_string());
+    let builds = rows.iter().filter(|row| row["ended"] == "web_views");
+    assert_eq!(choices.count(), builds.count(), "{rows:#?}");
+}
+
 #[test]
 fn dev_tells_findings_and_stops_the_retry_on_the_first_refused_page() {
     let args = ["dev", "web", "--once", "--no-interactive", "--json"];

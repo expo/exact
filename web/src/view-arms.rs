@@ -716,7 +716,8 @@ struct Guard {
 }
 
 /// The condition of a region. A view can have a guard for each route of the app, and those beside
-/// each other differ only in the name, so the first one is lowered for all.
+/// each other differ only in the name, so the first one is lowered for all. A name of `NAMED_TEXT`
+/// bytes is lowered for itself, since the script can refer to its text.
 fn condition(
     view: super::View<'_>,
     census: &mut Census,
@@ -730,6 +731,9 @@ fn condition(
         return lower();
     };
     let quoted = crate::resource::quote(name);
+    if quoted.len() >= crate::expr::fns::NAMED_TEXT {
+        return lower();
+    }
     let first = crate::plan::guard_ops(plan, subject);
     let name_first = first.is_some_and(|ops| ops[0].0 == exact_plan::Opcode::Str);
     if let Some(Guard { parts, .. }) = guards.as_ref().filter(|g| g.name_first == name_first) {

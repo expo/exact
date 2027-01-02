@@ -296,7 +296,7 @@ fn omitted_branches_of_a_client_shell_report_their_own_places() {
 /// with all its workers, so those of a large plan stay at two.
 #[test]
 fn large_plans_use_the_workers_that_fit_in_free_memory() {
-    let (_temp, mut request) = fixture(&site(41, false));
+    let (_temp, mut request) = fixture(&site(34, false));
     let mut workers = |development, check_only, large, free| {
         request.development = development;
         let mut census = crate::census::Census::default();
@@ -318,6 +318,38 @@ fn large_plans_use_the_workers_that_fit_in_free_memory() {
         assert_eq!(workers(true, check_only, false, none).0, 8);
     }
     assert_eq!(workers(false, false, true, ample).0, 2);
+}
+
+/// A script keeps a long text once and names it where it is used.
+#[test]
+fn guards_with_a_long_route_name_share_its_text() {
+    let long = "account_notification_preferences";
+    let guard = format!("      if top(nav).name == \"{long}\":\n        text `${{n}}`\n").repeat(7);
+    let source = format!(
+        r#"source posts() -> string[]:
+  url "https://api.example/posts"
+routes nav:
+  home "/" render=build
+  {long} "/preferences" render=build
+component App:
+  resource latest = posts() as shape string[] else empty()
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    main:
+      button `${{n}}` press=add
+      if top(nav).name == "home":
+        for p in latest key=p:
+          text p
+{guard}"#
+    );
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    let mut census = crate::census::Census::default();
+    let site = crate::prepare_recorded(&request, &mut census).unwrap();
+    let page = String::from_utf8_lossy(&site.files["index.html"]);
+    assert_eq!(page.matches(long).count(), 1, "{page}");
 }
 
 /// The page of `Item` is projected again to keep its early presses. The refusal that this finds

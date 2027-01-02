@@ -1279,7 +1279,7 @@ pub(crate) fn project_parallel(
         out.works(census, workers, None);
     } else {
         let before = exact_diag::memory::bytes();
-        let mut project_run = |docs, census: &mut census::Census| {
+        let project_run = |docs, census: &mut census::Census, out: &mut Out| {
             let alone = Alone {
                 snapshot: None,
                 without_drawing: None,
@@ -1287,7 +1287,7 @@ pub(crate) fn project_parallel(
             };
             project(shared, plan, census, docs, alone, out)
         };
-        if let Err(d) = project_run(&routes[..first], census) {
+        if let Err(d) = project_run(&routes[..first], census, out) {
             census.fail_document(&mut failed, d);
         }
         if census.inspector.is_none() {
@@ -1295,10 +1295,10 @@ pub(crate) fn project_parallel(
                 count: 1,
                 limit: "inspector",
             };
-            if let Err(d) = project_run(&routes[first..], census) {
+            out.works(census, alone, None);
+            if let Err(d) = project_run(&routes[first..], census, out) {
                 census.fail_document(&mut failed, d);
             }
-            out.works(census, alone, None);
             return failed.map_or(Ok(()), Err);
         }
         let room = (workers.limit == "memory")
@@ -1330,12 +1330,16 @@ pub(crate) fn project_parallel(
         .checked(plan);
     #[cfg(all(test, debug_assertions))]
     let work = &census.publication_work.routing;
-    let chunk = routes.len().div_ceil(workers.count);
+    // Of almost equal length, so that each worker has one.
+    let start = |run| run * routes.len() / workers.count;
+    let runs = (0..workers.count).map(|run| start(run)..start(run + 1));
+    let runs: Vec<_> = runs.filter(|run| !run.is_empty()).collect();
     let stack = projection_stack();
     let results = std::thread::scope(|scope| {
-        let handles = routes
-            .chunks(chunk)
-            .map(|docs| {
+        let handles = runs
+            .iter()
+            .map(|run| {
+                let docs = &routes[run.clone()];
                 let (routing, checked_locations) = (&routing, &checked_locations);
                 let (facts, worker_census) = (&facts, &worker_census);
                 let worker = std::thread::Builder::new().stack_size(stack);
@@ -1386,8 +1390,8 @@ pub(crate) fn project_parallel(
     drop(worker_census);
     #[cfg(feature = "worker-counts")]
     census.jobs.record("project", results.len());
-    for (index, (projected, part, delta)) in results.into_iter().enumerate() {
-        census.merge_worker(delta, first + index * chunk);
+    for (run, (projected, part, delta)) in runs.iter().zip(results) {
+        census.merge_worker(delta, first + run.start);
         out.merge(part);
         if let Err(d) = projected {
             census.fail_document(&mut failed, d);
@@ -1413,6 +1417,10 @@ impl Out {
     /// Notes how many workers project the documents, and reports why it is not more.
     fn works(&mut self, census: &census::Census, workers: Workers, room: Option<Room>) {
         self.workers = workers.count;
+        // The few pages that are projected again would hide the number for the site.
+        if census.keeps_early {
+            return;
+        }
         if !census.jobs.progress && !contract_syntax::progress::asked() {
             return;
         }
