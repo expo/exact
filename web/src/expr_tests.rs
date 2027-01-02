@@ -872,8 +872,8 @@ pub(crate) const SEEDS: &[(&str, &str, &str, &str)] = &[
     (
         "an inner item that reads the outer item's binding",
         "inner-",
-        "text:((((v1[0]+\":\")",
-        "text:((((v[0]+\":\")",
+        "text:(v1[0]+\":\"+",
+        "text:(v[0]+\":\"+",
     ),
     (
         "a quoted attribute that leaves apostrophes unescaped",

@@ -16,6 +16,7 @@ impl OpenStage {
         options: &Build,
         census: &census::Census,
     ) -> Result<(), Box<Diagnostic>> {
+        census.findings.go_on()?;
         // The opening host owns the directory containing its publication.
         let Some(dir) = options.out.parent().filter(|_| census.session_selection) else {
             return Ok(());

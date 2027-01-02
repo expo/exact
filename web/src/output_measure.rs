@@ -42,6 +42,8 @@ pub struct CheckJobs {
     pub listen: Option<crate::Listen>,
     /// Report progress for this check even when the caller shares a process with other checks.
     pub progress: bool,
+    /// Ends the check early once it is set. What it reports then means nothing.
+    pub stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     #[cfg(any(test, feature = "worker-counts"))]
     pub counts: Option<std::sync::Arc<std::sync::Mutex<Vec<(&'static str, usize)>>>>,
 }

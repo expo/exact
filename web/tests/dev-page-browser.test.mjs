@@ -906,3 +906,105 @@ test('a changed grant and a repaired build reload the page, and the terminal say
     await text('Count 0');
     assert.match(log(), /an open page reloads, because it shows the error of a failed build\.\n/);
   }), 60_000);
+
+for (const engine of engines) test(`${engine} keeps the page beside the errors of what it leaves out`, () => {
+  const error = ' aria-controls="absent"';
+  return dev(engine, {'app.contract': `component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button \`Count \${count}\` press=add
+      Card(busy=false)
+component Card(busy: bool):
+  view:
+    column:
+      if busy:
+        text "Wait"${error}
+      else:
+        text "Ready"
+`}, async ({page, save, text, stays, log}) => {
+    await page.getByText('Count 0').click();
+    const notice = page.locator('[data-exact-findings]');
+    await notice.getByText(/Errors in parts that this page leaves out \(.+-1\)/).waitFor();
+    assert.match(await notice.locator('pre').innerText(), /absent/);
+    assert.equal(log().match(/check failed/g).length, 1, log());
+    await text('Count 1');
+    // A save that leaves the error in names it for the new page only.
+    save('app.contract', ['"Ready"', '"Done"']);
+    await text('Done');
+    await notice.getByText(/\(.+-2\)/).waitFor();
+    assert.equal(await notice.count(), 1);
+    await notice.getByRole('button', {name: 'Hide'}).click();
+    assert.equal(await notice.count(), 0);
+    save('app.contract', [error, ''], ['"Done"', '"Repaired"']);
+    await text('Repaired');
+    while (!log().includes('has no errors now')) await Bun.sleep(20);
+    assert.equal(await notice.count(), 0);
+    await text('Count 1');
+    await stays();
+  });
+}, 60_000);
+
+const omitted = `component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button t("count", n=count.toString()) press=add
+      Card(busy=false)
+component Card(busy: bool):
+  view:
+    column:
+      if busy:
+        text "Wait" aria-controls="absent"
+      else:
+        text "Ready"
+`;
+
+for (const engine of engines) test(`${engine} names the errors of what it leaves out for no other build`, () =>
+  dev(engine, {
+    'app.contract': omitted,
+    'strings/en.json': '{"count": "Count {n}"}',
+    'strings/de.json': '{"count": "Zahl {n}"}',
+  }, async ({page, save, text, stays, log}) => {
+    const notice = page.locator('[data-exact-findings]');
+    const told = async line => { while (!log().includes(line)) await Bun.sleep(20); };
+    await notice.getByText(/\(.+-1\)/).waitFor();
+    // An edit of the words starts no check, and the errors hold for the new version.
+    save('strings/en.json', ['Count', 'Total']);
+    await text('Total 0');
+    await notice.getByText(/\(.+-2\)/).waitFor();
+    assert.equal(log().match(/check failed/g).length, 1, log());
+    await page.evaluate(() => {
+      window.named = [];
+      new MutationObserver(() => {
+        const name = document.querySelector('[data-exact-findings]')?.dataset.exactFindings;
+        if (name) named.push(name);
+      }).observe(document.documentElement, {childList: true});
+    });
+    // The answer about the third build arrives with its errors, and the page gets the fourth.
+    let asked, answer;
+    const held = new Promise(done => { asked = done; });
+    const go = new Promise(done => { answer = done; });
+    await page.route('**/__exact_dev/version*', async route => {
+      asked();
+      await go;
+      await route.continue();
+    });
+    await held;
+    save('app.contract', ['"Ready"', '"Third"']);
+    await told('-3). The page leaves out');
+    await page.route(url => url.pathname === '/', async route => {
+      save('app.contract', [' aria-controls="absent"', ''], ['"Third"', '"Fourth"']);
+      await told('has no errors now');
+      await route.continue();
+    });
+    answer();
+    await text('Fourth');
+    await page.waitForFunction(() => !document.querySelector('[data-exact-findings]'));
+    assert.deepEqual(await page.evaluate(() => named.filter(name => name.endsWith('-4'))), []);
+    await stays();
+  }), 60_000);

@@ -797,7 +797,7 @@ EXACT_FRAMING_CENSUS=progress exact dev web --once --no-interactive 2> progress.
 grep '"boundary":"web_publish"' progress.txt
 ```
 
-If a constant removes a branch, the publisher first checks the full plan for errors. Those `web_prepare` lines have `"check_only":1`. To see the memory of both steps, run this.
+If a constant removes a branch, the publisher first checks the full plan for errors. Those `web_prepare` lines have `"check_only":1`. `exact dev web` without `--once` serves the page first and [checks the full plan after it](../../@main/web/REFERENCE.md#errors-in-parts-that-the-page-leaves-out). To see the memory of both steps, run this.
 
 ```sh
 grep -E '"phase":"web_prepare"|"ended":"web_views"' progress.txt

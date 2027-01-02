@@ -2,8 +2,8 @@ import { assertBunVersion } from '../../web/bun-pin.mjs';
 assertBunVersion();
 // The example's frames, with no shadow and then with the sun's, built natively
 // and in a page under both toolchains, drawn by the browser's ring: equal encoded
-// frames, digest for digest, and pictures within LLP 1183 D14's band of the
-// native ones and of the kept pictures.
+// frames, but for uploads that a page sends in its own order (`upload-order.mjs`),
+// and pictures within LLP 1183 D14's band of the native ones and of the kept pictures.
 // `--seed host-constant` builds the pages with a shader constant of their own,
 // which the check must refuse.
 import assert from 'node:assert/strict';
@@ -110,12 +110,14 @@ const ring = await cargoArtifact(['build', '--release', '--manifest-path', 'gpu/
 await copyFile(ring, `${dist}/fixture.wasm`);
 for (const name of ['command-reader.mjs', 'reply-schema.mjs', 'page.mjs', 'ring.mjs']) await copyFile(`gpu/ring/${name}`, `${dist}/${name}`);
 await copyFile('gpu/web/shared/replies.mjs', `${dist}/shared/replies.mjs`);
+await copyFile('game/3d/tests/upload-order.mjs', `${dist}/upload-order.mjs`);
 for (const name of clusters ? ['room'] : models || animated || socketLamps ? [] : ['example', 'shadowed']) {
   const kept = (await readFile(`game/3d/tests/${name}.hex`, 'utf8')).replace(/\s/g, '');
   await writeFile(`${dist}/${name}.hex`, kept);
 }
 await writeFile(`${dist}/index.html`, '<!doctype html><canvas id="target" width="96" height="64"></canvas>');
 await writeFile(`${dist}/check.mjs`, `import { make, decodeReplies } from './page.mjs';
+import { sameFrame } from './upload-order.mjs';
 const hex = s => Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
 const hash = bytes => { let h = 0xcbf29ce484222325n; for (const b of bytes) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n); return h.toString(16); };
 const band = (a, b) => a.length !== b.length ? Infinity : Math.max(...a.map((v, p) => Math.abs(v - b[p])));
@@ -153,8 +155,8 @@ export async function check(name) {
   const native = await (await fetch('./native.json')).json(), failures = [], digests = [], bands = [];
   if (frames.length !== native.length) failures.push(name + ': ' + frames.length + ' frames, native ' + native.length);
   for (const [i, frame] of frames.entries()) {
-    const a = hash(frame), b = hash(hex(native[i].frame)); digests.push(a);
-    if (a !== b) failures.push(name + ' frame digest ' + i + ': ' + a + ' != ' + b);
+    const expected = hex(native[i].frame), digest = hash(frame); digests.push(digest);
+    if (!sameFrame(frame, expected)) failures.push(name + ' frame digest ' + i + ': ' + digest + ' != ' + hash(expected));
   }
   const read = await pictures(frames), kept = [];
   if (${models}) {
