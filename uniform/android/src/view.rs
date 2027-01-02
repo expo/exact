@@ -206,14 +206,14 @@ pub struct View {
 }
 
 impl View {
-    /// Begins what [`Self::open`] waits for.
+    /// As [`Gpu::prepare`] says.
     pub fn prepare(cache: PathBuf) {
         Gpu::prepare(cache);
     }
 
     /// Opens a view that keeps its compiled shaders in a file, which only this app can write. What it gives besides is as
     /// [`Gpu::open`] says.
-    pub fn open(cache: PathBuf) -> Result<(Self, Option<Receiver<()>>), String> {
+    pub fn open(cache: PathBuf) -> Result<(Self, Receiver<()>), String> {
         let (gpu, compiled) = Gpu::open(cache)?;
         let view = Self {
             scene: Snapshot::default(),
