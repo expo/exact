@@ -239,10 +239,10 @@ fn subject(plan: &Plan, scope: &Scope, depth: u64) -> Subject {
     if let Some(subject) = cache.borrow().get(&region) {
         return subject.clone();
     }
-    // Read the subject in its outer scope. Its helpers belong only to the
-    // real emission, and repeated reads of an outer row share this probe.
+    // Probe the outer scope without selecting helpers for the page. Cache the rows
+    // even when the first reader asks only for the type.
     let probe = plan.style_probe();
-    let mut outer = scope.clone().probe().unprinted();
+    let mut outer = scope.clone().probe().unprinted().typed_choices();
     outer.shift += depth as u32 + 1;
     outer.range_reads = None;
     let code = plan.region(region).subject;

@@ -991,3 +991,75 @@ check('region', 'thin');
 "#,
     );
 }
+
+#[test]
+fn select_omits_its_implicit_role_when_an_enum_returns_to_it() {
+    use crate::component_factories::component_dom;
+
+    let html = crate::expr_tests::build(
+        r#"enum Role = "combobox" | "menu"
+component App:
+  state kind: Role = "menu"
+  action change:
+    kind = "combobox"
+  view:
+    column:
+      button "Change" press=change
+      select role=kind aria-label="Pick" value="a":
+        option "A" value="a"
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&html),
+        r#"
+const role = () => root.firstElementChild.children[1].getAttribute('role');
+if (role() !== 'menu') throw Error(walk(root));
+buttons(root)[0].onclick(ev());
+if (role() !== null) throw Error(walk(root));
+"#,
+    );
+}
+
+#[test]
+fn a_symbol_inside_either_enum_control_role_stays_decorative() {
+    let html = crate::expr_tests::build(
+        r#"enum Role = "button" | "link"
+component App:
+  state kind: Role = "button"
+  action change:
+    kind = "link"
+  view:
+    row role=kind aria-label="Add" press=change:
+      image "symbol:add"
+"#,
+    )
+    .unwrap();
+    let (_, svg) = html.split_once("<svg ").unwrap();
+    assert!(svg
+        .split_once('>')
+        .unwrap()
+        .0
+        .contains(r#"aria-hidden="true""#));
+}
+
+#[test]
+fn progressive_blur_requires_a_material_enum_that_can_select_it() {
+    let source = r#"enum Material = "regular" | "thin"
+type Panel = { surface: Material }
+component App:
+  state panel: Panel = Panel(surface="regular")
+  action change:
+    panel = Panel(surface="thin")
+  view:
+    column:
+      button "Change" press=change
+      row backgroundMaterial=panel.surface progressiveBlurRadius=24
+"#;
+    let publish = crate::expr_tests::build;
+    assert!(publish(source)
+        .unwrap_err()
+        .contains("progressiveBlurRadius"));
+    let html = publish(&source.replace("thin", "progressive-blur")).unwrap();
+    assert!(html.contains("[data-exact-material=progressive-blur]"));
+}
