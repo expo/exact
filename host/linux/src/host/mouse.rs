@@ -148,6 +148,9 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.end_pan(None)?;
         self.pointer_leave();
         let dialogs = self.companion.open_modals.len();
+        let popovers = self.menus.serial;
+        let on_slider = |node| self.slider_at(node, x, y).is_some();
+        let slides = presses && self.hit(x, y).is_some_and(on_slider);
         // Before the press moves the focus and closes a popover.
         let heard = self.hear_early((x, y), at, keys)?;
         let holder = self.pointer_target(x, y, PointerHandlers::listens);
@@ -162,13 +165,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             self.hold(node, corner, at, keys, heard.is_none())?;
         }
         let covered = self.companion.open_modals.len() > dialogs;
-        // The focus stays in a dialog that a listener opened, and a slider behind it ends its press.
-        #[cfg(feature = "slider")]
-        if covered && self.hit(x, y).and_then(|n| self.kind(n)) == Some(Kind::Range) {
-            return self.pointer_cancel();
-        }
+        // The focus stays in a dialog that a listener opened.
         if presses && !covered {
-            self.pointer_down(x, y)?;
+            self.press_down(x, y, std::time::Instant::now(), popovers)?;
+        }
+        // A listener disabled, hid or covered the slider.
+        if slides && self.slider_position().is_none() {
+            return self.pointer_cancel();
         }
         // A drag in a field selects text, and one on a slider moves its thumb.
         let field = !presses || self.pressed.is_some_and(|node| self.editable(node));

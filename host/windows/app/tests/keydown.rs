@@ -455,7 +455,7 @@ component App:
 
     /// Press a key as the window does for one that is a modifier.
     fn modifier(display: &mut Display<Standard>, key: usize, l: isize, held: Held) {
-        let (name, held) = exact_windows::modifier_key(key, l, held).unwrap();
+        let (name, held) = exact_windows::modifier_key(key, l, held, || true).unwrap();
         down(
             display,
             Stroke(name, held, l & 1 << 30 != 0),
@@ -499,10 +499,13 @@ component App:
             ..control
         };
         let extended = 1 << 24;
-        let name = |key, l, held| exact_windows::modifier_key(key, l, held);
+        let name = |key, l, held| exact_windows::modifier_key(key, l, held, || true);
         assert_eq!(name(0x11, 0, control), Some(("Control", control)));
         assert_eq!(name(0x12, 0, both), Some(("Alt", both)));
         assert_eq!(name(0x12, extended, both), Some(("AltGraph", NONE)));
+        // The right Alt beside a held Control, in a layout without AltGr.
+        let plain = exact_windows::modifier_key(0x12, extended, both, || false);
+        assert_eq!(plain, Some(("Alt", both)));
         assert_eq!(name(0x5b, extended, NONE), Some(("Meta", NONE)));
         assert_eq!(name(0x41, 0, NONE), None);
         // AltGr presses nothing and moves no focus.

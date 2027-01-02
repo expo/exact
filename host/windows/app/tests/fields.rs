@@ -1409,6 +1409,9 @@ fn a_field_knows_the_press_that_was_on_it() {
     window.send(Input::Expose);
     assert!(window.active().outer.contains(at.0, at.1));
     assert_eq!(window.active().pressed, None);
+    // The editor has a press of its own there already, which it must not repeat.
+    window.send(Input::FieldDown(at.0, at.1, Held::default()));
+    assert_eq!(window.active().pressed, None);
     // The other field had the press. Its key gives this one the focus.
     window.click("other");
     assert!(window.active().pressed.is_some());

@@ -446,3 +446,81 @@ fn a_press_is_heard_before_it_moves_the_focus() {
     let close = display.host.find("close");
     assert!(close.is_some() && display.host.focus() == close);
 }
+
+/// A press closes the popovers that were open before it, and none that its listener opens.
+#[test]
+fn a_popover_that_a_press_opens_stays_open() {
+    let source = r##"component App:
+  state log = ""
+  action say(what: string, e: ToggleEvent):
+    log = `${log}${what} ${e.newState}; `
+  action late:
+    showPopover("late", source="box")
+  action pinned:
+    showPopover("pinned", source="box")
+  view:
+    column width=300 height=400:
+      box id="box" width=300 height=40 EVENT=late
+      button "Late" EVENT=late width=150 height=40
+      box width=300 height=40 EVENT=pinned
+      button "Early" popovertarget="early" width=150 height=40
+      box width=300 height=40
+      text log testId="log"
+      column id="early" popover="auto" position-area="right" width=80 height=40 toggle=say("early"):
+        text "Early"
+      column id="late" popover="auto" position-area="right" width=80 height=40 toggle=say("late"):
+        text "Late"
+      column id="pinned" popover="manual" position-area="right" width=80 height=40 toggle=say("pinned"):
+        text "Pinned"
+"##;
+    for event in ["pointerdown", "pointerdowncapture"] {
+        let mut display = open(&source.replace("EVENT", event));
+        send(&mut display, [Resize((300, 400), 96), Expose]);
+        let mut before = String::new();
+        for (y, log) in [
+            (20, "late open; "),
+            (180, "late closed; "),
+            (60, "late open; "),
+            (180, "late closed; "),
+            (140, "early open; "),
+            (20, "early closed; late open; "),
+            (180, "late closed; "),
+            (140, "early open; "),
+            (100, "pinned open; early closed; "),
+        ] {
+            let press = [MouseDown(20, y, NONE), MouseUp(20, y, NONE)];
+            send(&mut display, press);
+            support::show(&mut display);
+            let after = display.host.text("log").unwrap();
+            assert_eq!(after.strip_prefix(&before), Some(log), "{event}: {y}");
+            before = after;
+        }
+    }
+}
+
+#[test]
+fn a_slider_that_its_listener_takes_away_ends_the_press() {
+    let source = r##"component App:
+  state log = ""
+  state off = false
+  action say(what: string):
+    log = `${log}${what}; `
+  action moved(what: string, to: number):
+    log = `${log}${what}; `
+  action down:
+    log = `${log}down; `
+    off = true
+  view:
+    column width=300 height=400:
+      input type="range" value=50 GONE pointerdown=down pointermove=say("move") pointerup=say("up") pointercancel=say("cancel") input=moved("input") change=moved("change") aria-label="Level" width=200 height=40
+      text log testId="log"
+"##;
+    for gone in ["disabled=off", r#"display=(off ? "none" : "flex")"#] {
+        let mut display = open(&source.replace("GONE", gone));
+        send(&mut display, [Resize((300, 400), 96), Expose]);
+        send(&mut display, [MouseDown(20, 20, NONE), Expose]);
+        send(&mut display, [drag(60, 20, NONE), MouseUp(60, 20, NONE)]);
+        let log = display.host.text("log").unwrap();
+        assert_eq!(log, "down; cancel; ", "{gone}");
+    }
+}

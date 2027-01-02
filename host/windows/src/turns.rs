@@ -144,13 +144,14 @@ pub fn dispatch_composed(
     )
 }
 
-/// Where the primary button went down, in client pixels.
+/// Where the primary button went down in the page, in client pixels. The editor of a field has a
+/// [`Input::FieldDown`] already, and repeats only a press that it did not get.
 #[cfg(feature = "forms")]
 fn pressed(input: &Input) -> Option<(i32, i32)> {
     match *input {
         Input::Down(x, y) => Some((x, y)),
         #[cfg(feature = "pointers")]
-        Input::MouseDown(x, y, _) | Input::FieldDown(x, y, _) => Some((x, y)),
+        Input::MouseDown(x, y, _) => Some((x, y)),
         _ => None,
     }
 }

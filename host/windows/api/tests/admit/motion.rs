@@ -84,6 +84,20 @@ fn a_state_scales_a_box() {
     }
 }
 
+/// The plain program has no motion engine, so it would show the button unchanged.
+#[test]
+fn a_pressed_look_needs_the_standard_program() {
+    let page = |style: &str| {
+        plan(&format!(
+            "component App:\n  action go:\n    focus(\"b\")\n  view:\n    button \"b\" id=\"b\" press=go:\n      :active:\n        {style}\n"
+        ))
+    };
+    for style in ["opacity=0.5", "opacity=(1 > 0 ? 0.5 : 1)", "scale=0.5"] {
+        let runner = admit(&page(style), &App::default()).unwrap();
+        assert_eq!(runner, Runner::Standard, "{style}");
+    }
+}
+
 #[test]
 fn a_motion_that_a_window_does_not_play_names_what_it_does() {
     let moving = |rule: &str, element: &str| {

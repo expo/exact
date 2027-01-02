@@ -40,7 +40,7 @@ pub use family::run_windows;
 mod hotkey;
 #[cfg(feature = "surfaces")]
 pub(crate) mod ime;
-mod keys;
+pub(crate) mod keys;
 use keys::{message_keys, modifiers};
 #[cfg(feature = "authored-tests")]
 pub(super) mod observations;

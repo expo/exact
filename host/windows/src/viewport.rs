@@ -201,14 +201,20 @@ pub fn key_code(key: usize, l: isize) -> u16 {
 /// The name of a modifier key that is pressed alone, and the modifiers as the page reads them.
 ///
 /// Windows sends AltGr as Control and then the right Alt. Its characters come without either, so
-/// the page reads `AltGraph` without them too.
+/// the page reads `AltGraph` without them too. `graph` answers whether the keyboard's layout has an
+/// AltGr. Without one, the key is an Alt beside a held Control.
 #[cfg(feature = "forms")]
-pub fn modifier_key(key: usize, l: isize, held: Held) -> Option<(&'static str, Held)> {
+pub fn modifier_key(
+    key: usize,
+    l: isize,
+    held: Held,
+    graph: impl FnOnce() -> bool,
+) -> Option<(&'static str, Held)> {
     let extended = l >> 24 & 1 != 0;
     Some(match key {
         0x10 => ("Shift", held),
         0x11 => ("Control", held),
-        0x12 if extended && held.control => {
+        0x12 if extended && held.control && graph() => {
             let held = Held {
                 control: false,
                 alt: false,
@@ -253,7 +259,8 @@ impl Targets {
         l: isize,
         held: Held,
     ) -> Option<(&'static str, Held)> {
-        modifier_key(key, l, held).filter(|_| self.keys.modifiers)
+        let heard = self.keys.modifiers;
+        heard.then(|| modifier_key(key, l, held, crate::win32::keys::has_graph))?
     }
 }
 
