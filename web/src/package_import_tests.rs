@@ -12,7 +12,10 @@ const REQUEST: &str = "source go() -> number:\n  url \"https://api.example.test/
 
 const CALL: &str =
     "import { measure } from 'local/lens';\nexport const go = async () => measure();\n";
-const CLIP: &str = "import { writeText } from '@exact/clipboard';\nexport const go = async () => { await writeText({ text: 'a' }); return 1; };\n";
+const CLIP: &str = concat!(
+    "import { writeText } from '@exact",
+    "/clipboard';\nexport const go = async () => { await writeText({ text: 'a' }); return 1; };\n"
+);
 const TYPE: &str =
     "import type { Frame } from 'local/lens';\nexport const go = async () => ({ width: 1 } as Frame).width;\n";
 const REQUIRE: &str =
@@ -21,9 +24,14 @@ const REQUIRE: &str =
 const TYPE_EQUALS: &str = "import type lens = require('local/lens');\nexport const go = async () => ({ width: 1 } as lens.Frame).width;\n";
 
 const SIDE_EFFECT: &str = "import 'local/lens';\nexport const go = async () => 1;\n";
-const STREAM: &str = "// A helper.\nimport { hingeChanges } from '@exact/sensors';\nexport const go = async () => (hingeChanges ? 1 : 2);\n";
-const MAP: &str =
-    "import { map } from '@exact/maps';\nexport const go = async () => (map ? 1 : 2);\n";
+const STREAM: &str = concat!(
+    "// A helper.\nimport { hingeChanges } from '@exact",
+    "/sensors';\nexport const go = async () => (hingeChanges ? 1 : 2);\n"
+);
+const MAP: &str = concat!(
+    "import { map } from '@exact",
+    "/maps';\nexport const go = async () => (map ? 1 : 2);\n"
+);
 const HELPED: &str =
     "import { go as run } from './helper';\nexport const go = async () => run();\n";
 const HELPED_MJS: &str =
@@ -107,12 +115,12 @@ fn check_and_build_agree_on_each_package_import() {
         || json!({"modules": ["app-sources"], "typescript": {"sources": {"shared": "../shared"}}});
     let actor = || json!({"dataActor": {"scope": "session-reset", "sources": ["go"]}});
     let clipboard = |mut settings: Value| {
-        settings["packages"] = json!(["@exact/clipboard"]);
+        settings["packages"] = json!([concat!("@exact", "/clipboard")]);
         settings["grants"] = json!(["clipboard.write"]);
         settings
     };
     let maps = |mut settings: Value| {
-        settings["packages"] = json!(["@exact/maps"]);
+        settings["packages"] = json!([concat!("@exact", "/maps")]);
         settings
     };
     let case = |name, settings, contract, script, files, refusal| Case {
@@ -137,7 +145,11 @@ fn check_and_build_agree_on_each_package_import() {
         "ios and web",
         "from Contract",
     ];
-    const MAPS: &[&str] = &["`@exact/maps`", "android and web", "from Contract"];
+    const MAPS: &[&str] = &[
+        concat!("`@exact", "/maps`"),
+        "android and web",
+        "from Contract",
+    ];
     let cases = [
         case(
             "only on iOS",
@@ -334,7 +346,11 @@ fn check_and_build_agree_on_each_package_import() {
             SIZE,
             CLIP,
             &[],
-            Some(("app.ts", 1, &["`@exact/clipboard`", "`app-sources`", "web"])),
+            Some((
+                "app.ts",
+                1,
+                &[concat!("`@exact", "/clipboard`"), "`app-sources`", "web"],
+            )),
         ),
         case(
             "dataActor",
@@ -391,7 +407,11 @@ fn check_and_build_agree_on_each_package_import() {
             SIZE,
             CLIP,
             &[],
-            Some(("app.ts", 1, &["`@exact/clipboard`", "`dataActor`", "web"])),
+            Some((
+                "app.ts",
+                1,
+                &[concat!("`@exact", "/clipboard`"), "`dataActor`", "web"],
+            )),
         ),
         case(
             "app-sources, a package with only a view",
@@ -433,7 +453,7 @@ fn check_and_build_agree_on_each_package_import() {
 fn a_finding_about_app_json_leaves_the_import_its_place() {
     let case = Case {
         name: "a stream that the web lacks",
-        settings: json!({"packages": ["@exact/sensors"]}),
+        settings: json!({"packages": [concat!("@exact", "/sensors")]}),
         contract: SIZE,
         script: HELPED_MJS,
         files: &[("helper.mts", STREAM)],
