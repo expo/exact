@@ -345,6 +345,8 @@ pub(super) struct ParagraphData {
     parts: RefCell<Parts>,
     /// In the order of the text.
     words: RefCell<Vec<Widget>>,
+    /// Where the lines stood when the words were last placed over them.
+    align: Cell<f32>,
     moved: RefCell<Vec<Moved>>,
     /// The pixels that the underlines lie on, and what tells when these change.
     pixels: Cell<Pixels>,
@@ -464,9 +466,6 @@ impl ParagraphData {
             words.push(widget);
         }
         old.iter().for_each(WidgetExt::unparent);
-        if !words.is_empty() {
-            paragraph.queue_allocate();
-        }
         self.words.replace(words);
     }
 
@@ -756,12 +755,21 @@ impl Paragraph {
         let imp = self.imp();
         self.set_overflow(self.label().overflow());
         imp.dark.set(c.palette.dark);
-        imp.parts.replace(parts(c).cloned().unwrap_or_default());
+        let old = imp.parts.replace(parts(c).cloned().unwrap_or_default());
         imp.moved.replace(text::moved(c));
         if imp.moved.borrow().is_empty() {
             imp.leave_pixels();
         }
-        imp.bind_words();
+        let changed = old.spans != imp.parts.borrow().spans;
+        if changed {
+            imp.bind_words();
+        }
+        // GTK places the text again after every change but this one.
+        let align = self.label().xalign();
+        let moved = imp.align.replace(align) != align;
+        if (changed || moved) && !imp.words.borrow().is_empty() {
+            self.queue_allocate();
+        }
         self.queue_draw();
     }
 

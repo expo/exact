@@ -104,6 +104,73 @@ fn a_screen_reader_finds_and_presses_a_word() {
     state.window.destroy();
 }
 
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_word_hides_with_what_is_around_it_and_is_named_as_it_shows() {
+    let plan = contract::compile(
+        r#"component App:
+  state hidden = true
+  action run:
+    hidden = !hidden
+  view:
+    column width=240:
+      button "Turn" testId="turn" press=run
+      column aria-hidden=hidden:
+        text testId="box":
+          text "In a box, "
+          text "one" role="link" press=run
+      text aria-hidden=hidden testId="whole":
+        text "In a text, "
+        text "two" role="link" press=run
+      text testId="part":
+        text aria-hidden=hidden:
+          text "In a part, "
+          text "three" role="link" press=run
+      text testId="names":
+        text role="link" press=run:
+          text "ask "
+          text "us" font-weight=700
+        text " or "
+        text role="link" press=run:
+          text "re"
+          text "ad" font-weight=700
+"#,
+    )
+    .unwrap();
+    let host: Host<(), _> = Host::boot(plan, "/", (), (), (240, 400)).unwrap();
+    let [turn, r#box, whole, part, names] =
+        ["turn", "box", "whole", "part", "names"].map(|id| target(&host, id));
+    let actions = [
+        Action::Presented(1),
+        Action::Press(turn),
+        Action::Presented(2),
+        Action::End,
+    ];
+    let frames = replies(host, actions);
+    assert_eq!(frames.len(), 2);
+    let mut state = button_window(mpsc::channel().0);
+    state.window.present();
+    let mut found = Vec::new();
+    for (frame, hidden) in frames.into_iter().zip([true, false]) {
+        state.present(frame).unwrap();
+        for (text, name) in [(r#box, "one"), (whole, "two"), (part, "three")] {
+            let word = words(&state.widgets[&text].widget).remove(0);
+            let unread = motion::hidden_from_assistive_technology(&word);
+            if (word.is_focusable(), unread) != (!hidden, hidden) {
+                found.push(format!("{name} with hidden={hidden}: {unread}"));
+            }
+        }
+        let words = words(&state.widgets[&names].widget);
+        for (word, name) in words.iter().zip(["ask us", "read"]) {
+            if !says(word, name) {
+                found.push(format!("no {name:?}"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:?}");
+    state.window.destroy();
+}
+
 #[cfg(feature = "context-menus")]
 mod hand {
     use super::*;
@@ -278,6 +345,85 @@ mod hand {
             hand.click("1", "Italic").await;
             focused(&hand, "rules").await;
             assert!(!passed.get(), "the focus went by way of a neighbour");
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_word_moves_only_with_its_text() {
+        const APP: &str = r#"component App:
+  state log = "Log"
+  state right = false
+  state lead = "iiii"
+  action tick:
+    log = `${log} tick`
+  action turn:
+    right = !right
+  action widen:
+    lead = "WWWW"
+  view:
+    column width=300 gap=8:
+      button "Tick" press=tick
+      button "Turn" press=turn
+      button "Widen" press=widen
+      text text-align=(right ? "right" : "left"):
+        text lead
+        text "rules" role="link" press=tick
+      text log
+"#;
+        let name = "worker::tests::pressed_words::hand::a_word_moves_only_with_its_text";
+        in_window(name, contract::compile(APP).unwrap(), async {
+            let hand = Hand::opened("Tick").await;
+            let rules = find(&hand, "rules").await;
+            hand.drawn().await;
+            let x = |w: &Widget| w.compute_bounds(&w.parent().unwrap()).unwrap().x();
+            let left = x(&rules);
+            hand.click("1", "Turn").await;
+            hand.eventually(|_| x(&rules) > left + 50.).await;
+            // A word without boxes gets them again when its text places it.
+            native::place_word(&rules, Vec::new());
+            hand.click("1", "Tick").await;
+            hand.shows("Log tick").await;
+            hand.drawn().await;
+            assert_eq!(native::word(&rules), Some(Vec::new()), "placed again");
+            hand.click("1", "Turn").await;
+            hand.eventually(|_| native::word(&rules).is_some_and(|p| p.len() == 1))
+                .await;
+            assert_eq!(x(&rules), left);
+            // The word is at the same bytes of the new text.
+            hand.click("1", "Widen").await;
+            hand.eventually(|_| x(&rules) > left + 5.).await;
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_dialog_gives_the_focus_to_a_word() {
+        const APP: &str = r#"component App:
+  state log = "Log"
+  action run(name: string):
+    log = `${log} ${name}`
+  view:
+    column width=300 gap=8:
+      button "Ask" commandfor="ask" command="show-modal"
+      text log
+      dialog id="ask" aria-label="Terms" width=280 height=160:
+        text:
+          text "Read "
+          text "nothing" role="link" disabled=true press=run("nothing")
+          text " or "
+          text "the terms" role="link" press=run("terms")
+        button "Done" commandfor="ask" command="close"
+"#;
+        let name = "worker::tests::pressed_words::hand::a_dialog_gives_the_focus_to_a_word";
+        in_window(name, contract::compile(APP).unwrap(), async {
+            let hand = Hand::opened("Ask").await;
+            hand.click("1", "Ask").await;
+            focused(&hand, "the terms").await;
+            hand.key("Return").await;
+            hand.shows("Log terms").await;
             hand.0.close();
         });
     }

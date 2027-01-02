@@ -24,9 +24,11 @@ pub(in crate::desktop) struct Word {
 }
 
 impl Word {
+    /// `text` is the text that the word is in.
     pub fn read(
         scene: &exact_scene::Snapshot,
         item: &exact_scene::Item,
+        text: u32,
         companion: &exact_core_engine::TerminalCompanion,
     ) -> Option<Self> {
         let id = item.node.node;
@@ -34,18 +36,28 @@ impl Word {
         let authored = scene.row::<Authored>(id);
         let state = authored.map_or(0, |(row, _)| row.state);
         let name = scene.name(id).filter(|name| !name.is_empty());
+        let hides = |id: u32| {
+            let authored = scene.row::<Authored>(id);
+            authored.is_some_and(|(row, _)| row.state & state::HIDDEN != 0)
+        };
+        let around = std::iter::successors(Some(id), |&id| scene.parent(id));
         let off = item.node.flags & flag::DISABLED != 0 || companion.authored_inert(scene, id);
         Some(Self {
             role: scene.role(id).unwrap_or(Role::None),
             name: name.unwrap_or_else(|| crate::paint::label(scene, id)),
             state,
             enabled: !off,
-            hidden: state & state::HIDDEN != 0,
+            hidden: around.take_while(|&id| id != text).any(hides),
             toggle: meta.toggle,
             mouse: meta.mouse_press,
             passes: meta.pointer_ignored,
             keeps_focus: companion.retains_focus(scene, id),
         })
+    }
+
+    /// Screen readers skip the text it is in.
+    pub fn hide(&mut self) {
+        self.hidden = true;
     }
 
     /// Whether the keys reach it. `aria-hidden` leaves it to the pointer.

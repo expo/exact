@@ -799,7 +799,7 @@ fn parent_reads_press_in_its_own_padding_box() {
 #[test]
 fn buttons_without_handlers_and_dialog_commands_bubble() {
     let mut logs = Vec::new();
-    for action in ["", "press=child"] {
+    for action in ["", "press=child", "press=stop"] {
         let mut display = open(&format!(
             r#"component App:
   state log = ""
@@ -807,6 +807,9 @@ fn buttons_without_handlers_and_dialog_commands_bubble() {
     log = `${{log}}P`
   action child:
     log = `${{log}}C`
+  action stop:
+    log = `${{log}}S`
+    stopPropagation()
   view:
     column:
       button press=parent aria-label="Parent":
@@ -822,7 +825,7 @@ fn buttons_without_handlers_and_dialog_commands_bubble() {
         support::click(&mut display, "done");
         logs.push(display.host.text("log").unwrap_or_default().to_owned());
     }
-    assert_eq!(logs, ["PP", "PC"]);
+    assert_eq!(logs, ["PP", "PC", "PS"]);
 }
 
 #[test]

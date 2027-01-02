@@ -87,7 +87,7 @@ pub(super) fn runs(
         let paint = palette.box_paint(scene, id).filter(inline::shows);
         let word = match id == node {
             true => None,
-            false => native::Word::read(scene, item, companion),
+            false => native::Word::read(scene, item, node, companion),
         };
         if id != node && (hears || takes || paint.is_some() || word.is_some()) {
             stack.push((id, palette, Some(spans.len())));

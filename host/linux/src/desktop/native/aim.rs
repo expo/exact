@@ -52,7 +52,10 @@ pub(in crate::desktop) fn focuses(
 }
 
 /// The widget of a word with a press, which its text holds.
-fn shown_word(widgets: &HashMap<Target, Native>, target: Target) -> Option<Widget> {
+pub(in crate::desktop) fn shown_word(
+    widgets: &HashMap<Target, Native>,
+    target: Target,
+) -> Option<Widget> {
     widgets.values().find_map(|n| {
         let paragraph = n.widget.downcast_ref::<inline::Paragraph>()?;
         paragraph.word(target)

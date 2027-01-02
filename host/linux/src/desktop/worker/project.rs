@@ -962,6 +962,11 @@ pub(super) fn project<const MOTION: bool>(
                 rect.h += amount;
             }
         }
+        if let Some(inner) = inner.as_mut().filter(|_| hidden) {
+            let words = inner.parts.spans.iter_mut();
+            let words = words.filter_map(|span| span.word.as_mut());
+            words.for_each(|word| word.hide());
+        }
         // The text of a button cannot be selected and has no links and no words with a press, so a
         // press on it reaches the button. In a box with a press, a text with any keeps them.
         if kind == Kind::Text {
