@@ -4,9 +4,10 @@
 //! Mutations omit the search hint, field padding or local draft.
 
 use exact_apple_tool::{root, simulator::Simulator};
-use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::{fs, path::Path, process::Command};
+
+#[path = "fields/list_search.rs"]
+mod list_search;
 
 fn sim_sdk() -> String {
     let out = Command::new("xcrun")

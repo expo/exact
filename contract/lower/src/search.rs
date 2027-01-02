@@ -7,14 +7,25 @@ pub(crate) fn check_placement(
     tag: &str,
     in_header: bool,
     bottom_toolbar_parent: bool,
+    first_in_list: bool,
     attrs: &[Attr],
 ) -> Result<(), LowerError> {
     let Some(a) = attrs.iter().find(|a| a.name == "searchBarPlacement") else {
         return Ok(());
     };
+    let mut words = Vec::new();
+    crate::values::string_leaves(&a.value, &mut words);
+    if words.iter().any(|(word, _)| *word == "list-header") {
+        if first_in_list && is_search(tag, attrs) && matches!(a.value, Expr::Str(..)) {
+            return Ok(());
+        }
+        return err(
+            "lower-attr-tag",
+            r#"write searchBarPlacement="list-header" literally on an input type="search" as the first child of a list"#,
+            a.span,
+        );
+    }
     if bottom_toolbar_parent && is_search(tag, attrs) {
-        let mut words = Vec::new();
-        crate::values::string_leaves(&a.value, &mut words);
         if words
             .iter()
             .any(|(word, _)| !matches!(*word, "button" | "automatic"))

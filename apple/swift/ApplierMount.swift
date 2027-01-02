@@ -72,7 +72,10 @@ extension SessionView {
       retireScrollInset(id, view, keepingDisplay: departing)
     #endif
     retireScrollEdgeHook(self, id, view, departing)
-    if let view, detach { detachView(id, view, pool: pool) }
+    if let view, detach {
+      let container = listSearchContainer(self, view)
+      detachView(id, container, pool: pool && container === view)
+    }
     if let view { retireHatch(self, view) }
     #if APPEARANCE
       groupedLines.retire(id, departing)
@@ -199,7 +202,9 @@ extension SessionView {
       #endif
       if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
       type = foregroundTextType(self, id, type)
-      if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
+      if let held = views[id],
+        Swift.type(of: listSearchContainer(self, held)) != type || hatchBindingLost(self, id, held)
+      {
         // A side row can change the view class without changing the node or its frame.
         onViewSwap()
         remove(id, pool: pool)
@@ -217,11 +222,12 @@ extension SessionView {
           worked("created", id)
           if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
         } else {
-          view = returning ?? makeControlView(self, type) ?? type.init()
+          let container = returning ?? makeControlView(self, type) ?? type.init()
+          view = listSearchEditor(self, container, id) ?? container
           if n.flags & SceneFlag.pressable != 0 && !isSystemPicker(self, view) {
             (view as? UIControl)?.addTarget(self, action: #selector(press), for: .touchUpInside)
           }
-          installEditor(self, view)
+          if view === container { installEditor(self, view) }
           #if APPEARANCE
             (view as? SceneScroll)?.host = self
             (view as? SceneBox)?.host = self
@@ -385,7 +391,7 @@ extension SessionView {
     #endif
     let key = ObjectIdentifier(target)
     var moved = false
-    let view = views[id]
+    let view = views[id].map { listSearchContainer(self, $0) }
     if let view, view.superview !== target,
       target.isDescendant(of: view) || wouldCycle(view.layer, under: target.layer)
     {
@@ -536,8 +542,11 @@ func wouldCycle(_ layer: CALayer, under parent: CALayer) -> Bool {
 @inline(__always) private func pointerView<T>(_: T, _: UInt32) -> Bool { false }
 /// `ContextClick` replaces this for an app that handles `contextmenu`.
 @inline(__always) private func contextView(_: some UIView, _: ExactSceneNode) -> Bool { false }
-// Opt-in multiline textarea hooks (`LLP 1245.000` S2, `P9`); concrete `Links.swift`
-// overloads outrank these only when the plan contains a `textarea`.
+// The selected editor supplies concrete overloads for its container and installation.
+private func listSearchContainer(_: some UIView, _ view: UIView) -> UIView { view }
+@inline(__always)
+private func listSearchEditor(_: some UIView, _: UIView, _: UInt32) -> UIView? { nil }
+@inline(__always)
 private func installEditor(_: some UIView, _: UIView) {}
 private func videoViewType(_: some UIView, _: UInt32) -> UIView.Type? { nil }
 private func syncLinkedFaces(_: some UIView, _: UInt32) {}

@@ -526,6 +526,11 @@ pub(crate) fn sections(
         .iter()
         .enumerate()
         .map(|(i, child)| {
+            if i == 0 && matches!(child, Node::Element { tag, attrs, .. }
+                if crate::search::is_search(tag, attrs) && attrs.iter().any(|a|
+                    a.name == "searchBarPlacement" && matches!(&a.value, Expr::Str(s, _) if s == "list-header"))) {
+                return Ok(child.clone());
+            }
             let position = fixed_start.then_some(i);
             over(child, &mut |node| {
                 section(list, node, position, class, declaration_arms)

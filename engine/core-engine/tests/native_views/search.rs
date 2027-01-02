@@ -17,6 +17,9 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
     isSearch = !isSearch
   view:
     column:
+      list height=120:
+        input type="search" bind=query aria-label="List search" searchBarPlacement="list-header" testId="list-search"
+        text "First"
       input type="search" list="cities" value=query input=edit aria-label="Bare search" testId="bare-search"
       input type="search" bind=query cancel=toggle aria-label="Overridden search" enterkeyhint="done" inputmode="numeric" testId="override-search"
       input type="text" value=query input=edit aria-label="Text with search hints" enterkeyhint="search" inputmode="search" testId="text-search-hints"
@@ -81,6 +84,8 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
 
     assert_eq!(hints(&snapshot, overridden).editor_events & 256, 256);
     assert_eq!(hints(&snapshot, bare).editor_events & 256, 0);
+    let header = find(&mut engine, "list-search");
+    assert_eq!(hints(&snapshot, header).editor_events, 1 << 18);
     let bare_h = hints(&snapshot, bare);
     assert_eq!(bare_h.search, 1, "bare input type=search sets search hint");
     assert_eq!(

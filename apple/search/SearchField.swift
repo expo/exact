@@ -29,19 +29,24 @@ class LineSearchField: UISearchTextField, FittedField {
 
 @MainActor func singleLineFieldType(_ view: SessionView, _ node: ExactSceneNode) -> UIView.Type {
   let id = node.node
+  let hints: ExactSceneFieldHints? = view.snapshot?.row(id, .fieldhints)
+  if let hints, let type = listSearchType(view, hints) {
+    return type
+  }
   if let held = view.views[id] as? UITextField,
     nativeSearchField(held) || held.markedTextRange != nil
   {
     return type(of: held)
   }
   if node.flags & SceneFlag.fieldBare == 0,
-    let r: ExactSceneFieldHints = view.snapshot?.row(id, .fieldhints), r.search != 0
+    let r = hints, r.search != 0
   {
     return inlineSearchType(view, r) ?? SessionView.PlatformSearchField.self
   }
   return SessionView.PlatformTextField.self
 }
 
+private func listSearchType(_: some UIView, _: ExactSceneFieldHints) -> UIView.Type? { nil }
 private func inlineSearchType(_: some UIView, _: ExactSceneFieldHints) -> UIView.Type? { nil }
 
 @inline(__always) func tracksFieldSwaps(_: SessionView) -> Bool { true }

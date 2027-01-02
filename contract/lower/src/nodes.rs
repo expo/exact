@@ -587,6 +587,13 @@ impl Lowerer<'_> {
             Some((text, _)) => (std::slice::from_ref(text), &[][..]),
             None => (positional.as_slice(), children),
         };
+        crate::search::check_placement(
+            tag,
+            self.in_header,
+            self.bottom_toolbar_parent,
+            parent_tag == Some("list") && order == 0,
+            expanded,
+        )?;
         self.check_control_attributes(tag, parent_tag, expanded, kind)?;
         let popup = controls::pushed_select(tag, expanded, self.cx.ios_target)?;
         let expanded = popup.as_deref().unwrap_or(expanded);

@@ -119,6 +119,8 @@ impl SwiftHooks {
         self.keyboard_context = self.field && enabled(selection::keyboard_context);
         config.uikit.keyboard_context = self.keyboard_context;
         config.uikit.keyboard_accessory = textarea && enabled(selection::keyboard_accessory);
+        config.uikit.list_search = self.field && enabled(selection::list_search);
+        sources.swift(config.uikit.list_search, "search/ListSearch");
         config.uikit.inline_cancel = self.field && enabled(selection::inline_cancel);
         sources.swift(config.uikit.inline_cancel, "search/InlineSearch");
         config.uikit.number_field = self.field && enabled(selection::number_field);
@@ -239,6 +241,25 @@ fn inline_search_links_cancel_only_for_a_handler_or_reload() {
     ))
     .unwrap();
     assert!(!selection::inline_cancel(&header));
+    let list = contract::compile(
+        r#"component App:
+  view:
+    list height=320:
+      input type="search" searchBarPlacement="list-header" aria-label="Find"
+      text "First"
+"#,
+    )
+    .unwrap();
+    for (plan, expected) in [(&header, false), (&list, true)] {
+        let (config, sources, _) = field_sources(plan, false, false);
+        assert_eq!(config.uikit.list_search, expected);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|path| path.ends_with("ListSearch.swift")),
+            expected
+        );
+    }
     for (attribute, reloadable, expected) in [
         ("", false, false),
         ("cancel=clear", false, true),

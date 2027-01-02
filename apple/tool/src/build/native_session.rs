@@ -209,6 +209,11 @@ impl Host {
                 "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
             ));
         }
+        if selection::list_search(plan) {
+            return Err(Failure::check(
+                "Remove searchBarPlacement from the embedded list or use a standalone UIKit app.",
+            ));
+        }
         if selection::inline_cancel(plan) {
             return Err(Failure::check(
                 "Remove `cancel` from the embedded search field or use a standalone UIKit app.",

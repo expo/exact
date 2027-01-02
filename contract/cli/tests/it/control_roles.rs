@@ -1095,3 +1095,40 @@ fn shortcut_only_needs_an_ios_button_with_a_binding() {
         refused("ios", fix);
     }
 }
+
+#[test]
+fn list_search_stays_in_the_scroll_content() {
+    let source = r#"component App:
+  state query = ""
+  view:
+    list width="100%" height="100%" keyboardDismissMode="interactive":
+      input type="search" bind=query aria-label="Find" searchBarPlacement="list-header" height=56
+      text "First"
+"#;
+    let grouped = source
+        .replace("list width", "list listStyle=\"grouped\" width")
+        .replace("      text", "      section:\n        row:\n          text");
+    for example in [source, &grouped] {
+        let path = app("", "", example);
+        for host in ["ios", "macos", "web"] {
+            contract::compile_path_ported_for_target(&path, host).unwrap();
+        }
+    }
+    for invalid in [
+        source
+            .replace("list width", "column width")
+            .replace(" keyboardDismissMode=\"interactive\"", ""),
+        source.replace("list-header", "stacked"),
+        source.replace("type=\"search\"", "type=\"text\""),
+        source.replace("      input", "      text \"Before\"\n      input"),
+    ] {
+        let path = app("", "", &invalid);
+        let errors = contract::compile_path_ported_for_target(&path, "ios")
+            .err()
+            .unwrap();
+        assert!(
+            errors[0].message.contains("searchBarPlacement"),
+            "{errors:?}"
+        );
+    }
+}
