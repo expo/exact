@@ -756,7 +756,7 @@ impl Host {
             super::images::emit_image_fade(false, header, swift);
         }
         if hooks.scroll_zoom {
-            super::scroll_zoom::emit(false, header, swift);
+            super::scroll_zoom::emit_ios(plan, false, false, header, swift);
             files.swift(true, "scroll/ScrollZoom");
         }
         if hooks.hover {
@@ -847,6 +847,7 @@ impl Host {
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
         let native = hooks.hrefs
+            || hooks.window_choices
             || exact_core_plan::atom_press(plan)
             || hooks.press_detail
             || hooks.control_events

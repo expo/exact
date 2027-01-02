@@ -282,7 +282,7 @@ pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES, POINTE
 pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 #[cfg(exact_list_text)]
 pub use state::{HeldRows, RowText};
-#[cfg(feature = "choice-rows")]
+#[cfg(any(feature = "choice-rows", exact_choice_keys))]
 pub use state::{RowItem, BOUNDARIES, OFF};
 
 /// Internal command carrying the dialog that follows a committed blur.
@@ -1143,6 +1143,7 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(FORGETS && key == "command.forget"))
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.accessibilityfocuschange" | "handlers.event.-exact-detent-change")))
+                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.zoomend"))
                 .or_else(|| metadata((uikit || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && key == "handlers.event.selectionchange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::Gtk) && key == "command.removeAllRanges"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
