@@ -25,7 +25,7 @@ pub(crate) use reach::{reached, reads_context, Reached};
 use std::{
     collections::{btree_map::Entry, BTreeMap, BTreeSet},
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 type Writes = Vec<(u32, Expr)>;
@@ -922,13 +922,41 @@ struct Body {
     inputs: Box<[Code]>,
 }
 
+type DecodedBodies = std::collections::HashMap<Code, Arc<Body>>;
+
 #[derive(Default)]
-pub(crate) struct Decoded(Mutex<std::collections::HashMap<Code, Arc<Body>>>);
+pub(crate) struct Decoded {
+    shared: OnceLock<DecodedBodies>,
+    later: Mutex<DecodedBodies>,
+}
 
 impl Decoded {
+    /// Workers read bodies that earlier projections already decoded without taking a lock.
+    /// Leave code first reached by another page lazy.
+    pub(crate) fn share(&self) {
+        if self.shared.get().is_none() {
+            let mut bodies = self.later.lock().unwrap();
+            if !bodies.is_empty() {
+                self.shared.get_or_init(|| std::mem::take(&mut *bodies));
+            }
+        }
+    }
+
     fn body(&self, plan: &Plan, code: Code) -> Arc<Body> {
-        let mut shared = self.0.lock().unwrap();
-        let body = shared.entry(code).or_insert_with(|| {
+        let shared = self.shared.get();
+        if let Some(body) = shared.and_then(|bodies| bodies.get(&code)) {
+            return body.clone();
+        }
+        #[cfg(test)]
+        crate::census::record_visit(&plan.facts.publication_work.decoded_locks);
+        let mut later = self.later.lock().unwrap();
+        // Another worker may have moved the table while this one waited for the lock.
+        if shared.is_none() {
+            if let Some(body) = self.shared.get().and_then(|bodies| bodies.get(&code)) {
+                return body.clone();
+            }
+        }
+        let body = later.entry(code).or_insert_with(|| {
             let ops: Box<[_]> = exact_plan::bytecode::instructions(plan.code(code))
                 .map(Result::unwrap)
                 .collect();

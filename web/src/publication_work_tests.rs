@@ -529,6 +529,10 @@ fn projection_workers_share_style_analysis() {
     let mut rewritten = Plan::new(&raw);
     rewritten.facts.view = page.facts.view.of_page();
     assert_ne!(body(&page), body(&rewritten));
+    let route = Plan::with_facts(&raw, page.facts.worker()());
+    assert_eq!(body(&page), body(&route));
+    assert_eq!(route.facts.publication_work.decoded_locks.get(), 0);
+    assert!(rewritten.facts.publication_work.decoded_locks.get() > 0);
     assert_eq!(body(&page), body(&first));
     assert_eq!(body(&first), body(&second));
     let reach = crate::active::reached(&first);
