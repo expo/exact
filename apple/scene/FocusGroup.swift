@@ -68,14 +68,18 @@ struct FocusGroup {
 }
 
 extension SceneRole {
-  func acceptsChoice(_ member: SceneRole) -> Bool {
+  var choiceOwner: SceneRole? {
     switch self {
-    case .listbox: return member == .option
-    case .tree: return member == .treeitem
-    case .menu: return [.menuitem, .menuitemradio, .menuitemcheckbox].contains(member)
-    case .tablist: return member == .tab
-    default: return false
+    case .option: return .listbox
+    case .treeitem: return .tree
+    case .menuitem, .menuitemradio, .menuitemcheckbox: return .menu
+    case .tab: return .tablist
+    default: return nil
     }
+  }
+
+  func acceptsChoice(_ member: SceneRole) -> Bool {
+    member.choiceOwner == self
   }
 }
 

@@ -56,6 +56,7 @@ extension AccessibilityChecks {
     default:
       let inputs = [
         "ArrowUp": UIKeyCommand.inputUpArrow, "ArrowDown": UIKeyCommand.inputDownArrow,
+        "ArrowRight": UIKeyCommand.inputRightArrow,
         "Home": UIKeyCommand.inputHome, "End": UIKeyCommand.inputEnd, "Space": " ", "Enter": "\r",
       ]
       guard

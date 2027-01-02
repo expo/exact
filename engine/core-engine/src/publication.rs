@@ -1241,35 +1241,37 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
+        // Only a scroller backed by a row index can seek beyond its mounted children.
         #[cfg(exact_choice_keys)]
-        if matches!(
-            exact_scene::Role::of(role),
-            Some(exact_scene::Role::Listbox | exact_scene::Role::Tree)
-        ) || (kind == Kind::Scroll
+        let window = SELECT & exact_core_plan::WINDOWS != 0
+            && kind == Kind::Scroll
             && matches!(
                 exact_scene::Role::of(role),
                 Some(
-                    exact_scene::Role::Menu
+                    exact_scene::Role::Listbox
+                        | exact_scene::Role::Tree
+                        | exact_scene::Role::Menu
                         | exact_scene::Role::Tablist
                         | exact_scene::Role::Group
                         | exact_scene::Role::List
                         | exact_scene::Role::None
                 )
-            ))
+            )
+            && core.list_total_count(row.id).is_some();
+        #[cfg(not(exact_choice_keys))]
+        let window = false;
+        #[cfg(exact_choice_keys)]
+        if window
+            || matches!(
+                exact_scene::Role::of(role),
+                Some(exact_scene::Role::Listbox | exact_scene::Role::Tree)
+            )
         {
             // LAYOUTRTL on a scroller describes overflow. Key direction belongs to the group.
             state.1 = u32::from(
                 row.layout
                     .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl),
-            );
-            // A scroll box can also have authored listitem children. Only a
-            // window backed by a list index can seek beyond its mounted rows.
-            if SELECT & exact_core_plan::WINDOWS != 0
-                && kind == Kind::Scroll
-                && core.list_total_count(row.id).is_some()
-            {
-                state.1 |= 2;
-            }
+            ) | (u32::from(window) << 1);
             let orientation =
                 carried_ref.and_then(|s| carried::column_text(s, PropId::AccessibilityOrientation));
             if role == exact_scene::Role::Listbox as u32
@@ -1281,7 +1283,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         #[cfg(any(exact_mac_combobox, exact_choice_keys))]
-        carried::publish_combo_reference(sides, node, kind, role, &row.properties)
+        carried::publish_combo_reference(sides, node, kind, role, window, &row.properties)
             .map_err(fault)?;
         #[cfg(exact_mac_meter)]
         let mut fields = fields;
@@ -1297,7 +1299,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         let placed = carried_ref.is_some_and(carried::places_touch);
         #[cfg(not(all(exact_access_options, not(exact_host_appkit))))]
         let placed = false;
-        let window = cfg!(exact_choice_keys) && kind == Kind::Scroll && state.1 & 2 != 0;
         if authored.is_some() || state.0 != 0 || placed || window {
             #[cfg(exact_native)]
             if (cfg!(any(exact_host_appkit, exact_bar_groups)) || crate::native::UIKIT_BAR_MENUS)

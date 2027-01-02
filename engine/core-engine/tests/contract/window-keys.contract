@@ -15,6 +15,12 @@ component App:
           for n in range(1000) key=n:
             column height=32:
               button `File${n}` role="treeitem" height=32 tabindex=0 disabled=(n > 0 && n < 999) press=pick(`File${n}`)
+      column role="tree" aria-label="Archives":
+        button "Recent" role="treeitem" aria-expanded=true height=32 tabindex=0 press=pick("Recent")
+        list virtualized=true role="group" aria-disabled=true height=96 estimated-item-height=32:
+          for n in range(1000) key=n:
+            button `Archive${n}` role="treeitem" height=32 tabindex=0 press=pick("Archive")
+        button "Older" role="treeitem" height=32 tabindex=0 press=pick("Older")
       list virtualized=true role="menu" aria-label="Actions" height=96 estimated-item-height=32:
         for n in range(500) key=n:
           button `Action${n}` role="menuitem" height=32 tabindex=0 disabled=(n == 498) press=pick(`Run${n}`)

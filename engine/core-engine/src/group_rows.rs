@@ -312,7 +312,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             _ if typing => Reach::Typed(key.to_owned()),
             "Home" => Reach::First,
             "End" => Reach::Last,
-            "Next" => Reach::Next,
+            "Next" | "Child" => Reach::Next,
             "Previous" => Reach::Previous,
             _ => return None,
         };
@@ -381,6 +381,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 });
             }
             stack.extend(item.children.iter().rev().map(|&child| (child, place)));
+        }
+        if !typing && key == "Child" {
+            if owner != Role::Tree || scene.row::<Authored>(focused)?.0.state & state::EXPANDED == 0
+            {
+                return None;
+            }
+            let child = |id| exact_scene::choices::branch(&*scene, group, id) == Some(focused);
+            // Each row wrapper has the branch of the virtual list's children.
+            // A list in a different branch leaves this one in mounted order.
+            if !scene
+                .item(rows.list)?
+                .children
+                .first()
+                .copied()
+                .is_some_and(child)
+            {
+                return stops
+                    .iter()
+                    .find(|stop| child(stop.node))
+                    .map(|stop| stop.node);
+            }
+            stops.retain(|stop| stop.node == focused || child(stop.node));
         }
         #[cfg(not(exact_native))]
         drop(scene);

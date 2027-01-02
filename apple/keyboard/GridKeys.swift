@@ -8,7 +8,7 @@ private func boundary(_ role: SceneRole) -> Bool {
 }
 
 extension Snapshot {
-  fileprivate func keyGroupOwner(_ id: UInt32) -> UInt32? {
+  func keyGroupOwner(_ id: UInt32) -> UInt32? {
     guard let root = focusPath(id).first(where: { boundary(role($0)) }) else { return nil }
     let kind = role(root)
     return kind == .grid || kind.pageToolbar || choiceGroup(root) ? root : nil
@@ -278,10 +278,3 @@ private func choiceCommand<T>(_: T, _: Snapshot, _: FocusGroup, _: FocusStop, _:
 
 private func choiceControlled<T>(_: T, _: UInt32) -> Bool { false }
 private func choiceReferencesChanged<T>(_: T) -> Bool { false }
-
-func unavailableChoice(_ scene: Snapshot, _ id: UInt32) -> Bool {
-  guard let root = scene.keyGroupOwner(id), scene.role(root).acceptsChoice(scene.role(id)),
-    scene.choiceGroup(root)
-  else { return false }
-  return choiceHidden(scene, id, root) && !choiceControlled(scene, root)
-}

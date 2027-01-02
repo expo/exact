@@ -51,6 +51,10 @@ func choiceList(_ scene: Snapshot, _ root: UInt32) -> Bool {
     case .grid, .tree, .listbox, .toolbar, .tablist, .radiogroup, .menu, .dialog: continue
     default: break
     }
+    let authored: ExactSceneAuthored? = scene.row(id, .authored)
+    guard (authored?.state ?? 0) & choiceUnavailable == 0, !scene.displayNone(id),
+      let node = scene.node(id), node.flags & (SceneFlag.disabled | SceneFlag.authoredInert) == 0
+    else { continue }
     if scene.choiceWindow(id) {
       if found { return false }
       found = true
@@ -93,22 +97,22 @@ func choiceList(_ scene: Snapshot, _ root: UInt32) -> Bool {
   }
   guard let id = UInt32(exactly: result), let node = scene.node(id) else { return false }
   let next = FocusStop(id: id, generation: node.generation)
-  // The scene has already rejected arrows on the wrong axis. Search beyond
-  // the window only when no mounted neighbour takes this arrow.
-  if next == stop || !scene.choiceWindow(group.id), choiceList(scene, group.id),
-    scene.role(group.id) != .tree || key == "ArrowUp" || key == "ArrowDown"
-  {
-    let forward: Bool
+  // A mounted child can be far from the start of a scrolled branch.
+  if next == stop || !scene.choiceWindow(group.id), choiceList(scene, group.id) {
     switch key {
-    case "ArrowUp", "ArrowDown": forward = key == "ArrowDown"
+    case "ArrowUp", "ArrowDown":
+      return seekChoice(host, scene, stop, key == "ArrowDown" ? "choice Next" : "choice Previous")
     case "ArrowLeft", "ArrowRight":
-      guard [.listbox, .tablist].contains(scene.role(group.id)),
-        let row: ExactSceneAuthored = scene.row(group.id, .authored)
-      else { return true }
-      forward = (key == "ArrowRight") != (row.value & 1 != 0)
-    default: return true
+      guard let row: ExactSceneAuthored = scene.row(group.id, .authored) else { return false }
+      let forward = (key == "ArrowRight") != (row.value & 1 != 0)
+      if scene.role(group.id) != .tree {
+        return seekChoice(host, scene, stop, forward ? "choice Next" : "choice Previous")
+      }
+      if forward, !scene.choiceWindow(group.id) {
+        return seekChoice(host, scene, stop, "choice Child")
+      }
+    default: break
     }
-    return seekChoice(host, scene, stop, forward ? "choice Next" : "choice Previous")
   }
   guard next == stop || focus(next) else { return false }
   if typing { prefix.target = next }

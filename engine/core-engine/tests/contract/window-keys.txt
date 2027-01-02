@@ -13,6 +13,12 @@ Home Folder
 End File999
 Home Folder
 ArrowDown File0
+End File999
+Home Folder
+ArrowRight File0
+Focus Recent
+ArrowDown Older
+ArrowUp Recent
 Focus Action0
 ArrowUp Action499
 ArrowDown Action0

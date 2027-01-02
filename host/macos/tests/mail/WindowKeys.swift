@@ -26,6 +26,7 @@ extension ExactMacAppDelegate {
     precondition(member("Zebra") == nil && member("Action499") == nil)
     let keys: [String: (String, UInt16)] = [
       "ArrowUp": ("\u{f700}", 126), "ArrowDown": ("\u{f701}", 125),
+      "ArrowRight": ("\u{f703}", 124),
       "Home": ("\u{f729}", 115), "End": ("\u{f72b}", 119),
       "Enter": ("\r", 36), "Space": (" ", 49), "z": ("z", 6), "e": ("e", 14),
     ]

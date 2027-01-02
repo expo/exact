@@ -2,6 +2,13 @@ import UIKit
 
 let choiceUnavailable = SceneState.ariaDisabled | SceneState.hidden
 
+func unavailableChoice(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  guard let owner = scene.role(id).choiceOwner, let root = scene.keyGroupOwner(id),
+    scene.role(root) == owner, scene.choiceGroup(root)
+  else { return false }
+  return choiceHidden(scene, id, root) && !choiceControlled(scene, root)
+}
+
 @MainActor func choiceCommand(
   _ host: SessionView, _ scene: Snapshot, _ group: FocusGroup, _ stop: FocusStop,
   _ key: UIKeyCommand

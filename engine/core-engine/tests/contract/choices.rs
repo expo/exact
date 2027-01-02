@@ -409,6 +409,19 @@ fn window_keys_match_the_browser() {
             assert_eq!(engine.run(), Verdict::Accepted);
             present(&mut engine, &mut scene);
             text_row(&scene, fields[2]);
+        } else if engine.group_rows(owner).is_none() {
+            let stops: Vec<_> = scene
+                .item(owner)
+                .unwrap()
+                .children
+                .iter()
+                .copied()
+                .filter(|&id| scene.role(id) == Some(Role::Treeitem))
+                .collect();
+            let Choice::Focus(next) = choice_key(&scene, owner, &stops, at, key, false) else {
+                panic!("{line}");
+            };
+            at = next;
         } else if key == "ze" {
             at = move_window(&mut engine, &mut scene, at, "type z");
             assert_eq!(scene.name(at).as_deref(), Some("Zoom"));
@@ -421,6 +434,7 @@ fn window_keys_match_the_browser() {
             let movement = match key {
                 "ArrowDown" => "Next",
                 "ArrowUp" => "Previous",
+                "ArrowRight" => "Child",
                 _ => key,
             };
             at = move_window(&mut engine, &mut scene, at, movement);
@@ -470,4 +484,35 @@ fn a_horizontal_tab_list_follows_the_writing_direction() {
     assert_eq!(choose("ArrowRight"), Choice::Focus(tabs[0]));
     let last = move_window(&mut engine, &mut scene, tabs[0], "Previous");
     assert_eq!(scene.name(last).as_deref(), Some("Tab499"));
+}
+
+#[cfg(exact_choice_keys)]
+#[test]
+fn only_keyboard_groups_publish_choice_references() {
+    use exact_scene::ComboReference;
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      column role="listbox" id="towns":
+        button "Town" role="option"
+      row role="tablist" id="pages":
+        button "Page" role="tab"
+      list virtualized=true role="tablist" id="sections" height=96 estimated-item-height=32:
+        for n in range(100) key=n:
+          button n.toString() role="tab" height=32
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let mut ids: Vec<_> = scene
+        .rows::<ComboReference>()
+        .values()
+        .map(|(_, names)| names.split('\0').next().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["sections", "towns"]);
 }
