@@ -302,9 +302,15 @@ export async function countLetters(text"#;
         let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
         for tools in [&tools, &bun] {
             let mut maps = vec![input.clone()];
-            let bundle =
-                exact_js_ts_build::bundle_local_esm(tools, &req, &[&js], Some(&mut maps), None)
-                    .unwrap();
+            let bundle = exact_js_ts_build::bundle_local_esm(
+                tools,
+                &req,
+                &[&js],
+                Some(&mut maps),
+                None,
+                None,
+            )
+            .unwrap();
             let map = serde_json::json!(maps[0]).to_string();
             find(&bundle, &map, &[("local failure", "app.ts", &original)]);
         }
@@ -643,7 +649,7 @@ fn package_conditions_select_the_checked_page_source() {
         ("app.contract", "component App:\n  resource label = title() as shape string\n  view:\n    text label\n"),
     ]);
     let (types, sources) = super::compile_contract_seam(&app.join("app.contract"));
-    let mut cache = Default::default();
+    let mut cache = exact_js_ts_build::AppBundleCache::default();
     let mut page = |import: &str, web: &str, default: &str| {
         write(app, &[
             ("app.ts", &format!("import {{label}} from '{import}'; export async function title(): Promise<string> {{return label()}}")),
@@ -689,6 +695,8 @@ fn package_conditions_select_the_checked_page_source() {
             );
         }
     }
+    let exact_js_ts_build::ToolTimes { check, bundle } = cache.times;
+    assert!(!check.is_zero() && !bundle.is_zero());
 }
 
 #[test]

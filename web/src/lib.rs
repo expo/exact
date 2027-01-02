@@ -325,8 +325,9 @@ fn prepare_inner(
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
                 if !module.checked_by_bundler() {
+                    let cache = census.app_bundle.as_mut();
                     type_warning =
-                        app_data::types::check(app, authored, map, &modules, None, None)?;
+                        app_data::types::check(app, authored, map, &modules, None, None, cache)?;
                 }
                 module_inputs.extend(modules.keys().cloned());
                 inputs.extend(modules);
@@ -348,6 +349,7 @@ fn prepare_inner(
                         &ts_inputs,
                         Some(&ts_sources),
                         direct.as_ref(),
+                        census.app_bundle.as_mut(),
                     )?;
                 }
                 module_inputs.extend(ts_inputs.keys().cloned());
@@ -683,8 +685,9 @@ fn prepare_inner(
         module.edit(others, &encoded_plan, cold_entries, assets)
     });
     let omitted = census.unpublished;
+    let tools = (census.app_bundle.as_mut()).map(|cache| std::mem::take(&mut cache.times));
     if let Some(cache) = &mut census.dev_site {
-        if let Some(site) = cache.reuse(
+        if let Some((site, work)) = cache.reuse(
             edit.as_ref(),
             omitted,
             &hash,
@@ -693,11 +696,11 @@ fn prepare_inner(
             &collected.head_sources,
         ) {
             if omitted {
-                preparing.end(|| [("reused_check", 1)]);
+                preparing.end(|| work.check(tools));
                 return Ok(site);
             }
             let witness = witness::build_witness_for_files(&compiled, &site.files, &hash);
-            preparing.end(|| [("reused_files", site.files.len())]);
+            preparing.end(|| work.site(tools, site.files.len()));
             return Ok(Prepared {
                 plan: encoded_plan,
                 assets: collected.fingerprints,

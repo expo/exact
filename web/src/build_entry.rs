@@ -94,6 +94,11 @@ impl DevSession {
     }
 
     #[cfg(test)]
+    pub(crate) fn site_scans(&self) -> usize {
+        self.cache.site.scans
+    }
+
+    #[cfg(test)]
     pub(crate) fn app_code_builds(&self) -> usize {
         self.cache.app_code.builds()
     }
@@ -213,6 +218,7 @@ fn build_cached_in(
         census.dev_split = options.development && !cache.whole_shell;
         census.kept_split = (census.dev_split).then(|| std::mem::take(&mut cache.split));
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
+        cache.app_bundle.times = Default::default();
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
         census.app_code = Some(std::mem::take(&mut cache.app_code));
         // Only a development build may keep its documents (LLP 1243.001 D5).

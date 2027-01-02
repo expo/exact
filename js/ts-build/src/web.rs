@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 pub(super) fn check_snapshot(
     tools: &Tools,
@@ -44,6 +45,22 @@ pub struct AppBundleCache {
     pub(super) stage: snapshot::StageCache,
     pub(super) packages: Option<Box<crate::stateless::Cache>>,
     pub(super) builds: usize,
+    pub times: ToolTimes,
+}
+
+/// How long the checker and the bundler ran. They can run side by side.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ToolTimes {
+    pub check: Duration,
+    pub bundle: Duration,
+}
+
+/// Run `work` and add its time to `spent`.
+pub fn timed<T>(spent: &mut Duration, work: impl FnOnce() -> T) -> T {
+    let begun = Instant::now();
+    let result = work();
+    *spent += begun.elapsed();
+    result
 }
 
 impl AppBundleCache {
@@ -420,21 +437,39 @@ pub fn bundle_app_sources(
     // Bun reads its bindings from the sources, which the checker must see without them.
     let binds = snapshot.work.storage || http || factory == Some(Factory::Client);
     let one_by_one = bun && (binds || crate::bindings::turns_off(&stage)?);
+    let times = Cell::new(ToolTimes::default());
+    let bundle = || {
+        let mut spent = times.get();
+        let files = timed(&mut spent.bundle, &bundle);
+        times.set(spent);
+        files
+    };
     let bundled = Cell::new(None);
     let output = |command: &mut Command| {
-        if one_by_one {
-            return command.output();
-        }
-        std::thread::scope(|scope| {
-            let checked = scope.spawn(|| command.output());
-            bundled.set(Some(bundle()));
-            checked.join().expect("the checker's thread")
-        })
+        let check = |command: &mut Command| {
+            let mut check = Duration::ZERO;
+            (timed(&mut check, || command.output()), check)
+        };
+        let (out, check) = if one_by_one {
+            check(command)
+        } else {
+            std::thread::scope(|scope| {
+                let checked = scope.spawn(|| check(command));
+                bundled.set(Some(bundle()));
+                checked.join().expect("the checker's thread")
+            })
+        };
+        times.set(ToolTimes {
+            check,
+            ..times.get()
+        });
+        out
     };
     // Report a type error before what the bundler says of the same source.
     let files = check_snapshot(tools, &req, &snapshot, Some(&roots), None, &output)
         .and_then(|_| bundled.take().unwrap_or_else(&bundle));
     if let Some((cache, key)) = pending {
+        cache.times = times.get();
         // Bun can have failed before it put the sources back.
         if files.is_ok() || !bun {
             cache.stage.keep(snapshot, key.sources.clone());
