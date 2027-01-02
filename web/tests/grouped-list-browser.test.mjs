@@ -1377,7 +1377,7 @@ test('a row that is a link underlines nothing, shows its focus and takes a press
       const inside=3+parseFloat(style.outlineOffset)<=0;
       return [link.dataset.testid,before,style.textDecorationLine,style.outlineStyle!=='none',inside];
     })`);
-    expect(links.map(([id]) => id)).toEqual(['notes', 'tasks', 'badge', 'own', 'guide', 'swiped']);
+    expect(links.map(([id]) => id)).toEqual(['notes', 'tasks', 'badge', 'own', 'guide', 'swiped', 'led']);
     for (const [id, before, focused, ring, inside] of links) {
       const line = id === 'own' || id === 'guide' ? 'underline' : 'none';
       expect([before, focused, ring], id).toEqual([line, line, true]);
