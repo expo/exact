@@ -1,6 +1,6 @@
 //! Length resolution from computed style values into layout units.
 use super::*;
-use crate::MinMaxSizes;
+use crate::{LeafSizing, MinMaxSizes};
 
 impl BoxStyle {
     /// A parent can read the host's ratio before it measures the leaf.
@@ -15,6 +15,34 @@ impl BoxStyle {
     /// Only the automatic minimum of a flex item still reads the ratio.
     pub fn uses_ratio(&self) -> bool {
         self.aspect_ratio.is_some() && !self.has_unread_ratio()
+    }
+
+    /// The ratio that the style of an image gives it, before that of its source.
+    pub fn own_image_ratio(&self) -> Result<Option<AspectRatio>, UnitDiagnostic> {
+        match self.leaf_sizing {
+            LeafSizing::Replaced {
+                ratio_from_host: false,
+            } => AspectRatio::preferred(self.aspect_ratio),
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether the box is an image with a ratio in its style whose natural width has a limit. The
+    /// general solver takes such a width back from the height that the ratio gives it, which can
+    /// round it.
+    pub fn limits_width_by_ratio(&self) -> bool {
+        self.leaf_sizing.is_replaced()
+            && self.uses_ratio()
+            && [self.min_size[0], self.max_size[0]] != [LengthValue::Auto; 2]
+    }
+
+    /// Whether the box is an image with a ratio in its style that only the general solver reads: one
+    /// that its host took from the source, one of zero, which is none, or one beside a scrollbar
+    /// gutter.
+    pub fn has_odd_ratio(&self) -> bool {
+        self.leaf_sizing.is_replaced()
+            && self.uses_ratio()
+            && (self.has_gutter() || !matches!(self.own_image_ratio(), Ok(Some(_))))
     }
 
     /// Whether the box is an image that fills the width it is given if it has a ratio alone.
@@ -52,6 +80,15 @@ impl BoxStyle {
         };
         let width = (to == 0) ^ self.writing.mode.is_vertical();
         ratio.transfer(from - e[1 - to], width) + e[to]
+    }
+
+    /// The least height `min` of a box with a ratio. If it is only that of its edges, it leaves out
+    /// the scrollbar: browsers take that from the content, so an empty box gets no size from it.
+    pub fn least_ratio_height(&self, min: LayoutUnit, edges: [LayoutUnit; 2]) -> LayoutUnit {
+        match self.min_size[1].is_auto() && min == edges[1] {
+            true => min - self.gutter_extent(1),
+            false => min,
+        }
     }
 
     /// A non-scrollable axis can use its content for an automatic minimum.
@@ -481,7 +518,7 @@ impl InlineTransfer {
         };
         Self {
             size: block.map(transfer),
-            limits: [transfer(lo), upper],
+            limits: [transfer(style.least_ratio_height(lo, edges)), upper],
             content_minimum: style.ratio_can_grow_to_content(0),
         }
     }

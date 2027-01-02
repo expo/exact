@@ -89,7 +89,8 @@ pub use desktop::{
 };
 pub use host_test::{build_host_libraries, BuiltHostLibrary};
 pub use kotlin::{
-    check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source, KotlinDevCompiler,
+    android_dependency_inputs, check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source,
+    stage_android_dependencies, KotlinDevCompiler,
 };
 pub use kotlin_maven::{cmp_maven_version, kotlin_manifest_placeholders};
 pub use kotlin_native::{
@@ -134,15 +135,25 @@ pub enum Language {
 /// test, unless `EXACT_REQUIRE_ALL_LANGS=1`.
 #[doc(hidden)]
 pub fn test_compiler(language: Language) -> bool {
+    has_compiler(language, false)
+}
+
+/// The same for a test that runs `language` in the browser, which Xcode's Swift can't compile for.
+#[doc(hidden)]
+pub fn test_web_compiler(language: Language) -> bool {
+    has_compiler(language, true)
+}
+
+fn has_compiler(language: Language, web: bool) -> bool {
     let found: Result<(), String> = match language {
         Language::Zig => find_zig(&[]).map(|_| ()),
         Language::Laser => find_laser(&[]).map(|_| ()),
         Language::Blood => find_blood(&[]).map(|_| ()),
         Language::Swift => {
-            if cfg!(target_os = "macos") {
+            if cfg!(target_os = "macos") && !web {
                 Ok(())
             } else {
-                find_swift_org_toolchain(&[], false).map(|_| ())
+                find_swift_org_toolchain(&[], web).map(|_| ())
             }
         }
         Language::Kotlin => {

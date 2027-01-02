@@ -728,6 +728,7 @@ pub(super) fn link(
             development,
             ibex_carrier,
             app_code,
+            collection_script: origin.is_some() && !account && own.config.script_streams,
             app_code_loaded: app_code && simulator && development,
             app_services: own.config.app_services,
             app_group: swift_hooks::app_group_id(&manifest.json),
@@ -1244,7 +1245,7 @@ pub(super) fn link(
             registry += &format!("let animationClockOrigin = {prefix}clock_origin\n");
         }
         if own.config.uikit.delivery_check {
-            hooks.link_update_check(&plan, &own, &mut header, &mut registry)?;
+            hooks.link_update_check(&plan, &mut own, &mut header, &mut registry)?;
             own.config.link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);

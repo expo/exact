@@ -186,8 +186,9 @@ fn plain_box(info: &NodeInfo<'_>) -> bool {
 fn ratio_gives_height(style: &BoxStyle) -> bool {
     !style.size[0].is_auto()
         && !style.uses_intrinsic_keyword(0)
-        && !style.leaf_sizing.is_replaced()
-        && [style.size[1], style.min_size[1], style.max_size[1]] == [LengthValue::Auto; 3]
+        && !style.has_odd_ratio()
+        && (style.leaf_sizing.is_replaced()
+            || [style.size[1], style.min_size[1], style.max_size[1]] == [LengthValue::Auto; 3])
 }
 
 /// Which items the grid's own layout and the edit in place can solve.
@@ -267,6 +268,7 @@ impl ItemSolvers {
                 && row_dependent_ratio(style, calc).ok()?.is_some()
                 && !(self.admits_tiles && is_square_tile(style))
             || info.hints.intrinsic_depends_on_block != 0
+                && !(self.admits_tiles && is_square_tile(style))
                 && stretches_a_ratio(tree, arena, node, false)
         {
             return None;
@@ -288,6 +290,14 @@ impl ItemSolvers {
             if matches!(align, AlignSelf::Baseline | AlignSelf::LastBaseline) {
                 return None;
             }
+        }
+        // A tile of automatic width that is not as wide as its column is as wide as its content.
+        if style.uses_ratio()
+            && style.size[0].is_auto()
+            && !style.leaf_sizing.is_replaced()
+            && alignments[0].0 != AlignSelf::Normal
+        {
+            return None;
         }
         if style.leaf_sizing.is_replaced() && style.size[1].is_auto() {
             match alignments[1].0 {
@@ -619,6 +629,7 @@ pub(crate) fn try_answer_cold_grid(
             && cold.recording_obs()
             && !cold.resizes()
             && !row_basis_independent(cinfo.deps)
+            && !(solvers.admits_tiles && is_square_tile(cs))
         {
             return None;
         }
@@ -1143,6 +1154,10 @@ pub(crate) fn try_answer_cold_grid(
             measured_x,
             calc,
         )?;
+        // A tile of automatic width is as wide as its column, as its row is no higher than that.
+        if fgeo.fit_inline && solvers.admits_tiles && is_square_tile(cs) {
+            fgeo.fit_inline = false;
+        }
         let slot = prev.map(|pf| (pf, idx));
         // A width the measuring pass fitted is fixed here.
         let fitted = fgeo.fit_inline || matches!(it.nat, ItemNat::Childless { fitted: true, .. });

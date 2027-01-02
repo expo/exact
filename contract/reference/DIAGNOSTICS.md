@@ -1007,12 +1007,14 @@ component App:
 ```contract
 members App:
   state step = 1
+  provide:
+    step
   view:
     text "x"
 ```
 
 ```text
-3:3 [syntax-members-section] a `members` block holds `state`, `derive`, `resource`, `mutation`, `action`, `task` and `sequence`; write `view` in the component's own body
+5:3 [syntax-members-section] a `members` block can hold only `state`, `derive`, `query`, `resource`, `mutation`, `action`, `task`, `sequence`, `provide`. Write `view` in the component's own body
 ```
 
 ### `syntax-method-call`
@@ -1832,6 +1834,27 @@ component App:
 5:3 [syntax-store-arguments] `Desk` needs a value for `id`
 ```
 
+### `syntax-store-cycle`
+
+```contract
+store Cart():
+  store prices = Prices()
+  state dishes = 0
+
+store Prices():
+  store cart = Cart()
+  derive total = 10
+
+component App:
+  store cart = Cart()
+  view:
+    text `${cart.dishes}`
+```
+
+```text
+6:3 [syntax-store-cycle] `Cart` owns `Prices` and `Prices` owns `Cart`, so none of them can be made first. Move what they share into a store of its own, or pass values as arguments
+```
+
 ### `syntax-store-inject`
 
 ```contract
@@ -1853,7 +1876,7 @@ component Editor:
 ```
 
 ```text
-9:5 [syntax-store-inject] `Editor` injects `desk: Desk`, and no component above this use provides one. Write `store desk = Desk(…)` and `provide: desk` in the root or in the screen that should own it
+9:5 [syntax-store-inject] `Editor` injects `desk: Desk`, and no component above this use provides one. Write `store desk = Desk(…)` and `provide: desk` in the component above it that should own it
 ```
 
 ### `syntax-store-member`
@@ -1861,10 +1884,8 @@ component Editor:
 ```contract
 store Counter():
   state count = 0
-  action tick:
-    count = count + 1
-  task clock when count < 10:
-    every(1s, tick)
+  provide:
+    count
 
 component App:
   store counter = Counter()
@@ -1873,7 +1894,7 @@ component App:
 ```
 
 ```text
-5:3 [syntax-store-member] a store cannot have a `task`. Write `task clock` in the component that owns `Counter`, and let it start an action of that component that calls the store's
+3:3 [syntax-store-member] a store cannot have `provide`. Provide the store from the component that owns it
 ```
 
 ### `syntax-store-name`
@@ -1893,24 +1914,68 @@ component App:
 6:3 [syntax-store-name] `App` already has a `desk`. Give the store another name
 ```
 
-### `syntax-store-place`
+### `syntax-store-size`
 
 ```contract
-store Desk(id: string):
-  state draft = id
+store S0():
+  state count = 0
+
+store S1():
+  store left = S0()
+  store right = S0()
+
+store S2():
+  store left = S1()
+  store right = S1()
+
+store S3():
+  store left = S2()
+  store right = S2()
+
+store S4():
+  store left = S3()
+  store right = S3()
+
+store S5():
+  store left = S4()
+  store right = S4()
+
+store S6():
+  store left = S5()
+  store right = S5()
+
+store S7():
+  store left = S6()
+  store right = S6()
+
+store S8():
+  store left = S7()
+  store right = S7()
+
+store S9():
+  store left = S8()
+  store right = S8()
+
+store S10():
+  store left = S9()
+  store right = S9()
+
+store S11():
+  store left = S10()
+  store right = S10()
+
+store S12():
+  store left = S11()
+  store right = S11()
 
 component App:
+  store top = S12()
   view:
-    Editor()
-
-component Editor:
-  store desk = Desk("7")
-  view:
-    text desk.draft
+    text "a"
 ```
 
 ```text
-9:3 [syntax-store-place] `Editor` is neither the root component nor the screen of a route, so it cannot own a store. Write `store desk = Desk(…)` in the one that should keep it, add `provide: desk` there, and take it here with `inject:`
+46:3 [syntax-store-size] `S11` would have 6142 members of stores with this `S10`, and 4096 is the most. Each `store` line makes all the members again, also those of the stores inside. Own `S10` once, above its readers, and take it with `inject:`
 ```
 
 ### `syntax-store-unknown`
@@ -3354,9 +3419,7 @@ Remove `parallel` from a kept mutation; use `queue` for ordered sends.
 
 ### `type-keep-root`
 
-```text
-Move this kept mutation to the root component and pass its action to the child.
-```
+Read the full message for this ID in the compiler output for your program.
 
 ### `type-keep-source`
 
@@ -4655,9 +4718,7 @@ component A:
 
 ### `type-route-resource-keep`
 
-```text
-route resource `…` is visit-owned and cannot declare `keep`
-```
+Read the full message for this ID in the compiler output for your program.
 
 ### `type-row-slot`
 
@@ -7262,8 +7323,11 @@ the first collection is `…` at …; keep it and remove `…`
 ```text
 A virtualized list needs one direct `for`. Put conditional content inside a row or move it outside the list.
 Beside a virtualized loop use an empty `view` with a positive numeric height, optionally with `intersect`, `testId` and `background-color`. Move other content into a row.
+Fixed views beside a virtualized loop do not support …. Remove `…` or move the view outside the list.
+Fixed views beside a virtualized loop need listStyle="none". In a grouped list put the header or footer in its section.
 For a fixed view beside the loop, use a vertical list with `height` and `listStyle="none"`. Remove class, display, scroll snapping, selection, refresh, reordering and role, or put the view outside the list.
-Only the web can place a fixed `view` beside the loop of a virtualized list. On …, remove the view and use `reachstart` or `reachend` on the list to load rows.
+The terminal cannot place a fixed view beside a virtualized loop. Remove the view and use `reachstart` or `reachend` on the list to load rows.
+Use a literal `…` on a fixed view beside the loop, or put the view in a row.
 a `for` in a virtualized list needs exactly one element flow root (wrap conditional or multiple roots in column)
 tvOS cannot show a virtualized list with a fixed view. Use a root canvas with text and buttons in rows or columns.
 ```
@@ -7353,13 +7417,10 @@ component App:
     column:
       Card() key=1
 component Card:
-  state shown = false
-  action show:
-    shown = true
-  task hint mount:
-    after(3000, show, wait=idle)
+  state note = "Long text"
   view:
-    text (shown ? "Hint" : "Hidden")
+    scroll:
+      text note
 ```
 
 ```text
@@ -9443,6 +9504,12 @@ component App:
 14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS, macOS and Android offer it as a swipe; the web, Linux and Windows refuse `delete` (`contract vocab list-rows`)
 ```
 
+### `lower-row-inset`
+
+```text
+a native app sets this row of a `list` in by 16 points at each side where the row's outermost element has no padding, and the web does not. Write the padding on this element, where `padding=0` makes the row as wide as the list, or write `listStyle="none"` on the list
+```
+
 ### `lower-row-lookup`
 
 ```contract
@@ -10143,6 +10210,12 @@ A password field gives no `TextRange`, because the range would lead back to the 
 `TextRange` requires the web, iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
 ```
 
+### `lower-text-untranslated`
+
+```text
+these words stay as written in every language of this app's `strings` tables. Put them in the tables and write `t("key")`. If they are the same in every language, as a name is, give the element the `lang` they are in. `head` takes no `lang`: put them in the base table alone, which every other language falls back to
+```
+
 ### `lower-theme-name`
 
 ```text
@@ -10644,7 +10717,7 @@ component A:
 ### `contract-members-duplicate`
 
 ```text
-`…` is declared in … and in …: a component's members are one set of names across its files; rename one
+`…` is … in … and in …. Rename one of the two bindings
 ```
 
 ### `contract-members-owner`
@@ -10741,9 +10814,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-To read the stream `…` from `…` in app.ts on iOS, use a standalone app without collections.
-To read the stream `…` from `…` in app.ts on macOS, use a device collection or an app without collections.
-To read the stream `…` from `…` on Android, use a Contract resource or remove dataActor from app.json.
+To read the stream `…` from `…` in app.ts on …, use a device collection or an app without collections.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
@@ -11504,7 +11575,7 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
 /dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
-/dataActor: This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux keep the collection on the device. Remove dataActor or the collection.
+/dataActor: This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux or Android keep the collection on the device. Remove dataActor or the collection.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 This target cannot draw with the uniform renderer. Remove `renderer` from app.json.
