@@ -178,7 +178,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
         assert_eq!(cfg!(exact_code_shapes), code.contains("+code-shapes"));
     }
     for bits in (0..524288u64)
-        .chain((19..=37).map(|bit| 1u64 << bit))
+        .chain((19..=38).map(|bit| 1u64 << bit))
         .chain([1572864])
     {
         let code = Archive {
@@ -210,6 +210,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             visit_status: bits & 4294967296 != 0,
             pointer_capture: bits & 8589934592 != 0,
             fenced_sends: bits & (1 << 35) != 0,
+            reset_inputs: bits & (1 << 38) != 0,
             inline_flex: bits & (1 << 36) != 0,
             swipe_groups: bits & 67108864 != 0,
             action_calls: bits & 134217728 != 0,

@@ -206,7 +206,8 @@ Call `send request = requestScene(url=path("card"))` with `mutation request as s
 
 Each window has its own `nav`, state and tasks. The host and the kind of [collection](data.md#read-records) determine which windows share records.
 
-- **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings. It also refuses a [collection declared with `from`](contract.md#collections). Read the source with a `resource` to list its rows, or use `origin:` to [keep records on the Mac](data.md#keep-records-in-a-collection).
+- **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings.
+- **Mac or iPad, public list.** A [collection declared with `from`](data.md#declare-a-collection) runs in one window.
 - **Mac, iPad or Linux, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
 - **iOS, local collection.** On iPad, scenes share a local `origin` collection. Each scene keeps its own [`restore` values](data.md#keep-a-value-with-its-window). If the app uses `callEvents`, the collection requires one window. On a device with only one scene, the route opens in place.
 - **Android.** Activities in the same process share a local `origin` collection. Each window sees its own pending edits. The other windows see them as the store saves them, in the same order.

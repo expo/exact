@@ -9,7 +9,7 @@
 //! or `flex` wins. Where the platform's form shows the button at its own size (the Mac's push
 //! button) it neither grows nor moves its face: the metrics say so.
 
-use super::{attr, cell, column_row, hidden, m, mv, n, s, symbol, with, ClassRows};
+use super::{attr, cell, column_row, hidden, leading_symbol, m, mv, n, s, symbol, with, ClassRows};
 use contract_syntax::{Expr, Node};
 
 /// Where among `children` the row's title button stands, if it has one: the
@@ -19,11 +19,12 @@ use contract_syntax::{Expr, Node};
 /// `leading` has it: each arm passes, and the face has a text if one arm does.
 pub(super) fn title_button(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> Option<usize> {
     let text = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "text") && !hidden(n);
+    let icon = |n: &Node| symbol(cx, n).is_some() || leading_symbol(cx, n);
     let at = children.iter().position(|c| {
         !hidden(c) && matches!(c, Node::Element { tag, .. } if tag == "button" || tag == "link")
     })?;
     let before = every_shown(&children[..at], &|c| {
-        matches!(c, Node::Element { tag, .. } if tag == "input") || symbol(cx, c).is_some()
+        matches!(c, Node::Element { tag, .. } if tag == "input") || icon(c)
     });
     let Node::Element {
         tag,
@@ -35,7 +36,7 @@ pub(super) fn title_button(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -
         return None;
     };
     let face_ok = any_shown(face, &text)
-        && every_shown(face, &|c| text(c) || symbol(cx, c).is_some())
+        && every_shown(face, &|c| text(c) || icon(c))
         && !column_row(tag, attrs)
         // A styled button (bordered, filled) beside a value is a control.
         && !attrs.iter().any(|a| a.name == "buttonStyle" || a.name == "appearance");

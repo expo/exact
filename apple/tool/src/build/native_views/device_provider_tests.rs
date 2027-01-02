@@ -607,11 +607,15 @@ precondition(!again)
 #[cfg(target_os = "macos")]
 #[test]
 fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
-    // Exercise the macOS entry point and the reader's iOS holds with the same voice double.
-    run_provider(
-        include_str!("../../../tests/SpeechReaderTest.swift"),
-        &provider_source("speech-synthesis").replace("#if os(iOS)", "#if true"),
-    );
+    // The iOS half of the provider runs here too, with the same voice double.
+    let fixture = include_str!("../../../tests/SpeechReaderTest.swift");
+    let provider = provider_source("speech-synthesis");
+    run_provider(fixture, &provider.replace("#if os(iOS)", "#if true"));
+    let (doubles, _) = fixture
+        .split_once("extension SpeechSynthesisModule")
+        .unwrap();
+    let mac = include_str!("../../../tests/SpeechMacTest.swift");
+    run_provider(&format!("{doubles}\n{mac}"), &provider);
 }
 
 #[cfg(target_os = "macos")]

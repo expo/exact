@@ -5,12 +5,15 @@
 //! addresses of the scripts that hold it and in the digest of the inputs.
 
 use crate::{
-    app_data::esm::AppModule, chunk_api, modules::Modules, plan::Plan, ColdEntries, Prepared,
+    app_data::esm::AppModule, chunk_api, modules::Modules, output_measure::CheckJobs, plan::Plan,
+    ColdEntries, Prepared,
 };
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use base64::Engine as _;
+use exact_js_ts_build::{timed, ToolTimes};
+use links::Links;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
+
+mod links;
 
 type Files = BTreeMap<String, Vec<u8>>;
 
@@ -106,15 +109,59 @@ pub(crate) struct Edit {
     module: Files,
 }
 
+/// The last site that was projected, which every later edit starts from.
+struct Base {
+    edit: Edit,
+    site: Prepared,
+    /// Read for the first edit that changes an address.
+    links: Option<Links>,
+}
+
+/// What a reuse did after the app's tools ran, for the end of `web_prepare`.
+#[derive(Default)]
+pub(crate) struct Work {
+    /// The files that hold a new address.
+    rewritten: usize,
+    readdress: Duration,
+    policies: Duration,
+}
+
+impl Work {
+    pub(crate) fn check(self, tools: Option<ToolTimes>) -> [(&'static str, usize); 3] {
+        let [check, bundle] = tool_times(tools);
+        [("reused_check", 1), check, bundle]
+    }
+
+    pub(crate) fn site(self, tools: Option<ToolTimes>, files: usize) -> [(&'static str, usize); 6] {
+        let [check, bundle] = tool_times(tools);
+        [
+            ("reused_files", files),
+            ("rewritten_files", self.rewritten),
+            check,
+            bundle,
+            ("readdress_ms", self.readdress.as_millis() as usize),
+            ("policies_ms", self.policies.as_millis() as usize),
+        ]
+    }
+}
+
+fn tool_times(tools: Option<ToolTimes>) -> [(&'static str, usize); 2] {
+    let tools = tools.unwrap_or_default();
+    [("typescript_ms", tools.check), ("bundle_ms", tools.bundle)]
+        .map(|(name, time)| (name, time.as_millis() as usize))
+}
+
 /// The last site of a development session.
 #[derive(Default)]
 pub(crate) struct Cache {
-    last: Option<Box<(Edit, Prepared)>>,
+    last: Option<Box<Base>>,
     /// Only the proof that the omitted arms passed survives their check.
     checked: Option<Box<Projection>>,
     pub(crate) translation: Option<Box<crate::translation_edit::Edit>>,
     #[cfg(test)]
     pub(crate) reused: usize,
+    #[cfg(test)]
+    pub(crate) scans: usize,
     #[cfg(test)]
     pub(crate) compilations: usize,
     #[cfg(test)]
@@ -129,7 +176,13 @@ impl Cache {
         }
         let regions = site.regions.as_ref();
         let whole = regions.is_none_or(|regions| regions["client_shell"] == true);
-        self.last = (whole && site.route_loading.is_none()).then(|| Box::new((edit, copied(site))));
+        self.last = (whole && site.route_loading.is_none()).then(|| {
+            Box::new(Base {
+                edit,
+                site: copied(site),
+                links: None,
+            })
+        });
     }
 
     pub(crate) fn forget(&mut self) {
@@ -142,7 +195,7 @@ impl Cache {
         let last = if omitted {
             self.checked.as_deref()
         } else {
-            self.last.as_deref().map(|(last, _)| &last.key)
+            self.last.as_deref().map(|last| &last.edit.key)
         };
         let reason = match (edit, last) {
             (None, _) => "no reusable data module",
@@ -167,13 +220,14 @@ impl Cache {
         plan: &Plan,
         manifest: &serde_json::Value,
         head: &chunk_api::HeadSources,
-    ) -> Option<Prepared> {
+        jobs: &CheckJobs,
+    ) -> Option<(Prepared, Work)> {
         let edit = self.matching(edit, omitted)?;
         if omitted {
             projection(true, "reuse", "omitted arms already checked");
-            return Some(Prepared::default());
+            return Some(Default::default());
         }
-        let site = self.readdress(edit, inputs_sha256, plan, manifest, head);
+        let site = self.readdress(edit, inputs_sha256, plan, manifest, head, jobs);
         if site.is_some() {
             projection(false, "reuse", "only module contents may differ");
         } else {
@@ -190,54 +244,89 @@ impl Cache {
         plan: &Plan,
         manifest: &serde_json::Value,
         head: &chunk_api::HeadSources,
-    ) -> Option<Prepared> {
-        let (last, site) = self.last.as_deref()?;
+        jobs: &CheckJobs,
+    ) -> Option<(Prepared, Work)> {
+        let mut work = Work::default();
+        let mut site = timed(&mut work.readdress, || {
+            let (site, rewritten) = self.renamed(edit, inputs_sha256, jobs)?;
+            work.rewritten = rewritten;
+            Some(site)
+        })?;
+        timed(&mut work.policies, || {
+            site.update_policies(plan, manifest, head)
+        })?;
+        #[cfg(test)]
+        {
+            self.reused += 1;
+        }
+        Some((site, work))
+    }
+
+    /// The last site with the module of `edit`, except for its policies, and how many of its files
+    /// hold a new address.
+    fn renamed(
+        &mut self,
+        edit: &Edit,
+        inputs_sha256: &str,
+        jobs: &CheckJobs,
+    ) -> Option<(Prepared, usize)> {
+        let Base {
+            edit: last,
+            site,
+            links,
+        } = self.last.as_deref_mut()?;
         let mut site = copied(site);
         for name in last.module.keys() {
             site.files.remove(name);
         }
-        // The bundler may rename and reorder lazy chunks. Replace them as a set. If a
-        // document also names a disappearing chunk, only projection can update that link.
-        for name in last.module.keys() {
-            if name != &last.entry && !edit.module.contains_key(name) {
-                let chunk = name.rsplit('/').next()?.as_bytes();
-                if site
-                    .files
-                    .values()
-                    .any(|bytes| memchr::memmem::find(bytes, chunk).is_some())
+        let mut rewritten = 0;
+        if last.entry != edit.entry || site.inputs_sha256 != inputs_sha256 {
+            let links = links.get_or_insert_with(|| {
+                #[cfg(test)]
                 {
-                    return None;
+                    self.scans += 1;
                 }
+                Links::read(&site, last, jobs)
+            });
+            // The bundler may rename and reorder lazy chunks. Replace them as a set. If a
+            // document also names a disappearing chunk, only projection can update that link.
+            if (links.chunks.iter()).any(|name| !edit.module.contains_key(name)) {
+                return None;
             }
-        }
-        let docs =
-            |rows: &serde_json::Value| Some(rows.as_object()?.keys().cloned().collect::<Vec<_>>());
-        let mut renamed = Names::from([
-            (last.entry.clone(), edit.entry.clone()),
-            (site.inputs_sha256, inputs_sha256.to_owned()),
-        ]);
-        renamed.retain(|old, new| old != new);
-        (site.files, renamed) = readdressed(site.files, &renamed);
-        if let Some(regions) = &mut site.regions {
-            if let Some(text) = replaced(regions.to_string().as_bytes(), &renamed) {
-                *regions = serde_json::from_slice(&text).ok()?;
-            }
-            for file in docs(&regions["policies"])? {
-                sort_import_map(site.files.get_mut(&file)?)?;
+            rewritten = links.readdress(&mut site, &edit.entry, inputs_sha256);
+            if let Some(regions) = &site.regions {
+                for file in documents(&regions["policies"])? {
+                    sort_import_map(site.files.get_mut(&file)?)?;
+                }
             }
         }
         site.files.extend(edit.module.clone());
         site.inputs_sha256 = inputs_sha256.to_owned();
+        Some((site, rewritten))
+    }
+}
+
+fn documents(policies: &serde_json::Value) -> Option<Vec<String>> {
+    Some(policies.as_object()?.keys().cloned().collect())
+}
+
+impl Prepared {
+    fn update_policies(
+        &mut self,
+        plan: &Plan,
+        manifest: &serde_json::Value,
+        head: &chunk_api::HeadSources,
+    ) -> Option<()> {
         // Read the inline scripts, including import maps, from the updated documents.
         let map = chunk_api::ImportMap::default();
-        let split = site
+        let split = self
             .regions
             .as_mut()
             .map(|regions| &mut regions["policies"]);
-        for rows in site.head_policies.iter_mut().chain(split) {
+        for rows in self.head_policies.iter_mut().chain(split) {
             *rows = chunk_api::policies(
-                &docs(rows)?,
-                &site.files,
+                &documents(rows)?,
+                &self.files,
                 &map,
                 false,
                 plan.facts.links_wasm(),
@@ -246,19 +335,21 @@ impl Cache {
             )
             .ok()?;
         }
-        if let Some((rows, worker, _)) = &mut site.reader_policies {
-            (*rows, *worker) =
-                chunk_api::reader_policies(&docs(rows)?, &site.files, &map, plan, manifest, head)
-                    .ok()?;
-            if let Some(regions) = &mut site.regions {
+        if let Some((rows, worker, _)) = &mut self.reader_policies {
+            (*rows, *worker) = chunk_api::reader_policies(
+                &documents(rows)?,
+                &self.files,
+                &map,
+                plan,
+                manifest,
+                head,
+            )
+            .ok()?;
+            if let Some(regions) = &mut self.regions {
                 regions["policies"] = rows.clone();
             }
         }
-        #[cfg(test)]
-        {
-            self.reused += 1;
-        }
-        Some(site)
+        Some(())
     }
 }
 
@@ -293,42 +384,6 @@ fn copied(site: &Prepared) -> Prepared {
     }
 }
 
-type Names = BTreeMap<String, String>;
-
-/// `files` with the new names. A file that holds one gets another digest, so what names the file
-/// by its digest changes too. Returns every name that changed.
-fn readdressed(mut files: Files, names: &Names) -> (Files, Names) {
-    let mut renamed = names.clone();
-    let changed = loop {
-        let changed: Files = files
-            .iter()
-            .filter_map(|(name, bytes)| Some((name.clone(), replaced(bytes, &renamed)?)))
-            .collect();
-        let mut next = names.clone();
-        for (name, bytes) in &changed {
-            let [old, new] = [&files[name], bytes].map(Sha256::digest);
-            next.insert(STANDARD.encode(old), STANDARD.encode(new));
-            let [old, new] = [old, new].map(|d| (URL_SAFE_NO_PAD.encode(d), format!("{d:x}")));
-            next.insert(old.0, new.0);
-            if name.contains(&old.1[..12]) {
-                next.insert(name.clone(), name.replace(&old.1[..12], &new.1[..12]));
-            }
-        }
-        if next == renamed {
-            break changed;
-        }
-        renamed = next;
-    };
-    for (name, bytes) in changed {
-        files.remove(&name);
-        let name = replaced(name.as_bytes(), &renamed)
-            .map(|name| String::from_utf8(name).expect("an ASCII digest"))
-            .unwrap_or(name);
-        files.insert(name, bytes);
-    }
-    (files, renamed)
-}
-
 /// Put a split document's import map back in the order of its addresses.
 fn sort_import_map(html: &mut Vec<u8>) -> Option<()> {
     // The site can give the tag more attributes, before or after this one.
@@ -341,30 +396,6 @@ fn sort_import_map(html: &mut Vec<u8>) -> Option<()> {
         crate::sanitize::escape_inline_script(&map.to_string()).bytes(),
     );
     Some(())
-}
-
-/// `bytes` with the new names, or `None` if it holds no old one.
-fn replaced(bytes: &[u8], names: &Names) -> Option<Vec<u8>> {
-    let mut out: Option<Vec<u8>> = None;
-    // A digest without `+` and `/` has the same letters in a file name as in an `integrity`, which
-    // adds padding. Backwards, the padded name comes first and keeps its own alphabet.
-    for (old, new) in names.iter().rev() {
-        let text = out.as_deref().unwrap_or(bytes);
-        let mut places = memchr::memmem::find_iter(text, old).peekable();
-        if places.peek().is_none() {
-            continue;
-        }
-        let mut next = Vec::with_capacity(text.len());
-        let mut from = 0;
-        for at in places {
-            next.extend_from_slice(&text[from..at]);
-            next.extend_from_slice(new.as_bytes());
-            from = at + old.len();
-        }
-        next.extend_from_slice(&text[from..]);
-        out = Some(next);
-    }
-    out
 }
 
 #[cfg(test)]

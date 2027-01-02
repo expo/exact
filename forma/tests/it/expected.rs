@@ -299,3 +299,54 @@ fn a_mix_that_overflows_is_refused_like_a_relative_colour() {
         "color(srgb 5e+29 0 0)"
     );
 }
+
+#[test]
+fn platform_accent_validates_even_the_branches_a_portable_plan_omits() {
+    let design = |args: &str| {
+        format!("forma t\n\ntheme\n  AccentColor = -exact-platform-color({args})\n  brand.ink = AccentColor\n")
+    };
+    let vocab = common::vocab();
+    let default = check(&design("ios #e8833a, AccentColor"), &vocab).unwrap();
+    assert!(default.value("AccentColor", 0).is_none());
+    assert_eq!(default.value("brand.ink", 0).unwrap().css(), "AccentColor");
+    let fixed = check(&design("macos AccentColor, #123456"), &vocab).unwrap();
+    assert!(exact_forma::white_over(&fixed, "AccentColor").is_some());
+    for args in [
+        "ios #123456, ios #abcdef, AccentColor",
+        "macos unknown, AccentColor",
+        "web #123456, android AccentColor, #123456",
+    ] {
+        let errors = check(&design(args), &vocab).unwrap_err();
+        assert_eq!(errors[0].id, "forma-syntax", "{args}");
+    }
+}
+
+#[test]
+fn platform_accent_spelling() {
+    for branch in ["color(srgb 0.9 0.5 0.2)", "oklch(0.7 0.1 200)"] {
+        let source = format!(
+            "forma t\n\ntheme\n  AccentColor = -EXACT-PLATFORM-COLOR(ios accentcolor, {branch})\n"
+        );
+        let f = check(&source, &common::vocab()).unwrap();
+        assert_eq!(f.value("AccentColor", 0).unwrap().css(), fold(branch).1);
+    }
+}
+
+#[test]
+fn platform_accent_checks_pairs_before_omitting_the_override() {
+    let source = "forma t\n\ntheme\n  AccentColor = -exact-platform-color(ios #e8833a, AccentColor)  pair=missing\n";
+    check(&source.replace("missing", "Canvas"), &common::vocab()).unwrap();
+    assert_eq!(
+        check(source, &common::vocab()).unwrap_err()[0].id,
+        "forma-pair"
+    );
+}
+
+#[test]
+fn platform_accent_needs_a_custom_colour_for_a_fixed_mark() {
+    let source = "forma t\n\ntheme\n  AccentColor = -exact-platform-color(ios AccentColor, AccentColor)  scheme=fixed\n";
+    assert_eq!(
+        check(source, &common::vocab()).unwrap_err()[0].id,
+        "forma-scheme-fixed"
+    );
+}

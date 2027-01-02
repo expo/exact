@@ -1793,6 +1793,7 @@ name = "exact-apple-delivery"
 version = "0.1.0"
 dependencies = [
  "exact-delivery",
+ "libc",
  "ring",
  "serde_json",
  "sha2 0.10.9",
@@ -1895,8 +1896,11 @@ dependencies = [
  "exact-apple-keychain",
  "exact-apple-session",
  "exact-apple-shown",
+ "exact-collection",
+ "exact-collection-api",
  "exact-collection-door",
  "exact-core-engine",
+ "exact-core-route",
  "exact-engine-api",
  "exact-engine-origin",
  "exact-image-api",
@@ -4753,6 +4757,7 @@ dependencies = [
 name = "exact-static-web"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "base64",
  "brotli",
  "brotlic",

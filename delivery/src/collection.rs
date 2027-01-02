@@ -141,7 +141,7 @@ impl Delivery {
             .chain(boot.healthy)
             .map(|release| (release.id.manifest_sha256, release.manifest_bytes))
             .chain(
-                self.read_stage_for(&boot)?
+                crate::intact(self.read_stage_for(&boot))?
                     .map(|(stage, _)| (stage.id.manifest_sha256, stage.manifest_bytes)),
             )
         {

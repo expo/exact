@@ -538,15 +538,16 @@ test('a sign-out heard in the middle of a patch clears the value after it',()=>t
 }));
 
 for(const name of ['plain','pages'])
-  test(`${name}: a sign-out whose turn is refused still ends the value`,()=>tabs(servers[name],async open=>{
-    for(const next of ['reload','turn']){
-      const page=await unheard(servers[name],open,'throw Error("A refused patch")');
-      await page.evaluate(()=>tell());
-      expect(await interrupted(page)).toBe(true);
-      expect(await read(page)).toBe('A');
-      expect(await page.evaluate(key=>sessionStorage.getItem(key),key)).toBeNull();
-      if(next==='reload')await page.reload();
-      else await press(page,'Enter');
-      await shows(page,'');
-    }
+  test(`${name}: a tab that refuses a sign-out starts again without the value`,()=>tabs(servers[name],async open=>{
+    const page=await unheard(servers[name],open,'throw Error("A refused patch")');
+    const refused=page.waitForEvent('console',message=>message.text().includes('A refused patch'));
+    const again=page.waitForEvent('load');
+    await page.evaluate(()=>tell());
+    await refused;
+    await again;
+    await shows(page,'');
+    expect(await page.evaluate(key=>sessionStorage.getItem(key),key)).toBeNull();
+    await press(page,'Enter');
+    await shows(page,'ann','token');
+    expect(await read(page)).toBe('');
   }));
