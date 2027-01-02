@@ -1187,7 +1187,7 @@ component App:
           button "Latest" role="radio" aria-checked=latest press=choose(true)
 ```
 
-On the web, macOS, Linux and Windows, and on iPad and Android with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. Except on the web, make each item a `button`, or a `row`, `column` or `box` with a `press` action, so it can take keyboard focus. On Linux, Windows and Android, a `text` with a `press` works too. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. On the web, Linux and Windows, the keys also move past an item with `aria-disabled` or `visibility="hidden"`, and the focus moves on from an item that gets `aria-disabled`. On Android, use `disabled` for an item that the keys must skip, because they still stop at one with `aria-disabled`. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
+On the web, Tab into this list and press End. Focus moves to Code. The line below still says “Selected Bold”. Press Enter and it should say “Selected Code”.
 
 ```contract
 component App:
@@ -1195,10 +1195,16 @@ component App:
   action pick(name: string):
     selected = name
   view:
-    column role="listbox" aria-label="Formatting":
-      for name in ["Bold", "Italic", "Underline", "Code"] key=name:
-        button name role="option" aria-selected=(selected == name) press=pick(name)
+    column:
+      column role="listbox" aria-label="Formatting":
+        for name in ["Bold", "Italic", "Underline", "Code"] key=name:
+          button name role="option" aria-selected=(selected == name) press=pick(name)
+      text `Selected ${selected}`
 ```
+
+The list above and the tree below each have one Tab stop on the web, macOS, Linux and Windows, and on iPad and Android with a keyboard. Up and Down skip disabled items. Home and End go to the first and last available items. Type the start of a label to find a match. These keys move focus and leave the selection alone. Space or Enter runs the focused item’s `press` action.
+
+In a native app, make each item a `button`, or a `row`, `column` or `box` with `press` so it can take focus. On Linux, Windows and Android, `text` with `press` also works. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off.
 
 For a tree branch, set `aria-expanded` and give it a `press` action that toggles the children, in a `role="group"` after the branch. Right opens the branch or moves to its first available child. Left closes the branch or returns to the parent. In right-to-left text the keys reverse. A listbox with `aria-orientation="horizontal"` uses Left and Right instead of Up and Down.
 
@@ -1245,7 +1251,11 @@ On macOS or iPad, press End to focus Town 999. Up skips the disabled rows and fo
 
 On the web, Linux and Windows, Tab also enters a virtualized list whose mounted rows are all disabled. It goes to the first available item and shows it.
 
-Use `aria-disabled` for a choice that a person can still click to learn why it is unavailable. The keys skip it, and the action checks the state:
+On the web, use [`inert=true`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/inert) for a copy you draw just for show. This hides it from screen readers and keeps it from taking clicks or focus. With `aria-hidden=true` alone, the built-in list and tree keys skip the item, but you can still click it.
+
+On the web, Linux and Windows, list and tree keys skip items with `visibility="hidden"` or `aria-disabled=true`. If you set `aria-disabled=true` on the focused item, focus moves on. On Android the keys can still stop on that item. Use `disabled` to skip it there.
+
+Click 1B in this list to see why you can’t pick it. `aria-disabled` lets the click through, so `pick` checks whether the seat is taken.
 
 ```contract
 component App:

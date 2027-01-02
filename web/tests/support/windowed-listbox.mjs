@@ -14,7 +14,7 @@ const windowedChoices = (row, list = 'height=96 ') => `component App:
 `;
 const windowedLabel = '(i == 150 ? "Zoom" : i.toString())';
 const windowedCases = {
-  fixed: [windowedChoices(`text ${windowedLabel} height=24 role="option" aria-selected=(i == picked) aria-disabled=(i == 198) press=pick(i)`),
+  fixed: [windowedChoices(`text (i == 99 ? "Zurich" : ${windowedLabel}) height=24 role="option" aria-hidden=(i == 99) aria-selected=(i == picked) aria-disabled=(i == 198) press=pick(i)`),
     [['Tab', '1'], ['End', '199'], ['ArrowUp', '197'], ['Home', '0'], ['z', 'Zoom'], ['ArrowDown', '151']]],
   // The heights are unknown until a row is mounted, and an empty label leaves the text as the name.
   measured: [windowedChoices(`text ${windowedLabel} padding-block=\`\${(i % 5) * 8}px\` role="option" aria-label="" press=pick(i)`),

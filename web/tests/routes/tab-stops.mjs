@@ -769,24 +769,26 @@ async function directions(p) {
 async function liveMembers(p) {
   await p.evaluate(`(()=>{
     const list=${node('tabs')};
-    for (const [id, tag, disabled] of [
-      ['aria-disabled','button',true], ['native-disabled','button'], ['hidden','button'],
-      ['inert','button'], ['unpainted','button'], ['unlinked','a'], ['generic','div'], ['last','button'],
-    ]) {
-      const tab=document.createElement(tag);
-      tab.role='tab';tab.dataset.testid=id;tab.textContent=id;
-      if(disabled)tab.ariaDisabled='true';
-      if(id==='native-disabled')tab.disabled=true;
-      if(id==='hidden')tab.style.visibility='hidden';
-      if(id==='inert')tab.inert=true;
-      if(id==='generic')tab.tabIndex=0;
-      if(id==='unpainted'){
-        const group=list.appendChild(document.createElement('div'));
-        group.append(tab);
-        tab.getBoundingClientRect();
-        group.style.contentVisibility='hidden';
-      }else list.append(tab);
+    const create=(tag,props)=>Object.assign(document.createElement(tag),props);
+    const wrap=props=>list.appendChild(create('div',props));
+    function add(id,props={},tag='button',parent=list){
+      const tab=create(tag,{role:'tab',textContent:id,...props});
+      tab.dataset.testid=id;
+      return parent.appendChild(tab);
     }
+    add('aria-disabled',{ariaDisabled:'true'});
+    add('native-disabled',{disabled:true});
+    add('hidden',{style:'visibility:hidden'});
+    add('hidden-link',{ariaHidden:'true',href:'/'},'a');
+    for(const prop of ['ariaHidden','ariaDisabled'])add(prop,{},'button',wrap({[prop]:'true'}));
+    add('empty',{style:'width:0;height:0;padding:0;border:0'});
+    add('inert',{inert:true});
+    const group=wrap();
+    add('unpainted',{},'button',group).getBoundingClientRect();
+    group.style.contentVisibility='hidden';
+    add('unlinked',{},'a');
+    add('generic',{tabIndex:0},'div');
+    add('last');
   })()`);
   await keyFrom(p,'two','Tab','inner-0');
   await arrow(p,'two','ArrowRight','last');
@@ -799,6 +801,10 @@ async function liveMembers(p) {
   })()`);
   assert.equal(await canceled(p,'ArrowRight','replacement'),true,'the second press reads the changed list');
   await arrow(p,'replacement','ArrowRight','one');
+  await p.evaluate(`Object.assign(${node('empty')}.style,{width:'0.25px',height:'0.25px'})`);
+  await arrow(p,'two','ArrowRight','empty');
+  await p.evaluate(`${node('ariaHidden')}.parentElement.ariaHidden='false'`);
+  await arrow(p,'two','ArrowRight','ariaHidden');
   await p.evaluate(`(()=>{
     const editor=document.createElement('span');
     editor.contentEditable='true';editor.dataset.testid='editor';editor.textContent='abc';
@@ -1455,25 +1461,6 @@ export function tabStopTests({test,tab,afterAll}) {
         assert.equal(await active(p),'one');
       }
     }),300000);
-    for(const disabled of ['group','box']){
-      test(`tab lists repair disabled ${disabled}/${mode}`,()=>serve('local-static',mode,async p=>{
-        await p.evaluate(`(()=>{
-          const b=${node('two')},candidate=document.createElement('button');
-          candidate.role='tab';candidate.dataset.testid='candidate';
-          if(${JSON.stringify(disabled)}==='group'){
-            const group=document.createElement('div');group.ariaDisabled='true';group.append(candidate);
-            b.before(group);
-          }else{
-            Object.assign(candidate.style,{width:'0',height:'0',padding:'0',border:'0'});b.before(candidate);
-          }
-        })()`);
-        await arrow(p,'one','ArrowRight','two');
-        if(disabled==='box'){
-          await p.evaluate(`Object.assign(${node('candidate')}.style,{width:'0.25px',height:'0.25px'})`);
-          await arrow(p,'one','ArrowRight','candidate');
-        }
-      }),300000);
-    }
     test(`tab lists native order seed/${mode}`,()=>serve('local-static',mode,async p=>{
       await walk(p,'before','one','two','inner-0');
       await p.evaluate(`${node('two')}.tabIndex=-1`);

@@ -54,6 +54,7 @@ function windowRows(node,row){
         /*list.preview*/
         if(row.attrs?.role!=='option'||String(row.attrs['aria-disabled'])==='true'||
           ['disabled','hidden','inert'].some(name=>row.attrs[name]!=null))return;
+        if(String(row.attrs['aria-hidden'])==='true')return;
         if(prefix){
           const text=r=>r.text??r.children?.map(text).join('')??'';
           if(!String(row.attrs['aria-label']||text(row)).trim().toLocaleLowerCase().startsWith(prefix))return;

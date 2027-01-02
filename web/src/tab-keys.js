@@ -62,7 +62,7 @@ if(i<2!=(i%2&&getComputedStyle(p).direction=="rtl"))m.reverse();
 for(let j=m.indexOf(n);j>=0;){
     let l=m[++j%m.length];
     if(l==n)return;
-    if(/*roving{*/eligible(l)/*}else{*/!p.contains(l.closest("[aria-disabled=true],[inert]"))&&l.checkVisibility({visibilityProperty:1})&&[...l.getClientRects()].some(r=>r.width*r.height)/*}roving*/){
+    if(/*roving{*/eligible(l)/*}else{*/!p.contains(l.closest("[aria-disabled=true],[aria-hidden=true],[inert]"))&&l.checkVisibility({visibilityProperty:1})&&[...l.getClientRects()].some(r=>r.width*r.height)/*}roving*/){
         l.focus();
         if(l==document.activeElement)/*roving{*/{
             e.preventDefault();

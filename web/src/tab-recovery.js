@@ -103,7 +103,7 @@ function members(p){
     return [...p.querySelectorAll('button,a[href]')].filter(n=>
         (direct?n.parentNode:group(n))===p&&n.matches(selector));
 }
-const eligible=n=>!n.closest(':disabled:not(fieldset),[inert],[aria-disabled=true],dialog:not([open])')&&
+const eligible=n=>!n.closest(':disabled:not(fieldset),[inert],[aria-disabled=true],[aria-hidden=true],dialog:not([open])')&&
     n.checkVisibility({visibilityProperty:1})&&[...n.getClientRects()].some(r=>r.width*r.height);
 /*replace{*/
 const controls=n=>(n.dataset.exactRefAriaControls??n.getAttribute('aria-controls'))?.match(/[^\t\n\f\r ]+/g);
@@ -240,7 +240,7 @@ function scan(node,add){
     if(node.matches?.(groups))add(node);
     node.querySelectorAll?.(groups).forEach(add);
 }
-const visibility=['role','disabled','aria-disabled','inert','open','hidden','style','class'];
+const visibility=['role','disabled','aria-disabled','aria-hidden','inert','open','hidden','style','class'];
 new MutationObserver(records=>{
     const dirty=new Set(),add=p=>dirty.add(p);
     /*returns{*/let restore;/*}else{*//*}returns*/

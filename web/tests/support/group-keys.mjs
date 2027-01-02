@@ -27,6 +27,7 @@ const heldChoices = `component App:
           row role="treeitem" aria-label="Folder" aria-expanded=opened press=toggle:
             button "More" popovertarget="files-menu"
           text "Readme" role="treeitem" aria-disabled=(locked == "Readme") press=lock("Readme")
+          text "Zebra" role="treeitem" aria-hidden=true
           text "Zebra" role="treeitem"
       column role="listbox" aria-label="Own keys" keydown=hear:
         button "Opener" role="option" tabindex=0 popovertarget="own-menu"
@@ -98,9 +99,20 @@ const pageList = `component App:
   view:
     column role="listbox":
       text "Bird" role="option"
+      column:
+        text "Crow" role="option"
       text "Cat" role="option"
       text "Xylophone" role="option"
 `;
+
+const focused = (scope, role, name) => scope.getByRole(role, {name, exact: true}).and(scope.locator(':focus'));
+
+async function follow(page, role, steps, scope = page) {
+  for (const [key, name] of steps) {
+    await page.keyboard.press(key);
+    await focused(scope, role, name).describe(`${role} "${name}" has focus after ${key}`).waitFor();
+  }
+}
 
 export function registerGroupKeys(published, publishPage) {
   for (const engine of ['chromium', 'firefox', 'webkit']) {
@@ -120,48 +132,32 @@ export function registerGroupKeys(published, publishPage) {
         if (text) await page.getByText(text, {exact: true}).waitFor();
       }
     }, [], {}, engine);
-  }
 
-  for (const engine of ['chromium', 'firefox', 'webkit']) {
     published(`${engine} listbox and tree keys beside other handlers`, 'held-' + engine, heldChoices, '/', async page => {
-      const focused = label => page.waitForFunction(label =>
-        (document.activeElement.ariaLabel || document.activeElement.textContent) === label, label);
       await page.getByLabel('Before').focus();
       // An enclosing action hears each key, and each key still moves once.
-      for (const [key, label] of [['Tab', 'Bold'], ['ArrowDown', 'Italic'], ['c', 'Code'], ['o', 'Code'], ['l', 'Color'],
-        ['Home', 'Bold'], ['Tab', 'Folder'], ['ArrowRight', 'Folder'], ['ArrowDown', 'Readme']]) {
-        await page.keyboard.press(key);
-        await focused(label);
-      }
+      await follow(page, 'option', [['Tab', 'Bold'], ['ArrowDown', 'Italic'], ['c', 'Code'], ['o', 'Code'], ['l', 'Color'], ['Home', 'Bold']]);
+      await follow(page, 'treeitem', [['Tab', 'Folder'], ['ArrowRight', 'Folder'], ['ArrowDown', 'Readme']]);
       expect(await page.locator('[aria-expanded=true]').count()).toBe(1);
       // An item that its own press disables hands the focus to the next one.
-      await page.keyboard.press('Enter');
-      await focused('Zebra');
+      await follow(page, 'treeitem', [['Enter', 'Zebra']]);
       // Down still opens a menu from a button in a tree item, and from an option of a group with its own keys.
       for (const [name, item] of [['More', 'Rename'], ['Opener', 'Copy']]) {
         await page.locator('button', {hasText: name}).focus();
-        await page.keyboard.press('ArrowDown');
-        await focused(item);
+        await follow(page, 'button', [['ArrowDown', item]]);
         await page.keyboard.press('Escape');
       }
       // A field keeps the keys and the only Tab stop of a popup that it names with a computed id.
       await page.getByLabel('Fruit', {exact: true}).focus();
-      await page.keyboard.press('Tab');
-      await focused('After');
+      await follow(page, 'textbox', [['Tab', 'After']]);
     }, [], {}, engine);
-  }
 
-  for (const engine of ['chromium', 'firefox', 'webkit']) {
     published(`${engine} listbox and tree keys where the page changes`, 'changing-' + engine, changingChoices, '/', async page => {
-      const focused = label => page.waitForFunction(label =>
-        (document.activeElement.ariaLabel || document.activeElement.textContent) === label, label);
       await page.getByLabel('Before').focus();
       // A disabled fieldset disables no text. A divider or a wrapper can stand between a branch and its group.
-      for (const [key, label] of [['Tab', 'Square'], ['ArrowDown', 'Round'], ['Tab', 'Work'], ['ArrowRight', 'Notes'],
-        ['ArrowLeft', 'Work'], ['h', 'Home'], ['ArrowRight', 'Bills'], ['ArrowLeft', 'Home']]) {
-        await page.keyboard.press(key);
-        await focused(label);
-      }
+      await follow(page, 'option', [['Tab', 'Square'], ['ArrowDown', 'Round']]);
+      await follow(page, 'treeitem', [['Tab', 'Work'], ['ArrowRight', 'Notes'],
+        ['ArrowLeft', 'Work'], ['h', 'Home'], ['ArrowRight', 'Bills'], ['ArrowLeft', 'Home']]);
       // A field takes the list as its popup, and gives it back.
       for (const stops of [1, 0, 1]) {
         await page.waitForFunction(stops =>
@@ -172,10 +168,7 @@ export function registerGroupKeys(published, publishPage) {
       expect(await page.locator('#colors [tabindex]').count()).toBe(0);
       await page.getByRole('link').click();
       await page.getByLabel('Style').focus();
-      for (const [key, label] of [['Tab', 'Dark'], ['ArrowDown', 'Light']]) {
-        await page.keyboard.press(key);
-        await focused(label);
-      }
+      await follow(page, 'option', [['Tab', 'Dark'], ['ArrowDown', 'Light']]);
     }, [], {'app.json': mountedReferences}, engine);
 
     published(`${engine} a listbox in a fragment on another page types once`, 'host-' + engine, pageList, null, async (page, mode, html) => {
@@ -183,11 +176,13 @@ export function registerGroupKeys(published, publishPage) {
       const part = `<div id="part">${readFileSync(join(site, 'index.html'), 'utf8')}</div>`;
       await page.route('https://app.test/', route => route.fulfill({contentType: 'text/html', body: html + part}));
       await page.goto('https://app.test/');
-      await page.locator('#part [role=option]').first().focus();
-      await page.keyboard.press('c');
+      const fragment = page.locator('#part');
+      const crow = fragment.getByRole('option', {name: 'Crow'});
+      await crow.focus();
+      await crow.evaluate(n => n.parentElement.ariaHidden = 'true');
+      await focused(fragment, 'option', 'Cat').waitFor();
       // No label starts with "cx". The page around the fragment must not search for "x".
-      await page.keyboard.press('x');
-      expect(await page.locator(':focus').textContent()).toBe('Cat');
+      await follow(page, 'option', [['Home', 'Bird'], ['c', 'Cat'], ['x', 'Cat']], fragment);
     }, [], {}, engine);
   }
 }
