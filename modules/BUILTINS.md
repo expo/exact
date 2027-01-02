@@ -98,8 +98,8 @@ refuses a field it does not provide.
 without sign-in can read only `platform`. `exact check linux` refuses
 `exactPage()` in an app with a collection, an account, `host.linux.drawing`,
 live activities, server regions or a game. It also refuses `exactPage()` in an
-app with signed updates, unless the app uses `nextLaunch` mode and has
-[`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux) or uses
+app with signed updates unless the app uses `nextLaunch` mode and either has
+[`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux) or calls
 [compiled app code](../docs/site/pages/compiled-app-code.md).
 
 For browser behavior, see [Read the browser clock and color
