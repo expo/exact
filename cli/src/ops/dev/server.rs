@@ -737,7 +737,6 @@ fn serve_loop(
                 if !accepts_peer(bound, peer.ip()) {
                     continue;
                 }
-                let _ = stream.set_nonblocking(false);
                 let state = Arc::clone(&state);
                 let editors = editors.clone();
                 let _ = thread::Builder::new().spawn(move || {
@@ -986,10 +985,9 @@ fn handle_connection(
 ) {
     let previews = editors.is_some();
     let deadline = Instant::now() + IO_TIMEOUT;
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-    if let Err(error) = stream.set_write_timeout(Some(IO_TIMEOUT)) {
+    if let Err(error) = stream.set_nonblocking(false) {
         eprintln!(
-            "exact dev: cannot bound response writes ({:?})",
+            "exact dev: cannot configure preview connection ({:?})",
             error.kind()
         );
         return;
@@ -999,6 +997,17 @@ fn handle_connection(
     let mut line = Vec::new();
     let request = read_bounded_line(&mut reader, &mut line, MAX_HEADER_LINE, deadline)
         .and_then(|line| parse_request(reader, line, bound, previews, deadline));
+    // Browsers can drop a speculative connection before sending a request.
+    if line.is_empty() && matches!(request, Err((400 | 408, _))) {
+        return;
+    }
+    if let Err(error) = stream.set_write_timeout(Some(IO_TIMEOUT)) {
+        eprintln!(
+            "exact dev: cannot bound response writes ({:?})",
+            error.kind()
+        );
+        return;
+    }
     let mut stream = response::Response::new(stream);
     let (target, head, result) = match &request {
         Ok(request) => (

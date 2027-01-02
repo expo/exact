@@ -158,26 +158,7 @@ pub(super) struct Response<W> {
 
 impl<W: Write> Write for Response<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let start = Instant::now();
-        loop {
-            match self.output.write(bytes) {
-                Ok(n) => {
-                    self.sent += n as u64;
-                    return Ok(n);
-                }
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                    ) =>
-                {
-                    if start.elapsed() >= WRITE_IDLE {
-                        return Err(ErrorKind::TimedOut.into());
-                    }
-                }
-                Err(e) => return Err(e),
-            }
-        }
+        self.write_with_clock(bytes, Instant::now)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -191,6 +172,33 @@ impl<W: Write> Response<W> {
             output,
             expected: 0,
             sent: 0,
+        }
+    }
+
+    fn write_with_clock(
+        &mut self,
+        bytes: &[u8],
+        mut now: impl FnMut() -> Instant,
+    ) -> io::Result<usize> {
+        let start = now();
+        loop {
+            match self.output.write(bytes) {
+                Ok(n) => {
+                    self.sent += n as u64;
+                    return Ok(n);
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                    ) =>
+                {
+                    if now().duration_since(start) >= WRITE_IDLE {
+                        return Err(ErrorKind::TimedOut.into());
+                    }
+                }
+                Err(e) => return Err(e),
+            }
         }
     }
 
@@ -278,17 +286,22 @@ fn a_short_region_is_an_incomplete_response() {
     );
 }
 
+#[cfg(test)]
+struct Peer(std::vec::IntoIter<io::Result<usize>>);
+#[cfg(test)]
+impl Write for Peer {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        self.0
+            .next()
+            .expect("unexpected write after the last result")
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[test]
 fn short_writes_resume_after_timeouts_and_count_only_accepted_bytes() {
-    struct Peer(std::vec::IntoIter<io::Result<usize>>);
-    impl Write for Peer {
-        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-            self.0.next().unwrap()
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
     let mut stream = Response::new(Peer(
         vec![
             Ok(2),
@@ -307,4 +320,25 @@ fn short_writes_resume_after_timeouts_and_count_only_accepted_bytes() {
             .unwrap(),
         "exact dev: incomplete response for <request> (BrokenPipe, 3 of 6 body bytes sent)"
     );
+}
+
+#[test]
+fn a_partial_write_restarts_the_sixteen_second_idle_limit() {
+    let mut stream = Response::new(Peer(
+        vec![
+            Err(ErrorKind::WouldBlock.into()),
+            Ok(1),
+            Err(ErrorKind::TimedOut.into()),
+            Err(ErrorKind::Interrupted.into()),
+        ]
+        .into_iter(),
+    ));
+    let start = Instant::now();
+    // The peer accepts one byte at 15 s, then stalls for another 16 s.
+    let mut seconds = [0, 15, 15, 30, 31].into_iter();
+    let mut now = || start + Duration::from_secs(seconds.next().unwrap());
+    assert_eq!(stream.write_with_clock(b"ab", &mut now).unwrap(), 1);
+    let err = stream.write_with_clock(b"b", now).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::TimedOut);
+    assert_eq!(stream.output.0.len(), 0);
 }
