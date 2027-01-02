@@ -3,15 +3,13 @@
 use super::MAX_SHARED_DEPTH;
 use crate::{LowerError, Lowerer};
 use contract_syntax::{inline::linked, Expr, Span};
-use contract_types::{Ref, Scope};
-use exact_plan::ArmsId;
+use contract_types::{Ref, Scope, Ty};
+use exact_plan::{ArmsId, Code};
 use std::collections::HashMap;
 
-/// The most calls that reading a link nests, of the executors' 64.
-const MAX_CALLS: usize = 60;
-
-/// The most of those that the shared bodies under a link take. Past it they are written out.
-const MAX_BODIES: usize = MAX_CALLS - MAX_SHARED_DEPTH;
+/// The most of the [`MAX_SHARED_DEPTH`] calls that reading a link nests which the shared bodies
+/// under it take. Past it they are written out.
+const MAX_BODIES: usize = 12;
 
 #[derive(Default)]
 pub(crate) struct Links {
@@ -21,7 +19,8 @@ pub(crate) struct Links {
     scopes: HashMap<u32, Scope>,
     /// The instances by number, once a link asks.
     numbers: HashMap<u32, u32>,
-    /// The deepest link around the node being lowered.
+    /// The calls that reading the deepest link around the node being lowered nests, or an
+    /// author's `let` inside one.
     around: usize,
     /// Whether the value of a link is being compiled.
     compiling: bool,
@@ -50,6 +49,12 @@ impl Links {
         }
         scope
     }
+
+    fn enter(&mut self, index: u32, depth: usize) -> Around {
+        self.depths.insert(index, depth);
+        let around = self.around.max(depth);
+        Around(std::mem::replace(&mut self.around, around))
+    }
 }
 
 impl super::Sharing<'_> {
@@ -57,7 +62,15 @@ impl super::Sharing<'_> {
     pub(super) fn deepest_body(&self) -> usize {
         match self.links.compiling {
             true => MAX_BODIES,
-            false => MAX_SHARED_DEPTH.min(MAX_CALLS - self.links.around),
+            false => MAX_SHARED_DEPTH - self.links.around,
+        }
+    }
+
+    /// The most calls that a shared body already emitted can nest here, with the links it reads.
+    pub(super) fn deepest_row(&self) -> usize {
+        match self.links.compiling {
+            true => MAX_BODIES,
+            false => MAX_SHARED_DEPTH,
         }
     }
 
@@ -103,14 +116,12 @@ impl Lowerer<'_> {
         let instance = instance.unwrap_or(self.sharing.instance);
         let caller = std::mem::replace(&mut self.sharing.instance, instance);
         self.sharing.links.compiling = true;
-        self.sharing.body_depths.push(0);
-        let compiled = self.sharing_general(|l| l.typed_code(value, scope, locals));
-        let depth = self.sharing.body_depths.pop().unwrap() + 1;
+        let (compiled, depth) = self.measured_code(value, scope, locals);
         self.sharing.links.compiling = false;
         let component = self.sharing.component();
         self.sharing.instance = caller;
         let (code, ty) = compiled?;
-        if depth > MAX_CALLS {
+        if depth > MAX_SHARED_DEPTH {
             return Err(LowerError {
                 id: "syntax-derive-depth",
                 message: format!(
@@ -124,11 +135,46 @@ impl Lowerer<'_> {
         let mut inner = scope.clone();
         inner.push(vec![(name.to_owned(), Ref::Derive(index), ty)]);
         let links = &mut self.sharing.links;
-        links.depths.insert(index, depth);
         links.scopes.insert(instance, inner.clone());
-        let around = links.around.max(depth);
-        let outer = std::mem::replace(&mut links.around, around);
-        Ok(Some((inner, Around(outer))))
+        Ok(Some((inner, links.enter(index, depth))))
+    }
+
+    /// The code and type of a `let`'s value, and the calls that reading the `let` nests.
+    pub(crate) fn measured_code(
+        &mut self,
+        value: &Expr,
+        scope: &Scope,
+        locals: u16,
+    ) -> (Result<(Code, Ty), LowerError>, usize) {
+        self.sharing.body_depths.push(0);
+        let compiled = self.sharing_general(|l| l.typed_code(value, scope, locals));
+        let depth = self.sharing.body_depths.pop().unwrap() + 1;
+        (compiled, depth)
+    }
+
+    /// Count the author's `let` at `index` with the links around it.
+    pub(crate) fn enter_let(
+        &mut self,
+        name: &str,
+        index: u32,
+        depth: usize,
+        span: Span,
+    ) -> Result<Around, LowerError> {
+        let links = &mut self.sharing.links;
+        if links.around == 0 {
+            return Ok(Around(0));
+        }
+        if depth > MAX_SHARED_DEPTH {
+            return Err(LowerError {
+                id: "syntax-derive-depth",
+                message: format!(
+                    "`let {}` ends a chain of values that is too long with the derives that it reads: join some of the `let`s, or compute the derives in the root component and pass the result",
+                    name.split('#').next().unwrap_or(name)
+                ),
+                span,
+            });
+        }
+        Ok(links.enter(index, depth))
     }
 
     pub(crate) fn leave_link(&mut self, Around(outer): Around) {

@@ -515,10 +515,11 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 
 ### A build is slow or runs out of memory
 
-A component can hold a chain of 1,000 `derive` declarations, each of which reads the one before it, in any order. Each instance computes the chain from its own props, and only where something on screen reads it. Two cases are refused with `syntax-derive-depth`:
+A component can hold a chain of 1,000 `derive` declarations, each of which reads the one before it, in any order. Each instance computes the chain from its own props, and only where something on screen reads it. Three cases are refused:
 
-- The chain is still longer, or long chains in several nested components feed one another. Compute the value in the root component and pass the result as a prop.
-- An action or a request reads the end of a chain of more than 100 levels in which each link has a condition, such as `ready ? before + 1 : 0`. Show the value in the view, or compute it in the root component.
+- The chain is still longer, or long chains in nested components and the `let`s of a view feed one another (`syntax-derive-depth`). Compute the value in the root component and pass the result as a prop.
+- A state, an action, a task or a request reads the end of a chain of more than 100 levels in which a link can skip the one before it, such as `ready ? before + 1 : 0` (`syntax-derive-depth`). Show the value in the view, or compute it in the root component.
+- A state, an action or a request reads a chain that takes more than 4,096 expressions (`syntax-derive-size`). Shorten the chain, or compute it in the root component.
 
 Passing a result also works when a web style reports too many alternatives for a chain of optional values. Apply the fallback once, where the child needs a number.
 

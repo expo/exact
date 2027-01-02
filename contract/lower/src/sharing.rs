@@ -614,7 +614,7 @@ impl Lowerer<'_> {
         if let Some((row, ty, depth)) = &self.sharing.rows[i] {
             // Previously emitted dependencies can be deeper than the budget
             // left at this call site. Inline their source in that case too.
-            if self.sharing.active.len() + depth > MAX_SHARED_DEPTH.min(deepest) {
+            if self.sharing.active.len() + depth > self.sharing.deepest_row() {
                 return Ok(None);
             }
             if let Some(parent) = self.sharing.body_depths.last_mut() {

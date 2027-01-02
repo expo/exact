@@ -205,6 +205,59 @@ fn an_action_that_could_run_a_link_it_skips_is_refused() {
 }
 
 #[test]
+fn a_callback_that_could_run_a_link_it_skips_is_refused() {
+    on_small_stack(|| {
+        // `d100` skips `d99`, whose first value fails for a negative `n`.
+        let chain = chain(200, "range(n).length", false, |d| match d {
+            "d99" => format!("n > 0 ? {d} + 1 : 0"),
+            _ => format!("{d} + 1"),
+        });
+        let source = |members: &str, press: &str| {
+            let held = format!("\ncomponent Held(value: number, id: string):\n  state kept: number = 7\n{members}  action keep:\n    kept = value\n  view:\n    button `${{kept}}` press={press} testId=id\n");
+            app(&chain, 1, "      Held(value=d199, id=id)\n", "").replace("m * 10", "0 - m") + &held
+        };
+        let timer = "  task beat mount:\n    every(10, keep)\n";
+        let answer = "  mutation saved as shape string then keep\n  action go:\n    send saved = save(\"a\")\n";
+        for (members, press) in [(timer, "keep"), (answer, "go")] {
+            let refusal = contract::compile(&source(members, press)).unwrap_err();
+            assert_eq!(refusal.id, "syntax-derive-depth", "{members}");
+        }
+        // An event reads the prop where the view shows it, so it runs only what it needs.
+        let mut runner = boot(contract::compile(&source("", "keep")).unwrap());
+        press(&mut runner, "c0");
+        assert!(!trapped(&runner));
+    });
+}
+
+#[test]
+fn an_action_reads_a_chain_whose_branches_all_read_the_link() {
+    on_small_stack(|| {
+        let chain = chain(200, "n", false, |d| format!("n > 15 ? {d} + 1 : {d} + 2"));
+        let members = "  state kept: number = 0\n  action keep:\n    kept = d199\n";
+        let shown =
+            "      text `${kept}` testId=id\n      button \"Keep\" press=keep testId=`${id}keep`\n";
+        let mut runner = boot(contract::compile(&app(&chain, 2, shown, members)).unwrap());
+        press(&mut runner, "c0keep");
+        assert_eq!(text(&runner, "c0"), (10 + 199 * 2).to_string());
+        press(&mut runner, "more");
+        press(&mut runner, "c1keep");
+        assert_eq!(text(&runner, "c1"), (21 + 199).to_string());
+    });
+}
+
+#[test]
+fn a_chain_too_large_for_an_action_is_refused_for_its_size() {
+    on_small_stack(|| {
+        let chain = chain(1_000, "n + 1", false, |d| format!("{d} + {d} - {d} + 1"));
+        let members = "  state kept: number = 0\n  action keep:\n    kept = d999\n";
+        let shown = "      button `${kept}` press=keep\n";
+        let refusal = contract::compile(&app(&chain, 2, shown, members)).unwrap_err();
+        assert_eq!(refusal.id, "syntax-derive-size", "{refusal}");
+        assert!(!refusal.message.contains("under a condition"), "{refusal}");
+    });
+}
+
+#[test]
 fn chains_through_nested_components_stop_at_the_calls_that_can_nest() {
     let nested = |links: usize, components: usize| {
         let chain = chain(links, "n + 1", false, |d| format!("{d} + 1"));
@@ -228,4 +281,44 @@ fn chains_through_nested_components_stop_at_the_calls_that_can_nest() {
     assert!(!trapped(&runner));
     let refusal = nested(1_000, 8).unwrap_err();
     assert_eq!(refusal.id, "syntax-derive-depth", "{refusal}");
+}
+
+/// A component that is compiled once, with its own derives under the prop, and the `let`s of a
+/// view nest calls on top of the links that they read.
+#[test]
+fn lets_and_shared_components_over_long_chains_keep_to_the_calls_that_can_nest() {
+    let over = |links: usize, lets: usize| {
+        let chain = chain(links, "n + 1", false, |d| format!("{d} + 1"));
+        let last = format!("d{}", links - 1);
+        let mut shown = format!("    column:\n      let a0 = {last}\n");
+        for i in 1..=lets {
+            shown += &format!("      let a{i} = a{} + 1\n", i - 1);
+        }
+        shown += &format!("      text `${{a{lets}}}` testId=id\n");
+        for leaf in ["l", "m", "o"] {
+            shown += &format!("      Leaf(n=a{lets}, id=`${{id}}{leaf}`)\n");
+        }
+        let calls = format!("      C1(n={last}, id=id)\n");
+        let mut source = app(&chain, 2, &calls, "");
+        source += &format!(
+            "\ncomponent C1(n: number, id: string):\n{chain}  view:\n    C2(n={last}, id=id)\n"
+        );
+        source += &format!("\ncomponent C2(n: number, id: string):\n{chain}  view:\n{shown}");
+        source += "\ncomponent Leaf(n: number, id: string):\n  derive a = n + n\n  derive b = a + a\n  derive c = b + b\n  derive d = c + c\n  derive e = d + d\n  derive f = e + e\n  view:\n    column:\n      text `${f}` testId=id\n      text `${f} ${e} ${d} ${c} ${b} ${a}`\n      text `${e} ${d} ${c} ${b} ${a} ${f}`\n";
+        on_small_stack(move || contract::compile(&source))
+    };
+    for (links, lets) in [(600, 0), (600, 8), (1_000, 0)] {
+        let runner = boot(over(links, lets).unwrap());
+        let value = 10 + links * 3 + lets;
+        assert_eq!(text(&runner, "c0"), value.to_string());
+        assert_eq!(text(&runner, "c0l"), (value * 64).to_string());
+        assert!(!trapped(&runner));
+    }
+    for (links, lets) in [(600, 20), (1_000, 8), (1_150, 0)] {
+        let refusal = over(links, lets).err().expect("the calls do not fit");
+        assert_eq!(
+            refusal.id, "syntax-derive-depth",
+            "{links} links, {lets} lets"
+        );
+    }
 }

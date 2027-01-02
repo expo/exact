@@ -56,6 +56,9 @@ pub(in crate::inline) fn refuse_skipped(
         }
     };
     root.states.iter().for_each(|b| check(&b.expr));
+    // The wrapper of a callback holds the props that the action captures.
+    let actions = root.actions.iter().flat_map(|a| a.exprs());
+    actions.for_each(&mut check);
     for task in root.tasks.iter().chain(tasks) {
         let inputs = task.gate.iter().chain(&task.key).chain([&task.timer.0]);
         inputs.for_each(&mut check);
@@ -243,7 +246,7 @@ pub(in crate::inline) fn link(
     let mut closed = Vec::new();
     for (i, d) in c.derives.iter().enumerate() {
         if outside.contains(d.name.as_str()) {
-            closed.push((d, chain.closed(i).ok_or_else(|| skips(c, d))?));
+            closed.push((d, chain.closed(i)?));
         }
     }
     let value = |i: usize| {
@@ -343,20 +346,36 @@ impl Chain<'_> {
 
     /// The value of derive `i` with each link that it needs in a `let` around it. Those run
     /// before the value, so it must need each of them on every path.
-    fn closed(&self, i: usize) -> Option<Expr> {
-        let mut body = self.values[i].clone()?;
+    fn closed(&self, i: usize) -> Result<Expr, SyntaxError> {
+        let d = &self.c.derives[i];
+        let value = |at: usize| {
+            self.values[at]
+                .as_ref()
+                .expect("a needed derive has a value")
+        };
+        let mut body = value(i).clone();
         let mut needed = Needs::of(self, &body);
         let mut nodes = extent(&body).1;
         for &link in self.links.iter().rev().filter(|&&link| link != i) {
             let Some(need) = needed.0.get(&link) else {
                 continue;
             };
-            let value = self.values[link].as_ref().filter(|_| need.always)?;
+            if !need.always {
+                return Err(skips(self.c, d));
+            }
+            let value = value(link);
             // A link stands after every one that it reads, so `needed` is complete here.
             needed.add(self, value, true, &mut Vec::new());
             nodes += extent(value).1 + 1;
             if nodes > MAX_DERIVE_NODES {
-                return None;
+                return err(
+                    "syntax-derive-size",
+                    format!(
+                        "a state, an action or a request reads `{}`, whose derives in `{}` expand past {MAX_DERIVE_NODES} expressions: read it in the view, shorten the chain or lift shared derives to the parent",
+                        d.name, self.c.name
+                    ),
+                    d.span,
+                );
             }
             body = Expr::Let {
                 name: self.c.derives[link].name.clone(),
@@ -365,7 +384,7 @@ impl Chain<'_> {
                 body: Box::new(body),
             };
         }
-        Some(body)
+        Ok(body)
     }
 }
 
