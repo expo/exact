@@ -1149,8 +1149,8 @@ fn check_names_the_mistakes_of_every_page() {
         let names = |name: &str| {
             let named = findings.iter().filter(|finding| {
                 let line = finding["range"]["line"].as_u64().unwrap_or(0) as usize;
-                let own = lines.iter().skip(line.max(1) - 1).take(2 * line.min(1));
-                finding.to_string().contains(name) || own.into_iter().any(|l| l.contains(name))
+                let mut own = lines[line.saturating_sub(1)..].iter().take(2);
+                finding.to_string().contains(name) || own.any(|line| line.contains(name))
             });
             named.count()
         };
