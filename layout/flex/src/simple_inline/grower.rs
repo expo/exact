@@ -63,8 +63,10 @@ fn adds_up(
                 return true;
             }
             // The heights of a vertical box are its inline sizes, and `content_height` adds up none
-            // of what a box reaches beyond its place.
-            if cs.writing.mode != WritingMode::HorizontalTb
+            // of what a box reaches beyond its place. What is in a `contents` box is an
+            // item of `node`.
+            if cs.display == Display::Contents
+                || cs.writing.mode != WritingMode::HorizontalTb
                 || cs.flex_outset.is_some()
                 || ![cs.size[1], cs.min_size[1], cs.max_size[1]]
                     .into_iter()

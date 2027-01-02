@@ -251,6 +251,10 @@ impl Recipe {
             (shared || app.focus_pairs, "exact_focus_pairs"),
             (shared || app.control_events, "exact_control_events"),
             (shared || app.access_disabled, "exact_access_disabled"),
+            (
+                shared || development || app.pan_updates,
+                "exact_pan_updates",
+            ),
             (shared || development || app.pinch, "exact_pinch"),
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),

@@ -225,12 +225,50 @@ public final class GestureHandoffTest {
         if (Native.replacing) throw new AssertionError("a recycled card kept the old position");
     }
 
+    private static void panReplacement() {
+        for (String change : List.of("retune", "remove", "unmount", "recycle", "inert", "cover")) {
+            var scene = new SceneState();
+            var node = new SceneNode(1);
+            node.setGestureSpec("pan(y);panupdate");
+            scene.getNodes().put(1, node);
+            scene.getGestureNodeIds().add(1);
+            var heard = new ArrayList<String>();
+            var c = new GestureController(new View(new Context()), scene, 1f, 16f,
+                    (id, kind, data) -> {
+                        heard.add(kind + ":" + data);
+                        return Unit.INSTANCE;
+                    }, (n, scroll) -> Unit.INSTANCE, () -> Unit.INSTANCE);
+            c.syncFromScene();
+            Native.received.clear();
+            send(c, ACTION_DOWN, 7, 20, -1, 0);
+            send(c, ACTION_MOVE, 7, 60, -1, 0);
+            switch (change) {
+                case "retune" -> node.setGestureSpec("pan(x);panupdate");
+                case "remove" -> node.setGestureSpec("");
+                case "unmount" -> scene.getNodes().remove(1);
+                case "recycle" -> node.setGeneration(node.getGeneration() + 1);
+                case "inert" -> node.setInert(true);
+                case "cover" -> node.setFlags(SceneKt.FLAG_COVERED);
+            }
+            boolean covered = change.equals("inert") || change.equals("cover");
+            Native.cancelOnUnregister = !covered;
+            c.syncFromScene();
+            c.syncFromScene();
+            if (covered) expect("7:0:20", "7:1:60", "7:3:0");
+            boolean live = change.equals("retune") || change.equals("remove");
+            if (!Native.commits.isEmpty() || !heard.equals(live ? List.of("84:0,40,0,1") : List.of())) {
+                throw new AssertionError(change + " heard " + heard + ", pending " + Native.commits.size());
+            }
+        }
+    }
+
     public static void main(String[] args) throws ReflectiveOperationException {
         WindowBarsTest.run();
         DisplayCornerTest.run();
         ScreenTurnTest.run();
         PointersTest.run();
         movingCanvas();
+        panReplacement();
         changedCues();
         measuredWidth();
         var c = begin();
@@ -290,10 +328,14 @@ final class Native {
 
     static long gestureCreate(double touchSlop) { return 1L; }
     static final java.util.Set<Long> handoff = new java.util.HashSet<>();
-    static boolean replacing;
+    static boolean replacing, cancelOnUnregister;
     static String registered;
     static void gestureUnregister(long handle, long id, boolean replacement) {
         replacing = replacement;
+        if (cancelOnUnregister) {
+            commits.add(new String[]{Long.toString(id), "84", "0,40,0,1"});
+            cancelOnUnregister = false;
+        }
         handoff.remove(id);
     }
     static int gestureRegisterDsl(long handle, long id, String spec, boolean height) {

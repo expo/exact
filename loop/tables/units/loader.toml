@@ -6,6 +6,6 @@ readings_ms = [984, 947, 966, 1037, 986]
 gate = true
 
 package = "exact-loader"
-paths = ["layout/api/tests/support/allocations.rs"]
+paths = ["layout/api/tests/support/allocations.rs", "plan/tests/support/heap.rs"]
 
 reason = "The complete package suite blocks changes to its declared inputs."

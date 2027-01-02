@@ -93,3 +93,30 @@ fn an_item_below_a_box_that_is_not_made_reads_the_height_of_its_column() {
         }
     }
 }
+
+/// A growing column finds the height of its content at the height it is given, unless something in
+/// it reads that height. The image below the `contents` box does, whatever the flex basis of that
+/// box: the column is 75px high, as its content is, and not 50px.
+#[test]
+fn a_growing_column_looks_below_a_box_that_is_not_made_for_what_reads_its_height() {
+    let column = |grow| {
+        let mut s = style(Display::Flex);
+        (s.flex_direction, s.flex_grow) = (FlexDirection::Column, grow);
+        s
+    };
+    let mut image = style(Display::Block);
+    image.size[1] = LengthValue::Percent(0.5);
+    image.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    let mut contents = style(Display::Contents);
+    contents.flex_basis = px(0.);
+    let contents = node(contents, vec![Node(image, Source::Loaded, vec![])]);
+    let mut page = column(0.);
+    page.size = [px(150.), px(50.)];
+    let root = node(page, vec![node(column(1.), vec![contents])]);
+    for layout in LAYOUTS {
+        let boxes = boxes(&layout(&root));
+        assert_eq!(boxes[1..], [[0., 0., 150., 75.], [0., 0., 150., 37.5]]);
+    }
+}
