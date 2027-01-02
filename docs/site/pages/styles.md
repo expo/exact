@@ -63,9 +63,25 @@ component App:
 
 You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
+On the web, a row can choose its colour from a list of fields with different string enums. Every member of both enums must be a colour, including members the initial state leaves unused.
+
+```contract
+type A = {first: enum<"red", "blue">}
+type B = {second: enum<"green", "gold">}
+component App:
+  state a = A(first="red")
+  state b = B(second="green")
+  view:
+    column:
+      for x, i in [a.first, b.second] key=i:
+        text "Colour" color=x
+```
+
 A choice can give a property a number in one arm and `"unset"` in another. For example, given `enum Status = Ready | Busy`, use `opacity=(match status { case Ready => "unset", case Busy => 0.5 })` to dim a busy control and restore its usual opacity when ready.
 
-A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. To remember the choice with `persist`, save the `bool`.
+Use `display=(shown ? "block" : "none")` to show or hide a paragraph, a button with one caption, an input, a text area, a progress bar, an image or an SVG. For example, `input aria-label="Name" display=(hidden ? "none" : "block")` hides the field when `hidden` is true. Keep the button and its caption in normal flow. Omit `flex-basis` and use numeric sizes if you set them.
+
+A state can also clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. To remember the choice with `persist`, save the `bool`.
 
 To scroll a text, give it a size and set `overflow="auto"`, as in `text "A long passage" width=160 height=60 padding=8 overflow="auto"`. The padding scrolls with the words. You can also set `overflow-x` or `overflow-y` to `"auto"` or `"scroll"`. To switch between scrolling and clipping, put the two versions under an `if`.
 
@@ -696,7 +712,8 @@ component App:
         button "More" buttonStyle="glass" press=turn width="5.5rem" height=44
 ```
 
-- The shape stays in one piece while Previous is disabled or pressed. When Next goes on the last page, the shape shrinks to Previous in one animated move.
+- The shape stays in one piece while Previous is disabled or pressed. On the last page, Next disappears and the glass shrinks to fit Previous. Press Previous and the glass expands to cover both buttons again.
+- The glass animates when a button joins or leaves. With Reduce Motion on, it changes size immediately. A change in layout, such as turning the row into a column with More, always takes effect immediately.
 - The gap plays no part, so More stays apart at the same distance.
 - Each button keeps its own action, disabled look and VoiceOver element.
 - The name joins only children of the same element. Every row of a list can use `"pages"` again.
@@ -1126,19 +1143,31 @@ component Price:
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. The caption of a `button` stands on the underline of the button in the same way.
 
-An inner `text` with an underline of its own shows both lines, each with its own colour and offset. Its own line is on top. Give the two different offsets, or one covers the other:
+If a `column`, a `button` or another `text` underlines the words inside it, an inner `text` can add a second line. Each underline keeps the colour, font size and offset of the element that declares it. Give them different offsets so the inner line leaves the outer one visible.
 
 ```contract
 component Reply:
   view:
-    column padding=16:
-      text font-size=20 line-height=2 text-decoration="underline #245c46" text-underline-offset="4px":
+    column padding=16 font-size=20 text-decoration="underline #245c46" text-underline-offset="4px":
+      text line-height=2:
         text "Please read "
         text "the last point" text-decoration="underline #c0392b" text-underline-offset="9px"
         text " again."
 ```
 
-iOS and macOS draw only the inner line there. Android draws both where one `text` holds the other, and only the inner one where the outer line belongs to a `column`, a `button` or another box. In an Android app where no line has a colour or an offset, an inner underline under letters of another size also shows alone.
+In this example the green line runs under the whole sentence. The red line starts under “the” and ends under “point”.
+
+On iOS, macOS and Android, a strike through a label keeps the colour and size of the element that declares it. A smaller word can add its own underline. The green strike in this example continues across both words, even when they wrap. The blue underline belongs to “today” alone.
+
+```contract
+component Offer:
+  view:
+    text font-size=24 color="#245c46" text-decoration="line-through":
+      text "Ends "
+      text "today" font-size=18 color="#222222" text-decoration="underline #245bcc"
+```
+
+On Linux and Windows, set the strike colour explicitly if the letters change colour. Each run places the strike using its own font and shows only the innermost strike.
 
 A box with `position="absolute"` or `position="fixed"` shows its own underline and none of the boxes around it.
 

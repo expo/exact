@@ -189,6 +189,9 @@ fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
         (r#"list virtualized=false role="tree":
         for i in range(200) key=i:
           text `${i}` role="treeitem""#.into(), true, false),
+        (r#"list virtualized=true role="listbox" height=96 estimated-item-height=24:
+        for i in range(200) key=i:
+          text `${i}` role="option""#.into(), true, false),
         (toolbar(two), true, false),
         (toolbar("button \"One\"\n        text \"Two\" role=\"button\" press=hear(\"press\")"), true, false),
         (toolbar("for n in [1, 2] key=n:\n          button `${n}`"), true, false),
@@ -220,6 +223,9 @@ fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
         assert!(!page.contains("cancelBubble"), "{view}");
         assert_eq!(page.contains("gridcell"), grids, "{view}");
         assert_eq!(page.contains("typedOn"), script.listbox || script.tree, "{view}");
+        // Only a virtualized listbox looks for an option outside its window.
+        let searches = view.contains("virtualized=true role=\"listbox\"");
+        assert_eq!(page.contains(".item(i)"), searches, "{view}");
         // A line comment would hide the rest of the script, whose lines are joined.
         assert!(!page.contains("/*") && !page.contains("//"), "{view}");
     }
@@ -801,11 +807,13 @@ component Item:
         widgets: false,
         tree: false,
         listbox: false,
+        rows: false,
         popups: false,
         grid: false,
         own_grid: false,
         own_groups: false,
         group_keys: false,
+        segments: false,
         press: false,
     };
     assert_eq!(script, Some(expected));
@@ -976,7 +984,7 @@ fn groups_can_change_role_or_come_from_the_editor() {
 fn an_unknown_role_keeps_the_rules_of_every_group() {
     let group = |role: &str| {
         let source = group_beside_a_radio(&format!(
-            "row role={role}:\n        button \"Open\" role=\"tab\""
+            "row role={role}:\n        button \"Open\" role=\"tab\" press=hear(\"menu\")"
         ));
         let script = select(&Plan::new(&source)).script.unwrap();
         (script.groups, rules(script))
@@ -1107,6 +1115,37 @@ component App:
             script.groups,
             std::array::from_fn(|i| matches!(ROLE_KEYS[i].role, "tablist" | "toolbar")),
             "{source}"
+        );
+    }
+}
+
+#[test]
+fn only_radio_actions_and_header_tabs_need_drag_selection() {
+    for (container, group, role, action, expected) in [
+        ("column", "radiogroup", "radio", "press=pick", true),
+        ("column", "radiogroup", "radio", "", false),
+        ("header", "tablist", "tab", "press=pick", true),
+        ("column", "tablist", "tab", "press=pick", false),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state second = false
+  action pick:
+    second = true
+  view:
+    {container}:
+      row role="{group}":
+        button "One" role="{role}"
+        button "Two" role="{role}" {action}
+      text (second ? "Two" : "One")
+"#
+        ))
+        .unwrap();
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        assert_eq!(
+            install(script, false).contains("pointerdown"),
+            expected,
+            "{container} {group} {action}"
         );
     }
 }

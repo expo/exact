@@ -32,7 +32,9 @@ mod fragments;
 mod moves;
 use crate::sanitize::wrap_fragment_href as fragment_href;
 pub(crate) use fragments::{fragment_link, unmatched_link};
-pub(crate) use moves::{back_or_select, declared, moves_router, operations, Operations};
+pub(crate) use moves::{
+    back_or_select, declared, moves_links, moves_router, operations, Operations,
+};
 #[path = "route_requests.rs"]
 pub(crate) mod requests;
 #[path = "route_slide.rs"]
@@ -741,7 +743,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         all.part_rules.borrow_mut().extend(route.part_rules.take());
         page.route_href |= route.route_href.get();
         let mut script = std::sync::Arc::unwrap_or_clone(std::mem::take(&mut page.activation));
-        if !census.refusals.is_empty() {
+        if census.refuses_document() {
             page.shape_data.clear();
             return Ok(());
         }
@@ -1228,12 +1230,14 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "asks", asks);
     let drop = plan.facts.route_options.restored.as_deref();
     let restored = drop.is_some();
-    let source = select_template(&source, "stays", asks || restored || client);
+    let saves = crate::web_persist::fences(plan);
+    let source = select_template(&source, "stays", asks || restored || client || saves);
     let source = select_template(&source, "asked", options.data_module && shell);
     let fresh = plan.facts.route_options.fresh.is_some();
     let source = select_template(&source, "fresh", fresh);
     let source = select_template(&source, "restored", restored);
     let source = crate::web_persist::with_drop(&source, drop);
+    let source = select_template(&source, "saves", saves);
     let source = select_template(&source, "guards", guarded);
     let source = select_template(&source, "local-fence", (guarded || fresh) && ops.reset);
     let source = select_template(&source, "auth-fence", guarded || fresh);

@@ -1041,9 +1041,11 @@ send the settled page with its scripts.
 
 Preparation can refuse one route and keep the others, such as a page that needs a package operation
 that only the browser can run. Every `render=request` route of an app with a sign-in is refused. Each
-request for a refused route answers 500 with “This route cannot be served”. A parameter or a reply can
+request for a refused route gets a page titled “500” in the app’s language. The English
+fallback reads “This route cannot be served”. A parameter or a reply can
 also lead to a view that the server cannot render, such as `link href=item.link` with an address that
-no route matches. That request gets the same page, and other addresses of the route still render.
+no route matches. That request gets the same page in the language selected for the
+request when a translation is available. Other addresses of the route still render.
 
 For both, the renderer writes one line to standard error, with the route pattern, the place in the
 app if it is known, and the code of the [refusal](#refusals):
@@ -1052,7 +1054,19 @@ app if it is known, and the code of the [refusal](#refusals):
 Cannot serve /products/:id: shop/app.contract:31:14: web.static-required
 ```
 
-If the route was refused at preparation, the reason follows the code. Otherwise only `answer.refusal`
+When there is no declaration to point to, the line names the root component.
+An unhandled read failure or an exceeded work or byte limit returns 502. A render that
+runs out of time returns 504. Both send a short page in the app's selected language
+when a translation is available, with English as the fallback. The log identifies the
+resource when a read caused the error. For example, if the shop page reads stock
+without checking `failed(shelf)`, a failed GET can produce this line.
+
+```text
+Cannot serve /products/:id: 502 in 34 ms: resource shelf: shop/app.contract:22:3: The view did not handle a failed resource
+```
+
+The line omits parameter values, query strings, headers and replies.
+For a 500 refused at preparation, the reason follows the code. For other 500s only `answer.refusal`
 has the reason, because it can quote the parameter or the reply. Keep `answer.refusal` out of the
 response, and log it only where such values may be stored. To serve the published pages of the routes
 refused at preparation instead, identify them at startup:
@@ -1123,10 +1137,14 @@ exact --static-web build web/tests/request-public --out dist --request-server --
 Repeat `--public-source` for each function of `app.ts` that the host may answer. The browser still calls
 any function you leave out. You can omit the flag even when the browser handles every read.
 
-Each build creates its own private file beside
-`dist`, even when two builds produce identical bytes. Copy `dist` and the file at
-`result.request_server.path` from the same build to the host. Serve only `dist`. Keep the file
-private, here renamed to `server.json`. Set `REQUEST_SHA256` in trusted deployment configuration to
+Copy `dist` and both private files from the same build. Serve only `dist`.
+Keep `result.request_server.path` and `result.request_server.places` together outside
+the public directory. If you rename the first file to `server.json`, rename the second
+to `server.places`. The server reads the second file on the first refusal and keeps the
+result until restart. If the file is missing or its digest differs, the log says
+`source locations unavailable` until you restart the server with the matching file.
+
+Set `REQUEST_SHA256` in trusted deployment configuration to
 `result.request_server.sha256` from the build. Taking the digest from the deployed file would let
 someone who replaces it change the list of public sources too.
 
@@ -1828,14 +1846,89 @@ component App:
       view width=(total > 0 ? 120 : 80) height=10
 ```
 
-A component that the page shares between its calls is an exception: its script
-repeats the whole chain at each read. Work out a long chain in the parent and
-pass the result as a prop.
+A component that the page shares between its calls can hold such a chain too.
+The script holds the code of each long derived value once. A derived value is
+worked out only if the branch that reads it is taken:
 
-What counts is how many different results the tests can combine to. If a
-style has too many, `web.static-required` names the derived value that holds
-them: `` `label` has more combinations of alternatives than the build can
-check``. Read fewer conditions in it, or choose between fewer literals.
+```contract
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      Meter(open=open, step=1)
+      Meter(open=open, step=2)
+
+component Meter:
+  props:
+    open: bool
+    step: number
+  derive unit = open ? step : 0
+  derive pair = unit + unit
+  derive total = pair + pair
+  view:
+    column:
+      text `${total}`
+      view width=(total > 4 ? 120 : 80) height=10
+```
+
+Inside a component a chain can be 100 values long. Declare a longer one in the
+root component and pass its last value as a prop.
+
+A tab can choose between two colours even when several conditions decide
+which tab is selected. The browser evaluates the condition. The build
+checks both colours.
+
+```contract
+component App:
+  state verified = false
+  action toggle:
+    verified = !verified
+  view:
+    column:
+      button "Toggle" press=toggle
+      Tab(signedIn=true, verified=verified)
+      Tab(signedIn=false, verified=verified)
+
+component Tab(signedIn: bool, verified: bool):
+  derive mayAct = signedIn && verified
+  derive selected = mayAct
+  view:
+    text "Account" color=(selected ? "#ff0000" : "#0000ff")
+```
+
+Joining several independent choices into one string can still produce too
+many values to check. In a `web.static-required` finding, follow the path
+from the style to the derived value, for example
+`` `background-color` → `box` → `shade` ``. Choose between complete colour
+values in `shade` instead of assembling them one digit at a time.
+
+A state that nothing writes keeps the value it starts with. A component can
+therefore choose a string style once, from an argument, and keep it while it
+stays on the page:
+
+```
+component App:
+  state size = 3
+  action less:
+    size = size - 1
+  view:
+    column:
+      button "Less" press=less
+      svg viewBox="0 0 24 24" width=24 height=24:
+        Dot(size=size)
+component Dot(size: number):
+  state ink = size > 2 ? "red" : "blue"
+  view:
+    circle cx=12 cy=12 r=8 fill=ink
+```
+
+The dot stays red when `size` falls to 2. It is blue if it leaves the page and
+comes back after that. To change the colour with `size`, use `derive ink` in
+place of `state ink`. Every string the state can start with must be a literal.
+If an action writes the state, `web.static-required` refuses the style.
 
 A string field of a live record has no finite alternatives. The publisher
 follows it through a derive, an option, nested list rows and list

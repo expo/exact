@@ -290,3 +290,91 @@ fn a_box_out_of_the_flow_of_an_underlined_one_says_that_it_shows_its_own_line_al
     assert!(app.press("toggle"));
     assert_eq!(start(&mut app), [16, 16, 0, 8, 0, 0]);
 }
+
+#[test]
+#[cfg(any(exact_text_line_ink, not(exact_native)))]
+fn boxes_keep_the_underline_owner_across_wrappers_and_out_of_flow_children() {
+    use exact_scene::{Font, TextColour};
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    column testId="box" font-size=48 font-family="serif" font-style="italic" font-weight=700 color="#00ff00" text-decoration="underline" text-underline-offset=4:
+      column testId="wrap" position="relative":
+        text "Small" testId="small" font-size=20 color="#000000" text-decoration="underline #0000ff" text-underline-offset=10
+        text "Apart" testId="apart" position="absolute"
+      button testId="button" text-decoration="underline #ff0000" text-underline-offset=6:
+        text "Caption" text-decoration="underline"
+"##,
+    )
+    .unwrap();
+    let mut app = Shown::open(&plan);
+    let [owner, wrapper, inner, apart, button] =
+        ["box", "wrap", "small", "apart", "button"].map(|id| app.node(id));
+    let scene = &app.scene;
+    assert_eq!(scene.row::<Font>(owner).unwrap().0.size, 48.);
+    assert_eq!(scene.row::<TextColour>(owner).unwrap().0.light, 0x00ff00ff);
+    let line = |id| {
+        scene
+            .row::<TextLineInk>(id)
+            .map(|(row, _)| (row.lines, row.underline_offset))
+    };
+    assert_eq!(line(owner), Some((4, 4.)));
+    assert_eq!(line(inner), Some((13, 10.)));
+    assert_eq!(line(button), Some((13, 6.)));
+    assert_eq!(line(apart), None);
+    assert_eq!(line(wrapper), Some((4, 4.)));
+    #[cfg(exact_typography)]
+    {
+        let face = |id| {
+            let (row, _) = scene.row::<exact_scene::TextStyle>(id).unwrap();
+            (row.family, row.weight, row.slant)
+        };
+        let (family, weight, slant) = face(inner);
+        assert_ne!(family, 0);
+        assert_eq!((weight, slant), (700, 1));
+        assert_eq!(face(owner), face(inner));
+        let underlined = |id| {
+            scene
+                .row::<exact_scene::TextStyle>(id)
+                .is_some_and(|(row, _)| row.decoration & 1 != 0)
+        };
+        assert!(underlined(owner) && underlined(wrapper) && underlined(button));
+        assert!(!underlined(apart));
+    }
+}
+
+#[test]
+fn strike_and_underline_owners_are_independent() {
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    column testId="owner" font-size=48 color="#00ff00" text-decoration="line-through":
+      text testId="under" text-decoration="underline":
+        text "first" testId="first" text-decoration="line-through"
+        text "second" testId="second" text-decoration="underline"
+      text "apart" testId="apart" position="absolute" text-decoration="line-through"
+"##,
+    )
+    .unwrap();
+    let mut app = Shown::open(&plan);
+    let owner = app.node("owner");
+    let starts = ["under", "first", "second", "apart"].map(|id| {
+        let node = app.node(id);
+        app.scene
+            .row::<TextLineInk>(node)
+            .map_or(0, |(row, _)| row.lines)
+    });
+    assert_eq!(starts, [0, 32, 8, 64]);
+    assert_eq!(
+        app.scene.row::<exact_scene::Font>(owner).unwrap().0.size,
+        48.
+    );
+    assert_eq!(
+        app.scene
+            .row::<exact_scene::TextColour>(owner)
+            .unwrap()
+            .0
+            .light,
+        0x00ff00ff
+    );
+}

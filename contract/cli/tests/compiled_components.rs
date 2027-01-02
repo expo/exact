@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 mod bare_actions;
 #[path = "compiled_components/button_looks.rs"]
 mod button_looks;
+#[path = "compiled_components/copied_callers.rs"]
+mod copied_callers;
 #[path = "compiled_components/framed_bodies.rs"]
 mod framed_bodies;
 #[path = "compiled_components/icons.rs"]
@@ -36,6 +38,8 @@ mod page_components;
 mod placed_cards;
 #[path = "compiled_components/repeated_children.rs"]
 mod repeated_children;
+#[path = "compiled_components/repeated_state.rs"]
+mod repeated_state;
 #[path = "compiled_components/reviewed.rs"]
 mod reviewed;
 #[path = "compiled_components/runs.rs"]

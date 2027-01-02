@@ -9,7 +9,7 @@ use exact_plan::{ActionsId, Code, EventKind, Opcode};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
 mod scheme;
-pub(crate) use scheme::{scheme_head, scheme_path, scheme_turn, SchemeCookie};
+pub(crate) use scheme::{route_prefix, scheme_head, scheme_path, scheme_turn, SchemeCookie};
 
 const ROWS: &[(&str, &str)] = &[("showModal", "dialog"), ("close", "dialog")];
 /// The dialog transaction's helper, in order. A part marked `true` is the popover stack: it
@@ -1195,7 +1195,7 @@ pub(crate) fn wire(
         )?;
         // A focus target already has the authored id of its row.
         let field = idref::field::authored_field(plan);
-        script.push_str(&idref::field::read_authored(field, &focus));
+        script.push_str(&idref::field::read_authored(|| field, &focus));
         if plan.facts.mounted_refs {
             let references =
                 select_template(include_str!("mounted-references.js"), "bound-dialog", bound);
@@ -1393,7 +1393,7 @@ pub(crate) fn wire(
     }
     if selection.blur {
         script.push_str(&idref::field::read_authored(
-            idref::field::authored(plan),
+            || idref::field::authored(plan),
             &select_template(
                 include_str!("blur-target.js"),
                 "late-field",

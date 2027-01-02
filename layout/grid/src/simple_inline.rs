@@ -5,6 +5,7 @@ mod patch;
 mod placer;
 mod room;
 pub(crate) mod support;
+mod tiles;
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -17,14 +18,14 @@ use exact_layout::*;
 use placer::{search_cells, Cell, Placer};
 use room::{leaves_room, room_for_only_column};
 use support::{
-    accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, exceeds_share,
-    fits_unwrapped, grow_flexible_track, init_simple_cols, insert_or_reuse_childless,
-    is_simple_space, knows_image_widths, least_height, least_row_height, least_width, limits_read,
-    max_content_sum, positioned_item_offset, record_grid_child_obs, signed_h_margin,
-    simple_item_geometry, solve_childless_item, widths_read, ItemNat, PlacedGridItem,
-    PrebuiltGuard, Took,
+    accumulate_simple_col, by_order, can_reuse_prebuilt, check_auto_min_col, col_span_area_x,
+    exceeds_share, fit_read, fit_width, fits_unwrapped, grow_flexible_track, init_simple_cols,
+    insert_or_reuse_childless, is_simple_space, knows_image_widths, least_height, least_row_height,
+    least_width, limits_read, max_content_sum, positioned_item_offset, record_grid_child_obs,
+    signed_h_margin, simple_item_geometry, solve_childless_item, widths_read, ItemNat,
+    PlacedGridItem, PrebuiltGuard, Took,
 };
-use support::{by_order, has_equal_columns, is_square_tile, tiles_fill_rows, tiles_width};
+use tiles::{has_equal_columns, has_no_edges, is_square_tile, tiles_fill_rows, tiles_width};
 
 pub(crate) const MAX_SIMPLE_COLS: usize = 32;
 const MAX_SIMPLE_ITEMS: usize = 4096;
@@ -264,12 +265,11 @@ impl ItemSolvers {
             || style.grid_container.projected_subgrid
             || style.uses_intrinsic_keyword(0)
             || style.has_intrinsic_bounds(1)
-            || (self.sizes_columns || style.size[0].is_auto())
+            || ((self.sizes_columns || style.size[0].is_auto())
                 && row_dependent_ratio(style, calc).ok()?.is_some()
-                && !(self.admits_tiles && is_square_tile(style))
-            || info.hints.intrinsic_depends_on_block != 0
-                && !(self.admits_tiles && is_square_tile(style))
-                && stretches_a_ratio(tree, arena, node, false)
+                || info.hints.intrinsic_depends_on_block != 0
+                    && stretches_a_ratio(tree, arena, node, false))
+                && !(self.admits_tiles && is_square_tile(style, calc))
         {
             return None;
         }
@@ -629,7 +629,7 @@ pub(crate) fn try_answer_cold_grid(
             && cold.recording_obs()
             && !cold.resizes()
             && !row_basis_independent(cinfo.deps)
-            && !(solvers.admits_tiles && is_square_tile(cs))
+            && !(solvers.admits_tiles && is_square_tile(cs, calc))
         {
             return None;
         }
@@ -780,7 +780,7 @@ pub(crate) fn try_answer_cold_grid(
         }
     }
 
-    let is_tile = |it: &PlacedGridItem| is_square_tile(tree.style(it.node));
+    let is_tile = |it: &PlacedGridItem| is_square_tile(tree.style(it.node), calc);
     if solvers.admits_tiles
         && (cols.iter().any(|col| col.base != cols[0].base) || exceeds_share(cols, cols, 0))
     {
@@ -911,7 +911,7 @@ pub(crate) fn try_answer_cold_grid(
                         }
                         (min, max) => min != Breadth::Auto && max != Breadth::Auto,
                     };
-                    if !over.clone().all(simple) || is_square_tile(tree.style(it.node)) {
+                    if !over.clone().all(simple) || is_square_tile(tree.style(it.node), calc) {
                         cold.note_misfit(node);
                         return None;
                     }
@@ -938,7 +938,12 @@ pub(crate) fn try_answer_cold_grid(
         // Items over several rows, one of them flexible, have an automatic minimum of 0 (§6.6).
         let exact = after || exact_minimums && !cs.automatic_content_minimum(1);
         let empty = !it.has_kids && !it.is_leaf;
-        if solvers.admits_tiles && nat_suffices && empty && is_square_tile(cs) {
+        if solvers.admits_tiles
+            && nat_suffices
+            && empty
+            && has_no_edges(cs)
+            && is_square_tile(cs, calc)
+        {
             it.nat_size = [col_w; 2];
             it.nat_proof = HeightProof::Definite;
             it.nat = ItemNat::Childless {
@@ -967,9 +972,10 @@ pub(crate) fn try_answer_cold_grid(
             calc,
         )?;
         if it.has_kids {
-            if mgeo.fit_inline {
-                return None;
-            }
+            let fit = match mgeo.fit_inline {
+                true => Some(fit_width(ctx, (it.node, cs), &mut mgeo, cold, budget)?),
+                false => None,
+            };
             let probe_fixed_x = mgeo.space.fixed[0];
             let (cid, serial, reused) = cold.layout_child(
                 ctx,
@@ -989,6 +995,7 @@ pub(crate) fn try_answer_cold_grid(
                 overflow: child.overflow,
                 baselines: child.baselines,
                 probe_fixed_x,
+                fit,
             };
         } else {
             let fitted = mgeo.fit_inline;
@@ -1015,7 +1022,10 @@ pub(crate) fn try_answer_cold_grid(
                 let edges_y = box_edges(cs, Some(col_w), calc).ok()?[1];
                 let min_b = resolve_minimum(cs.min_size[1], None, calc)
                     .ok()?
-                    .map_or(edges_y, |v| cs.specified_border_size(v, 1, edges_y));
+                    .map_or_else(
+                        || edges_y - cs.gutter_extent(1),
+                        |v| cs.specified_border_size(v, 1, edges_y),
+                    );
                 min_b + mb
             };
             row_track.base = row_track.base.max(min_h);
@@ -1155,21 +1165,28 @@ pub(crate) fn try_answer_cold_grid(
             calc,
         )?;
         // A tile of automatic width is as wide as its column, as its row is no higher than that.
-        if fgeo.fit_inline && solvers.admits_tiles && is_square_tile(cs) {
+        if fgeo.fit_inline && solvers.admits_tiles && is_square_tile(cs, calc) {
             fgeo.fit_inline = false;
         }
         let slot = prev.map(|pf| (pf, idx));
         // A width the measuring pass fitted is fixed here.
-        let fitted = fgeo.fit_inline || matches!(it.nat, ItemNat::Childless { fitted: true, .. });
+        let mut fit = match it.nat {
+            ItemNat::Container { fit, .. } => fit,
+            _ => None,
+        };
+        let fitted = fgeo.fit_inline
+            || fit.is_some()
+            || matches!(it.nat, ItemNat::Childless { fitted: true, .. });
         let (cid, child_run, in_slot, child) = if it.has_kids {
             if fgeo.fit_inline {
-                return None;
+                fit = Some(fit_width(ctx, (it.node, cs), &mut fgeo, cold, budget)?);
             }
             match it.nat {
                 ItemNat::Container {
                     overflow,
                     baselines,
                     probe_fixed_x,
+                    ..
                 } if can_reuse_prebuilt(
                     (tree, ctx.arena),
                     it.node,
@@ -1270,7 +1287,9 @@ pub(crate) fn try_answer_cold_grid(
         }
         if rec_obs {
             let reads_content = !matches!(it.nat, ItemNat::Unmeasured);
-            let widths = if it.leaves_room {
+            let widths = if let Some(fit) = fit.filter(|_| it.leaves_room || it.most.is_some()) {
+                fit_read(fit, it.most, cs, calc)
+            } else if it.leaves_room {
                 Some((None, Took::Both))
             } else if let Some(most) = it.most.filter(|_| !fitted) {
                 limits_read(most, cs, calc)
@@ -1285,7 +1304,7 @@ pub(crate) fn try_answer_cold_grid(
                 cols,
                 (c0, c1, reads_content),
                 (cid, child_run),
-                (fitted, keeps_run && in_slot),
+                (fitted, fit, keeps_run && in_slot),
                 widths,
             );
         }

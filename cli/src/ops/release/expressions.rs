@@ -101,7 +101,7 @@ impl Build {
         };
         let plan = self.verify_plan(None, &bootstrap, &[], (name, &candidate))?;
         if let Some(installed) = &self.record.compiled_sources {
-            let current = exact_library_build::sources(cwd)?;
+            let current = exact_library_build::sources(cwd, exact_library_build::Host::Ios)?;
             for name in exact_core_plan::app_source_names(&plan) {
                 if current.iter().any(|f| f == name) && !installed.iter().any(|f| f == name) {
                     return Err(format!("The installed app lacks the compiled function `{name}`. Ship a new binary or remove the call."));
@@ -132,7 +132,15 @@ impl Build {
             )?;
         }
         self.record.check_sources(&plan, script.as_deref())?;
-        let needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
+        let mut needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
+        if exact_delivery::prepare::retain_picture_readers(&installed, &mut needs) {
+            exact_apple_tool::build::images::check_ios_source_pictures(
+                cwd,
+                &plan,
+                &self.bundle,
+                &installed,
+            )?;
+        }
         let missing: Vec<_> =
             exact_delivery::missing_capabilities(&needs, &installed.linked_capabilities)
                 .map_err(|what| format!("The update changes {what}. Restore the installed definitions or ship a new binary."))?

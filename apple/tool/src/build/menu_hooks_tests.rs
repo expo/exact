@@ -52,6 +52,7 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
         assert!(no_menus.contains("func bindButtonMenu"));
         hooks.select_menus(&mut plain, &mut sources, false, true, false);
         assert!(!plain.contains("BarPop"));
+        assert!(!plain.contains("SceneKind.image"));
         assert_eq!(
             sources,
             [crate::root().join("apple/swift/ButtonMenu.swift")]
@@ -501,7 +502,7 @@ fn list_menu_links_row_interactions() {
     use exact_core_plan::BindingKey;
     let source = include_str!("../../tests/gestures/list-menu/app.contract");
     let plan = contract::compile(source).unwrap();
-    for value in ["Archive", "symbol:sf/archivebox"] {
+    for value in ["Archive", "symbol:archive"] {
         let copies = plan
             .bindings
             .iter()
@@ -569,5 +570,44 @@ fn customization_links_only_for_editable_bars_and_reloadable_hosts() {
         hooks.emit(&mut links);
         assert_eq!(config.uikit.bar_customization, linked);
         assert_eq!(links.contains("creatingOptionalGroup("), linked);
+    }
+}
+
+#[test]
+fn a_menu_toggle_links_only_for_a_menu_that_hears_it() {
+    for (panel, menu, role) in [
+        (false, false, r#""menu""#),
+        (true, false, r#""menu""#),
+        (false, true, r#""menu""#),
+        (false, true, r#"(open ? "menu" : "menu")"#),
+    ] {
+        let heard = |on: bool| if on { " toggle=changed" } else { "" };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state open = false
+  action changed(e: ToggleEvent):
+    open = e.newState == "open"
+  action pick:
+    open = false
+  view:
+    column:
+      button "Panel" popovertarget="panel"
+      column id="panel" popover="auto"{}:
+        text "Panel"
+      button "Menu" popovertarget="menu"
+      column id="menu" popover="auto" role={role}{}:
+        button "Pick" press=pick popovertarget="menu" popovertargetaction="hide"
+"#,
+            heard(panel),
+            heard(menu)
+        ))
+        .unwrap();
+        crate::admit::admit_ios_plan(&plan, &root(), false).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, false, false, false, false, false);
+        let mut sources = Vec::new();
+        hooks.select_menus(&mut String::new(), &mut sources, false, true, false);
+        let linked = sources.iter().any(|s| s.ends_with("MenuToggle.swift"));
+        assert_eq!((hooks.popover_toggle, linked), (panel, menu));
     }
 }

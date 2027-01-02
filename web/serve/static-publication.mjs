@@ -251,15 +251,16 @@ export function staticPublication(dist, {previewOrigin} = {}) {
   const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
   // A world whose build is not finished has only its marker.
   const worlds = [...files.keys()].some(file => /^worlds\/([0-9a-f]{64}\/worker\.mjs|ready\/[0-9a-f]{64}\.json)$/.test(file));
-  if (localWorkers !== false && (localWorkers !== true || !worlds && (!holds('exact-pkg/local/')
+  if (localWorkers !== false && (localWorkers !== true || !worlds && !holds('assets/image-worker.') && !holds('assets/exact-turn.')
+      && (!holds('exact-pkg/local/')
       || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/') && !holds('exact-pkg/image-decoder/')))) {
     throw Error('Invalid recorded local workers');
   }
   // The build records the policies of pages with server-driven views in a file of the site.
   const views = files.has('sdui-csp.json') ? viewPolicies(checked('sdui-csp.json')) : undefined;
   const policies = new Map(Object.entries(views ?? result.regions?.policies ?? reader ?? {}));
-  // The documents themselves run the module of gestures, the app's own Rust code and the sound mixer of a game.
-  const wasm = [...files.keys()].some(file => /^(?:motion\.[0-9a-f]{12}|assets\/app\.[0-9a-f]{12}|worlds\/[0-9a-f]{64}\/mixer)\.wasm$/.test(file));
+  // The documents themselves run the module of gestures, the app's compiled code and the sound mixer of a game.
+  const wasm = [...files.keys()].some(file => /^(?:motion\.[0-9a-f]{12}|assets\/app(?:-(?:rust|c|cpp|zig|laser|blood|swift|kotlin))?\.[0-9a-f]{12}|worlds\/[0-9a-f]{64}\/mixer)\.wasm$/.test(file));
   // The marker of a game whose build is not finished holds null. Its mixer can still be missing here.
   const unfinished = [...files.keys()].some(file => /^worlds\/ready\/[0-9a-f]{64}\.json$/.test(file) && JSON.parse(checked(file)) === null);
   // A worker started from text runs the module of a provider, of the app's sources or of a drawing.
@@ -282,7 +283,7 @@ export function staticPublication(dist, {previewOrigin} = {}) {
           (!policy.includes(" 'wasm-unsafe-eval'") || !/; worker-src [^;]*blob:;/.test(policy)) &&
           [...files.keys()].some(file => /^drawers\/[A-Za-z0-9_-]{22}[0-9]+\.wasm$/.test(file))) {
         const rebuild = result.request_server
-          ? 'Repeat exact build web --release with --request-server and the original --public-source flags. Deploy the new private file with the site and update the trusted SHA-256 pin.'
+          ? 'Repeat exact build web --release with --request-server and the original --public-source flags. Deploy both private files with the site and update the trusted SHA-256 pin.'
           : 'Rebuild from the app directory with exact build web --release --out dist --json > dist.json';
         throw Error('The recorded policy for ' + file + ' blocks web_drawers. ' + rebuild);
       }

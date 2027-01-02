@@ -150,7 +150,7 @@ fn slot_decoder(plan: &Plan, ty: TypesId, shape: Option<&str>) -> Option<String>
     })
 }
 
-fn record_reader(plan: &Plan, ty: TypesId) -> Option<String> {
+pub(crate) fn record_reader(plan: &Plan, ty: TypesId) -> Option<String> {
     let row = plan.type_(ty);
     Some(match row.kind {
         TypeKind::Record => {
@@ -214,6 +214,14 @@ pub(crate) fn forget(plan: &Plan, after: &[Instruction], slot: usize, value: Str
 
 pub(crate) fn forgets(plan: &Plan, op: &Instruction) -> bool {
     op.op == Opcode::Command && plan.str(StrId(op.args[0] as u32)) == exact_plan::FORGET
+}
+
+/// Whether a `reset` of this tab stores the persisted values before the other tabs hear of it.
+pub(crate) fn fences(plan: &Plan) -> bool {
+    let shared = |id: &u32| persisted_root(plan, *id) && !plan.facts.window_slots.contains(id);
+    plan.facts.route_options.fresh.is_some()
+        && plan.facts.cold_region.is_none()
+        && crate::resource::slots(plan).iter().any(shared)
 }
 
 /// Save persisted slots at the outer commit marker. A nested blur can still roll back

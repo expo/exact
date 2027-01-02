@@ -4,6 +4,7 @@ use super::*;
 
 mod checks;
 mod origins;
+mod written_rows;
 
 use crate::button_spinner::is_progress;
 use crate::class::omitted_style_rows;
@@ -11,7 +12,7 @@ use crate::state_looks::StateLooks;
 use origins::WrittenRows;
 
 /// [`ElementStep::rows`] of a grouped list: its sections stand between it and its rows.
-const GROUPED: u8 = 3;
+pub(super) const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
@@ -37,26 +38,6 @@ pub(super) struct ElementStep<'n> {
 }
 
 impl Lowerer<'_> {
-    pub(super) fn swiped_rows(
-        &self,
-        children: &[Node],
-        cells: bool,
-        cards: impl FnOnce() -> bool,
-    ) -> Option<Vec<Node>> {
-        if !children.iter().any(swipe_rows::says) {
-            None
-        } else if cells {
-            Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
-        } else if cards() {
-            let class =
-                |attrs: &[Attr], fixed: &[_]| Some(self.class_rows_over(attrs, fixed).ok()??.1);
-            let card = |node: &Node| swipe_rows::card(node, &class);
-            Some(swipe_rows::in_swipes(children, &card))
-        } else {
-            None
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(super) fn prepare_element<'n>(
@@ -652,18 +633,7 @@ impl Lowerer<'_> {
                 let reorder = self.reorder_sections(expanded, children, scope)?;
                 let given = reorder.as_deref().unwrap_or(children);
                 listed = grouped::list_rows(list, *span, cover, expanded, given);
-                sections = Some(grouped::sections(
-                    list,
-                    given,
-                    grouped::ClassRows {
-                        inspect: self.sites.is_some(),
-                        rows: &|a| self.class_rows(a),
-                        without_inherited: &|a| self.without_inherited(a),
-                        cx: Some(&self.cx),
-                        follow: grouped::Follow::Never,
-                    },
-                    &self.declaration_arms,
-                )?);
+                sections = Some(self.sections_in(list, given)?);
                 (
                     listed.as_slice(),
                     sections.as_deref().expect("sections just set"),
@@ -731,22 +701,7 @@ impl Lowerer<'_> {
         let keyed = self.keyed_by_visit(first, expanded, scope)?;
         let expanded = keyed.as_deref().unwrap_or(expanded);
         controls::check_material_placement(tag, t.node_type, expanded)?;
-        let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
-        if has(&["keyboardgeometrychange"]) && !(first && tag == "main") {
-            return err(
-                "lower-keyboardgeometrychange-root",
-                "`keyboardgeometrychange` belongs to the root `main`".to_string(),
-                *span,
-            );
-        }
-        if tag == "scroll" {
-            let named =
-                (positional.iter()).any(|word| contract_syntax::is_scroll_document(tag, word));
-            scroll_bounds::check(expanded, named, self.parents, *span)?;
-        }
-        crate::scroll_zoom::check(tag, expanded, children, *span)?;
-        crate::image_fade::check(tag, positional.first(), expanded)?;
-        controls::check_zero_size(tag, expanded, children, *span)?;
+        self.check_viewport(tag, first, positional, expanded, children, *span)?;
         let defaults = self.stack_default(tag, *span, wrapper, expanded, &mut carried)?;
         let expanded = defaults.as_deref().unwrap_or(expanded);
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
@@ -754,7 +709,14 @@ impl Lowerer<'_> {
         let expanded = spaced.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
-        let grouped_page = self.nav_place.grouped_page(tag, expanded, children, *span);
+        let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
+        let components = (
+            &self.file.components[..],
+            &style as &dyn Fn(&str) -> _,
+            &self.scrolling,
+        );
+        let page = &self.nav_place;
+        let grouped_page = page.grouped_page(tag, expanded, children, components, *span);
         let expanded = grouped_page.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.009 D3 — and a sheet is never transparent.
         let sheet_page = self.nav_place.sheet_page(expanded, *span);

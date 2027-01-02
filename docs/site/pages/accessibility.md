@@ -49,6 +49,23 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - The symbol inside the button is hidden, because the button already has a name.
 - The status text is always on the page and starts empty. [Announce a result](#announce-a-result) explains why.
 
+When a short list has no visible heading, give the list a name. On iOS, VoiceOver reads “Files” before “First” and “Second”. Leave the rows unnamed so each button speaks once.
+
+```contract
+component App:
+  state selected = ""
+  action choose(name: string):
+    selected = name
+  view:
+    main:
+      column role="list" aria-label="Files":
+        row role="listitem":
+          button "First" press=choose("First")
+        row role="listitem":
+          button "Second" press=choose("Second")
+      text selected role="status"
+```
+
 ## Names, images and headings
 
 - Give an image an `alt`. Use `alt=""` for a decorative one. An image with `aria-hidden=true` or inside a box with `aria-hidden=true` needs neither. Nor does an image inside a named control, such as `button aria-label="Add"`, unless it sets its own `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`).
@@ -177,7 +194,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | `aria-expanded` | Yes | iOS 18 and later | On a button, tree item or combobox | Android 16 and later | Yes | On pressable controls |
 | `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
 | `aria-busy` | Yes | No | No | No | Yes | No |
-| `aria-disabled` | Yes | Yes | No | No | Refused | Refused |
+| `aria-disabled` | Yes | Yes | No | No | Yes | Yes |
 | `aria-current`, `aria-required` | Yes | No | No | No | Refused | Refused |
 | `aria-multiselectable` | Yes | No | No | Yes | Yes | Refused |
 | `aria-readonly` | Yes | No | No | No | Yes | Refused |
@@ -194,9 +211,9 @@ See [State-bound attributes on the web](controls.md#state-bound-attributes-on-th
 
 ### `aria-disabled` does not stop a press
 
-`disabled` stops the press of a button on every host, and a screen reader says that the button is off. `aria-disabled` does not stop a press. On the web, a screen reader says that the button is unavailable, but a click, a tap, Enter or Space still runs the action. On iOS, VoiceOver gets the unavailable state too. On macOS and Android it does nothing to a button. Linux and Windows refuse it.
+`disabled` stops the press of a button on every host, and a screen reader says that the button is off. `aria-disabled` does not stop a press. On the web, a screen reader says that the button is unavailable, but a click, a tap, Enter or Space still runs the action. On iOS, Linux and Windows a screen reader gets the unavailable state too. On macOS and Android it does nothing to a button. On Linux and Windows the state also holds for the controls inside an element that has it.
 
-On the web, Tab still stops at such a button, so a person can hear why it is unavailable. In a group with arrow keys, such as a `tablist` or a `toolbar`, the keys skip it. Check the state in the action, as `book` does here:
+On the web, Linux and Windows, Tab still stops at such a button, so a person can hear why it is unavailable. In a group with arrow keys, such as a `toolbar` or a [`listbox`](controls.md#tabs-and-segmented-choices), the keys skip it. Check the state in the action, as `book` does here:
 
 ```contract
 component App:

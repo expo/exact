@@ -67,6 +67,7 @@ final class SessionView: SessionViewBase {
   var press = MacPress()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
+  let restingCursor = MacRestingCursor()
   let pointerInput = AppPointerInput()
   var scrollReportsStorage, fieldStorage, transportStorage, callsStorage: AnyObject?
   private(set) var retired = false
@@ -1266,7 +1267,7 @@ final class SessionView: SessionViewBase {
             return timed { scriptAppScroll(self, id, offset) }
           case "scroll-settle": return scriptAppScrollSettle(self, id)
           case "contextmenu":
-            guard let view = views[id] else { return false }
+            guard let view = mountedMacView(self, id) else { return false }
             let mid = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
             return triggerContextMenu(for: id, at: view.convert(mid, to: self))
           default: return false
@@ -1392,7 +1393,7 @@ final class SessionView: SessionViewBase {
             continue
           }
           let name = parts[1].lowercased()
-          applyWindowScheme(name == "dark" ? 2 : name == "light" ? 1 : 0)
+          applyWindowScheme(scriptScheme(self, name == "dark" ? 2 : name == "light" ? 1 : 0))
         case "hover":
           let found = target()
           guard let v = found.id.flatMap({ mountedMacView(self, $0) }),

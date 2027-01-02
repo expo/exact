@@ -7,7 +7,7 @@ mod export;
 use crate::ir::{
     AppIr, DefaultVal, RecordIr, SourceParamKind, StringEnumIr, TaggedEnumIr, TypeRef,
 };
-use crate::rust_naming::variant_name;
+use crate::rust_naming::{variant_in, variant_name};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -94,6 +94,14 @@ pub(crate) fn c_ident(raw: &str) -> String {
 
 pub(crate) fn c_type_name(raw: &str) -> String {
     c_ident(raw)
+}
+
+pub(super) fn source_export(source: &crate::ir::SourceIr) -> String {
+    format!(
+        "{{ {}, {} }}",
+        c_str_lit(&source.name),
+        c_str_lit(&source.stream_policy())
+    )
 }
 
 pub(super) fn c_str_lit(s: &str) -> String {
@@ -573,7 +581,7 @@ fn emit_string_enum_decl(out: &mut String, se: &StringEnumIr) {
         let target = c_type_name(canon);
         writeln!(out, "typedef {target} {cn};").unwrap();
         for v in &se.values {
-            let vn = variant_name(v);
+            let vn = variant_in(v, &se.values);
             writeln!(out, "#define {cn}_{vn} {target}_{vn}").unwrap();
         }
         out.push('\n');
@@ -581,7 +589,7 @@ fn emit_string_enum_decl(out: &mut String, se: &StringEnumIr) {
     }
     writeln!(out, "typedef enum {{").unwrap();
     for (i, v) in se.values.iter().enumerate() {
-        writeln!(out, "    {cn}_{} = {i},", variant_name(v)).unwrap();
+        writeln!(out, "    {cn}_{} = {i},", variant_in(v, &se.values)).unwrap();
     }
     writeln!(out, "}} {cn};\n").unwrap();
 }
@@ -607,7 +615,10 @@ fn emit_string_enum_impl(out: &mut String, se: &StringEnumIr) {
         .unwrap();
         return;
     }
-    let def_v = variant_name(&se.values[se.default_index.min(se.values.len() - 1)]);
+    let def_v = variant_in(
+        &se.values[se.default_index.min(se.values.len() - 1)],
+        &se.values,
+    );
     writeln!(
         out,
         "static inline {cn} {cn}_default(void) {{ return {cn}_{def_v}; }}\n\
@@ -620,7 +631,7 @@ fn emit_string_enum_impl(out: &mut String, se: &StringEnumIr) {
         writeln!(
             out,
             "        case {cn}_{}: return exact_str_lit({});",
-            variant_name(v),
+            variant_in(v, &se.values),
             c_str_lit(v)
         )
         .unwrap();
@@ -637,7 +648,7 @@ fn emit_string_enum_impl(out: &mut String, se: &StringEnumIr) {
             out,
             "    if (exact_str_eq(s, exact_str_lit({}))) {{ *out = {cn}_{}; return true; }}",
             c_str_lit(v),
-            variant_name(v)
+            variant_in(v, &se.values)
         )
         .unwrap();
     }
@@ -723,9 +734,9 @@ fn emit_default_expr(out: &mut String, dst: &str, ty: &TypeRef, def: &DefaultVal
         .unwrap(),
         DefaultVal::StringEnum { enum_name, value } => writeln!(
             out,
-            "{dst} = {}_{};",
+            "(void){}_from_str(exact_str_lit({}), &{dst});",
             c_type_name(enum_name),
-            variant_name(value)
+            c_str_lit(value)
         )
         .unwrap(),
         DefaultVal::EmptyList => {

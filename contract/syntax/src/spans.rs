@@ -249,7 +249,7 @@ macro_rules! structs {
 structs! {
     FetchAssertion { prefix, method, check }
     NameSpans { authored_root, extents, names, sources, margin_values, expressions, collections, vnext }
-    CollectionSyntax { declarations, writes, reads }
+    CollectionSyntax { declarations, writes, reads, browser }
     CollectionDecl { name, shape, shape_span, key, key_kw_span, second_key, order, descending, order_served, order_span, span, origin_span, served, partition, key_span, field_paths }
     CollectionPartition { span }
     CollectionFieldPath { field, field_span, pointer, pointer_span }
@@ -278,7 +278,7 @@ structs! {
     FnDecl { name, params, ret, body, span }
     SourceDecl { name, params, profile, shape, lines, streamed, skips, span }
     SourceLine { key, words, span }
-    ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, local_read, request, sync, data_only, imported, view_only, command_view, substitute, span }
+    ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, local_read, request, sync, data_only, imported, compiled_provider, view_only, command_view, substitute, span }
     PlatformWords { platform, package, words }
     UseDecl { names, namespace, uncalled, path, by_platform, span }
     UseName { name, alias, span }

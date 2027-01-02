@@ -62,6 +62,8 @@ pub mod frames;
 mod gestures;
 #[cfg(feature = "focus-groups")]
 mod groups;
+#[cfg(any(feature = "web-links", feature = "text-export"))]
+mod handoff;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod height;
@@ -217,6 +219,9 @@ pub enum Aimed {
     /// Open the picker of a control.
     #[cfg(feature = "commands")]
     Picker,
+    /// Tab goes on from a listbox or a tree without an item for it, or goes back.
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    TabOn(bool),
 }
 
 #[cfg(any(
@@ -300,6 +305,9 @@ pub struct Host<
     companion: TerminalCompanion,
     sheet: Option<Box<height::Sheet>>,
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
+    /// The press that the pointer holds now.
+    #[cfg(feature = "status-item")]
+    light_press: Option<Box<menus::LightPress>>,
     #[cfg(feature = "popover-actions")]
     told: popovers::Told,
     /// Where the fields draw their text, in an app that opens a popover at a range of it.

@@ -475,6 +475,7 @@ mod domain {
     }
 
     mod keywords;
+    pub(super) mod projection;
 
     pub(crate) fn scheme_match(p: &Plan, b: &BindingsRow) -> Option<Value> {
         if !b.is_style(StyleId::ColorScheme) {
@@ -726,7 +727,7 @@ mod domain {
             }
             if let [(_, Opcode::LoadSlot, slot)] = steps {
                 let id = SlotsId(*slot as u32);
-                return self::values::<SELECT>(p, row, Some(id), true, true, |v| {
+                return self::values::<SELECT, true>(p, row, Some(id), true, true, |v| {
                     values.push(v);
                     Some(())
                 });
@@ -904,7 +905,10 @@ mod domain {
         // Position can wrap the result in another binding. An operand that
         // resembles a jump merely keeps the full check.
         const END: usize = 5 + 9 + 1;
-        if code.len() > END + 1 && !b.is_style(StyleId::PositionType) {
+        if code.len() > END + 1
+            && !b.is_style(StyleId::PositionType)
+            && !b.is_style(StyleId::Animation)
+        {
             let mut body = &code[..code.len() - 1];
             while let Some(rest) = body.strip_suffix(&[Opcode::DropLocal as u8]) {
                 body = rest;
@@ -916,17 +920,7 @@ mod domain {
         decode(code)
     }
 
-    /// Whether a choice may have the same value in each of its arms.
-    pub(super) fn one_result(b: &BindingsRow, allow_identical_arms: bool) -> bool {
-        allow_identical_arms
-            || crate::paint::rotates(b)
-            || b.is_style(StyleId::BackgroundImage)
-            || b.is_style(StyleId::PositionArea)
-            || b.is_style(StyleId::PressHaptic)
-            || b.is_style(StyleId::Filter)
-    }
-
-    pub(crate) fn values<const SELECT: u32>(
+    pub(crate) fn values<const SELECT: u32, const PROJECT: bool>(
         p: &Plan,
         b: &BindingsRow,
         nested_slot: Option<SlotsId>,
@@ -941,6 +935,11 @@ mod domain {
         let slot = nested_slot.or_else(|| direct(&p.code_at(expr), Opcode::LoadSlot).map(SlotsId));
         let Some(slot) = slot else {
             let (steps, ret) = decode_choice(b, &p.code_at(expr))?;
+            if PROJECT && expr == b.expr {
+                if let Some(values) = projection::projected::<SELECT>(p, b, &steps, ret) {
+                    return values.into_iter().try_for_each(add);
+                }
+            }
             if const { SELECT & crate::OPTIONAL_DISPLAY != 0 } && expr == b.expr && display(b) {
                 if let Some(pair) = optional_display(p, b, &steps, ret) {
                     return pair.into_iter().try_for_each(add);
@@ -951,7 +950,7 @@ mod domain {
             let repeated_policy = b.kind == exact_plan::BindingKind::Style
                 && (b.id == StyleId::SafeArea as u16 && steps.len() > 1
                     || b.id == StyleId::Transition as u16);
-            if values.len() < 2 && !one_result(b, allow_identical_arms) && !repeated_policy {
+            if values.len() < 2 && !fixed::one_result(b, allow_identical_arms) && !repeated_policy {
                 return None;
             }
             return values.into_iter().try_for_each(add);
@@ -1080,7 +1079,7 @@ pub use domain::{
     plain_list_border, result_has, result_literals, written_results,
 };
 pub(crate) use domain::{
-    local_display_guard, results, scheme_match, value_expr, values as binding_values,
+    local_display_guard, projection::binding_values, results, scheme_match, value_expr,
 };
 
 pub(crate) use scalar::{boolean_choice, filter_choice};
@@ -1240,7 +1239,7 @@ pub fn closed_values(
     b: &exact_plan::BindingsRow,
     add: impl FnMut(exact_plan::Value) -> Option<()>,
 ) -> Option<()> {
-    domain::values::<0>(p, b, None, false, false, add)
+    binding_values::<0>(p, b, None, false, false, add)
 }
 
 #[derive(Default)]
@@ -1352,13 +1351,21 @@ pub(crate) fn guarded_values<const SELECT: u32>(
     b: &exact_plan::BindingsRow,
     add: impl FnMut(exact_plan::Value) -> Option<()>,
 ) -> Option<()> {
+    style_values::<SELECT, true>(p, b, add)
+}
+
+pub(crate) fn style_values<const SELECT: u32, const PROJECT: bool>(
+    p: &Plan,
+    b: &BindingsRow,
+    add: impl FnMut(exact_plan::Value) -> Option<()>,
+) -> Option<()> {
     let position = const { crate::links::positions(SELECT) }
         && b.is_style(crate::vocab::StyleId::PositionType)
         && crate::literal_value(p, b).is_none();
     let strict_slots = position
         || b.is_style(crate::vocab::StyleId::Filter)
         || b.is_style(crate::vocab::StyleId::LineHeight);
-    domain::values::<SELECT>(p, b, None, position, strict_slots, add)
+    domain::values::<SELECT, PROJECT>(p, b, None, position, strict_slots, add)
 }
 
 /// Local to rotation checks, independent of the product's property mask.
@@ -1410,7 +1417,7 @@ pub fn binding_closed_values_with<const SELECT: u32>(
     if let Some(value) = binding_literal_value(p, b) {
         return add(value);
     }
-    domain::values::<SELECT>(p, b, None, allow_identical_arms, true, add)
+    binding_values::<SELECT>(p, b, None, allow_identical_arms, true, add)
 }
 
 /// An authored press action or link can turn a label into a press target.
@@ -1428,8 +1435,8 @@ pub(crate) fn selected_press_cue<const SELECT: u32>(p: &Plan, b: &BindingsRow, m
     let silent = |v: exact_plan::Value| (v.as_str() == Some("none")).then_some(());
     b.is_style(crate::vocab::StyleId::PressHaptic)
         && match SELECT & mask & crate::GUARD_CALLS {
-            0 => domain::values::<0>(p, b, None, true, true, silent),
-            _ => domain::values::<SELECT>(p, b, None, true, true, silent),
+            0 => binding_values::<0>(p, b, None, true, true, silent),
+            _ => binding_values::<SELECT>(p, b, None, true, true, silent),
         }
         .is_none()
 }
@@ -1470,7 +1477,7 @@ pub(crate) fn word_domain<const REJECT_NUMBERS: bool>(
             Value::Bool(_) => true,
         };
     }
-    domain::values::<0>(p, b, None, true, false, |value| {
+    binding_values::<0>(p, b, None, true, false, |value| {
         let accepted = match value {
             exact_plan::Value::Number(_) => !REJECT_NUMBERS,
             _ => value.as_str().is_none_or(&mut valid),

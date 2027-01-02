@@ -32,6 +32,11 @@ pub(super) enum BuildAction<'a> {
         signer: Box<exact_apple_stamp::stamp::SignBundle>,
     },
     LinkInteractive(&'a Path),
+    LinkPhone {
+        out: &'a Path,
+        /// Resolves the signer before the link. A save has none, and may not link again.
+        ready: Option<&'a actor::Ready<'a>>,
+    },
     LinkSimulatorApp,
     PhoneHost,
     /// Whether it is for this machine alone, after the directory that takes it.
@@ -65,11 +70,21 @@ impl BuildAction<'_> {
         matches!(
             self,
             Self::LinkInteractive(_)
+                | Self::LinkPhone { .. }
                 | Self::LinkPath { .. }
                 | Self::LinkPathWithDsym { .. }
                 | Self::SignPath { .. }
                 | Self::LinkSimulatorApp
         )
+    }
+
+    /// Whether the app that is linked whole takes saves from `exact dev ios`.
+    pub(super) fn takes_saves(&self) -> bool {
+        matches!(self, Self::LinkInteractive(_)) || self.links_phone()
+    }
+
+    pub(super) fn links_phone(&self) -> bool {
+        matches!(self, Self::LinkPhone { .. })
     }
 
     pub(super) fn dsym(&self) -> Option<&Path> {
@@ -110,7 +125,8 @@ impl EmbeddedSwift {
     /// Both targets leave the entry point and native providers to the host.
     pub fn check_inputs(app: &Path, plan: &exact_plan::Plan) -> std::result::Result<(), String> {
         let unsupported = [
-            app_code::file(app).map(|_| app_code::file_name_in(app)),
+            app_code::file(app, exact_library_build::Host::Ios)
+                .map(|_| app_code::file_name_in(app)),
             contract::delivery_file(app)
                 .is_file()
                 .then_some("delivery.json"),

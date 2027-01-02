@@ -143,7 +143,7 @@ The web, Android and Linux draw the header in the page as you wrote it. Before a
 
 On these hosts the `header` is an ordinary box, so its title and buttons stand under each other until you lay them out. Write `display="flex" align-items="center"` on the `header` and `flex=1` on the title to put them in one row, as this app does. To keep a subtitle under the title, put both in a `column` with `flex=1`. With `viewport-fit="cover"` on the root, give the `header` `padding-top="var(--exact-safe-area-inset-top)"` to keep it clear of the status bar. On a screen that does not scroll, put this padding [on the route](pitfalls.md#a-safe-area-inset-is-zero-inside-a-route) instead, so that the content also starts below the bar on iOS.
 
-- On iOS, tapping the selected segment in the title runs that tab’s `press` again. Check whether the tab is already selected in your action to scroll its list back to the top.
+- Activating the selected tab in a header runs its `press` again, including in the title’s segmented control on iOS and macOS. Check whether the tab is already selected in your action to scroll its list back to the top.
 - `exact check` warns [`lower-header-unplaced`](#warnings-and-refusals) for anything else in the header, such as a second search field. iOS leaves it out.
 - On iOS, a large title shrinks into the bar as the page scrolls. In an app with `viewport-fit="cover"`, iOS finds the scroller by itself if one vertical `scroll` or `list` starts at the top of the page. Otherwise, set `navigationScroll` on the route's outer element to the `id` of the scroller. Without it, the large title stays in place, and in a `cover` app the content shows through behind it.
 - For a small title on iOS and a level 1 heading elsewhere, choose the level by platform: `aria-level=(page.platform == "ios" ? 2 : 1)`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
@@ -152,6 +152,32 @@ On these hosts the `header` is an ordinary box, so its title and buttons stand u
 - To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
 - On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
 - A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. It also overlaps the bar if the header itself reads `var(--exact-safe-area-inset-top)`, which starts it at the top of the window. To show only the shared header, set `navigationBar="none"` on the screens.
+
+To keep a label above the current screen, put it before the `outlet` and give it a higher `z-index` so the page background cannot cover it. On iOS, open Detail and turn the phone. The label and the page move together below the Back button. Go back to Home and the label returns to the top of the safe area. Leave out any padding for the bar.
+
+```contract
+routes nav:
+  home "/" Home
+  detail "/detail" Detail
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow position="relative" display="flex" flex-direction="column":
+      text "Reading list" position="relative" z-index=1
+      outlet
+
+component Home:
+  view:
+    column:
+      link "Open Detail" href=path("detail")
+
+component Detail:
+  view:
+    column background-color="Canvas":
+      text "Chapter one"
+```
 
 ### Rename the title on iOS
 
@@ -1620,7 +1646,8 @@ component App:
 - The `header` must be the navigation bar of a route in `routes`. If the compiler cannot confirm that, it refuses the role as `lower-route-bar` and says why, for example a second heading or a condition before the `header`.
 - The role changes no behaviour. Your `press` or command still closes the sheet, asks or saves.
 - Write the role as one of the three words. When it depends on state, put one button in each arm of an `if`, as above.
-- The web, Android, Linux and Windows have no words of their own for these buttons and refuse a role without a title. To keep one source, add `-exact-fallback-title="Done"`: those hosts show it as the button's title, and iOS and macOS ignore it. `button press=save -exact-button-role="confirm" -exact-fallback-title="Done"` is a checkmark on an iPhone and a button that says "Done" in a browser test. An `aria-label` does not become a visible title.
+- The web, Android, Linux and Windows require a title or `-exact-fallback-title`. Android, Linux and Windows show the fallback on an ordinary button. iOS and macOS ignore it.
+- On the web, `button press=save -exact-button-role="confirm" -exact-fallback-title="Done"` shows **Done** in the accent color. Cancel uses the same tint at regular weight. Close shows an × with the fallback title as its accessible name. An explicit title replaces the symbol. You can override the defaults with a class or inline styles.
 
 ## Test it
 

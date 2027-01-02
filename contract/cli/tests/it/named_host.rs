@@ -148,6 +148,43 @@ fn a_warning_of_one_host_is_said_for_that_host() {
     }
 }
 
+/// A build leaves out what stands under a condition on another platform.
+#[test]
+fn a_warning_of_one_host_leaves_out_the_arms_of_the_others() {
+    let page = "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page\n";
+    // Nests what follows `view` in an arm for `host`.
+    let arm = |source: &str, view: &str, other: &str, host: &str| {
+        let (head, _) = source.split_once(view).unwrap();
+        let indent = &view[..view.len() - view.trim_start().len()];
+        let body = source[head.len()..].lines();
+        let body: String = body.map(|line| format!("  {line}\n")).collect();
+        let arm = format!("{indent}if page.platform == \"{host}\":\n{body}");
+        format!("{head}{arm}{indent}else:\n{indent}  {other}\n")
+            .replacen("component App:\n", page, 1)
+            .replacen("component App\n", page, 1)
+    };
+    let back = r#"button "Other" id="close" press=back"#;
+    let all = r#""ios":{},"macos":{},"web":{},"android":{},"linux":{}"#;
+    let app = |host| arm(APP, "      column navigationKey=screen", back, host);
+    let beside = super::fixed_beside::route(
+        "column flex=1 min-height=0\n  list flex=1 min-height=0\n    text \"row\"\n  row\n    text \"320 messages\"",
+    );
+    let beside = |host| arm(&beside, "          column flex=1", "text \"Other\"", host);
+    for host in ["ios", "macos", "web", "android"] {
+        for source in [app("linux"), beside("linux")] {
+            assert_eq!(said(&source, all, Some(host)), [""; 0], "{host}\n{source}");
+        }
+    }
+    assert_eq!(
+        said(&beside("ios"), all, Some("ios")),
+        ["lower-list-beside-fixed"]
+    );
+    assert_eq!(
+        said(&app("macos"), all, Some("macos")),
+        ["forma-unreachable"]
+    );
+}
+
 #[test]
 fn circular_buttons_need_an_apple_host_and_a_symbol() {
     let source = r#"component App:
@@ -253,5 +290,51 @@ fn each_host_with_a_pointer_takes_pointer_down_capture() {
         let mut session = contract::CompileSession::new();
         let result = session.check_target(&app, Some(host), &mut Default::default());
         assert!(result.is_ok(), "{host}: {:?}", result.err());
+    }
+}
+
+#[test]
+fn only_ios_keeps_keyboard_roles_in_native_plans() {
+    let dir = Folder::new();
+    let path = dir.join("app.contract");
+    let mut session = contract::CompileSession::new();
+    let mut compile = |host, view: &str| {
+        let source = format!("component App:\n  state role = \"draft\"\n  view:\n    {view}\n");
+        session.set_contract_overlay(&path, source);
+        session
+            .compile_path_ported_for_target(&path, host)
+            .map(|app| {
+                let contract::PortCompiled::Ordinary(plan, _) = app else {
+                    panic!("expected an editor plan")
+                };
+                plan.encode()
+            })
+    };
+    let named = r#"column:
+      input aria-label="Title" -exact-keyboard-context="draft"
+      textarea aria-label="Notes" -exact-keyboard-context="draft""#;
+    let editors = named.replace(r#" -exact-keyboard-context="draft""#, "");
+    for host in ["ios", "macos", "android", "linux", "windows", "tvos"] {
+        let plain = compile(host, &editors).unwrap();
+        let roles = compile(host, named).unwrap();
+        assert_eq!(plain == roles, host != "ios", "{host}");
+
+        for (element, id) in [
+            (r#"input -exact-keyboard-context=" ""#, "lower-attr-value"),
+            (
+                r#"textarea -exact-keyboard-context=role"#,
+                "lower-attr-value",
+            ),
+            (
+                r#"text "Title" -exact-keyboard-context="draft""#,
+                "lower-attr-tag",
+            ),
+        ] {
+            let errors = compile(host, element).unwrap_err();
+            assert!(
+                errors.iter().any(|e| e.id == id),
+                "{host} {element} {errors:?}"
+            );
+        }
     }
 }

@@ -2,29 +2,63 @@
 //! for compiled-once component admission.
 
 use crate::components::ContextKey;
-use contract_syntax::{Attr, Component, Expr, Node, Span};
+use crate::routes::NavPlace;
+use contract_syntax::{Attr, Component, Expr, File, Node, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) type UseEntry = (Span, u32, Option<ContextKey>, Option<&'static str>);
-pub(crate) type UseContexts<'a> = BTreeMap<&'a str, Vec<UseEntry>>;
+/// One call that an expansion retains, as [`crate::components_admit`] finds it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UseEntry<'a> {
+    pub(crate) span: Span,
+    pub(crate) chain: u32,
+    pub(crate) context: Option<ContextKey>,
+    /// Why the call has no context.
+    pub(crate) why: Option<&'static str>,
+    /// What around the call refuses it or gives it a context of its own.
+    pub(crate) around: Option<Cause<'a>>,
+}
 
-/// Exact per-occurrence selective retention filter.
+/// A node around a call, with those of its attributes that can matter to the call. A report names
+/// the first that is set.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Cause<'a> {
+    pub(crate) node: &'a Node,
+    pub(crate) attrs: &'static [&'static str],
+}
+
+pub(crate) type UseContexts<'a> = BTreeMap<&'a str, Vec<UseEntry<'a>>>;
+
+/// Which calls the next expansion retains, per occurrence.
 /// Chains are interned as `(parent_id, call_span)` in `chains`, so every occurrence key is
 /// `(component, span, popover_child, chain_id)` with zero `Vec<Span>` cloning.
-/// `PartialEq` compares by exact `(parent, span)` ancestry even if two passes interned
-/// chains in different orders.
 #[derive(Debug, Clone)]
 pub(crate) struct SiteFilter {
     chains: contract_syntax::inline::CallChainInterner,
     sites: BTreeMap<(String, Span, bool, u32), ContextKey>,
+    /// Every call that a pass has examined. One inside a call that the last pass refused is new in
+    /// the next expansion, and has to be retained there to be examined.
+    examined: BTreeSet<(Span, u32)>,
 }
 
 impl SiteFilter {
-    pub(crate) fn new(chains: contract_syntax::inline::CallChainInterner) -> Self {
+    /// The filter of a pass over `contexts`, whose chains `chains` holds. It starts from those that
+    /// the `previous` one numbered.
+    pub(crate) fn new(
+        previous: Option<&SiteFilter>,
+        chains: contract_syntax::inline::CallChainInterner,
+        contexts: &UseContexts<'_>,
+    ) -> Self {
+        let mut examined = previous.map_or_else(BTreeSet::new, |f| f.examined.clone());
+        examined.extend(contexts.values().flatten().map(|u| (u.span, u.chain)));
         Self {
             chains,
             sites: BTreeMap::new(),
+            examined,
         }
+    }
+
+    pub(crate) fn chains(&self) -> &contract_syntax::inline::CallChainInterner {
+        &self.chains
     }
 
     pub(crate) fn insert(
@@ -50,39 +84,44 @@ impl SiteFilter {
             .copied()
     }
 
-    pub(crate) fn contains_instance(
+    /// Whether the next expansion retains this call: it can share, or no pass has examined it.
+    /// Without a `parent`, whether that holds wherever the call stands.
+    pub(crate) fn retains(
         &self,
         name: &str,
         span: Span,
         popover: bool,
         instances: &[contract_syntax::Instance],
-        parent: u32,
+        parent: Option<u32>,
     ) -> bool {
-        let Some(chain) = self.chains.lookup_instance(instances, parent) else {
-            return false;
+        let shares = |chain| self.get(name, span, popover, chain).is_some();
+        let Some(parent) = parent else {
+            let mut examined = self.examined.range((span, 0)..=(span, u32::MAX));
+            return examined.all(|&(_, chain)| shares(chain));
         };
-        self.sites
-            .contains_key(&(name.to_owned(), span, popover, chain))
+        self.chains
+            .lookup_instance(instances, parent)
+            .filter(|&chain| self.examined.contains(&(span, chain)))
+            .is_none_or(shares)
     }
 }
 
+/// Two passes can intern the same chains in different orders.
 impl PartialEq for SiteFilter {
     fn eq(&self, other: &Self) -> bool {
-        if self.sites.len() != other.sites.len() {
-            return false;
-        }
-        self.sites.iter().all(|((name, span, pop, cid), ctx)| {
-            if other.sites.get(&(name.clone(), *span, *pop, *cid)) == Some(ctx)
-                && self.chains.same_chain(*cid, &other.chains, *cid)
-            {
-                return true;
-            }
-            let lo = (name.clone(), *span, *pop, 0u32);
-            let hi = (name.clone(), *span, *pop, u32::MAX);
-            other.sites.range(lo..=hi).any(|((_, _, _, ocid), octx)| {
-                octx == ctx && self.chains.same_chain(*cid, &other.chains, *ocid)
+        let ids = self.chains.ids_of(&other.chains);
+        self.sites.len() == other.sites.len()
+            && self.examined.len() == other.examined.len()
+            && other.examined.iter().all(|&(span, chain)| {
+                ids[chain as usize].is_some_and(|id| self.examined.contains(&(span, id)))
             })
-        })
+            && other
+                .sites
+                .iter()
+                .all(|((name, span, popover, chain), ctx)| {
+                    ids[*chain as usize]
+                        .is_some_and(|id| self.get(name, *span, *popover, id) == Some(*ctx))
+                })
     }
 }
 
@@ -400,32 +439,99 @@ pub(crate) fn holding(
     }
 }
 
-/// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, is the
-/// scroller of its route, or decides with a grouped list the ground of its route.
-pub(crate) fn places_scroller(
-    n: &Node,
-    styles: &BTreeMap<&str, &[Attr]>,
-    grouped_calls: &BTreeSet<&str>,
-) -> bool {
-    let Node::Element {
-        attrs, children, ..
-    } = n
-    else {
+/// The components that those which `holds` accepts call directly.
+pub(crate) fn called_by(
+    components: &[Component],
+    holds: impl Fn(&Component) -> bool,
+) -> BTreeSet<&str> {
+    let callers = components.iter().filter(|c| holds(c));
+    callers
+        .flat_map(crate::components_frames::direct_use_targets)
+        .collect()
+}
+
+fn scrolls(n: &Node) -> bool {
+    matches!(n, Node::Element { tag, .. } if crate::components_frames::is_scroller(tag))
+}
+
+pub(crate) fn scrollers(components: &[Component]) -> BTreeSet<&str> {
+    holding(components, |c| Node::walk(&c.view).any(scrolls))
+}
+
+/// Whether `n` is a scroller, or a box that an `overflow` of its own or of its class can scroll.
+pub(crate) fn may_scroll<'s>(n: &Node, style: &dyn Fn(&str) -> Option<&'s [Attr]>) -> bool {
+    let overflow = |a: &Attr| a.name == "style" || a.name.contains("overflow");
+    let classed = |a: &Attr| {
+        a.name == "class"
+            && crate::class::rows(std::slice::from_ref(a), style, &[]).map_or(true, |class| {
+                class.is_some_and(|(_, rows)| rows.iter().any(overflow))
+            })
+    };
+    scrolls(n) || attrs_of(n).any(|a| overflow(a) || classed(a))
+}
+
+/// The components whose first scroller depends on the call. A copy can discard an arm after
+/// substituting the caller's props, so such a call stays inline in a route with a grouped list,
+/// which takes its background from the first scroller.
+#[derive(Default)]
+pub(crate) struct RouteChoices<'a> {
+    names: BTreeSet<&'a str>,
+    /// The components with a grouped list.
+    grouped: BTreeSet<&'a str>,
+}
+
+impl<'a> RouteChoices<'a> {
+    pub(crate) fn new(file: &'a File) -> Self {
+        let components = &file.components;
+        let grouped = holding(components, |c| Node::walk(&c.view).any(is_grouped_list));
+        if file.routes.is_none() || grouped.is_empty() {
+            return Self::default();
+        }
+        let style = |name: &str| {
+            let found = file.styles.iter().find(|s| s.name == name)?;
+            Some(&found.attrs[..])
+        };
+        let scrolling = holding(components, |c| {
+            Node::walk(&c.view).any(|n| may_scroll(n, &style))
+        });
+        let names = holding(components, |c| {
+            scrolling.contains(c.name.as_str()) && !NavPlace::stable_scroller(&c.view)
+        });
+        Self { names, grouped }
+    }
+
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    /// Whether `n` is a route that can take its background from a grouped list in it.
+    pub(crate) fn read_by(&self, n: &Node) -> bool {
+        let grouped = |n: &Node| match n {
+            Node::Use { name, .. } => self.grouped.contains(name.as_str()),
+            n => is_grouped_list(n),
+        };
+        !self.names.is_empty()
+            && attrs_of(n).any(|a| a.name == "navigationKey")
+            && Node::walk(std::slice::from_ref(n)).any(grouped)
+    }
+}
+
+fn is_grouped_list(n: &Node) -> bool {
+    matches!(n, Node::Element { tag, attrs, .. } if NavPlace::grouped_list(tag, attrs))
+}
+
+/// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, or
+/// is the scroller of its route.
+pub(crate) fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> bool {
+    let Node::Element { attrs, .. } = n else {
         return false;
     };
     let places = |a: &Attr| {
         a.name.starts_with("-exact-safe-area")
             || matches!(a.name.as_str(), "navigationScroll" | "viewport-fit")
     };
-    let grouped = |n: &Node| {
-        matches!(n, Node::Use { name, .. } if grouped_calls.contains(name.as_str()))
-            || matches!(n, Node::Element { tag, attrs, .. }
-            if tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none")
-                && attrs.iter().any(|a| matches!(a.name.as_str(), "listStyle" | "class")))
-    };
     attrs.iter().any(|a| {
         places(a)
-            || a.name == "navigationKey" && Node::walk(children).any(grouped)
             || a.name == "class"
                 && (a.value.walk()).any(|e| {
                     matches!(e, Expr::Ident(style, _)

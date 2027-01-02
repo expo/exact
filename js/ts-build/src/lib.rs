@@ -5,7 +5,7 @@ mod admit;
 mod bindings;
 mod bun;
 mod bundler;
-use bundler::{run_bundler, Target};
+use bundler::{run_bundler, PackageTarget, Target};
 pub mod calls;
 pub mod check;
 mod collected;
@@ -38,9 +38,11 @@ pub use exact_js_admit::{
     CONVEX_NEEDS_ACTOR, CONVEX_NEEDS_MODULE,
 };
 use exact_native_cache::Cache;
-pub use local::{bundle_local_esm, other_declaration};
+pub use local::{bundle_local_esm, other_declaration, package_hosts};
 pub use snapshot::watch_hoisted_inputs;
-pub use web::{bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule};
+pub use web::{
+    bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule, PAGE_PACKAGE,
+};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -710,8 +712,8 @@ fn build_staged(
         }
     }
     fs::write(stage.join("app.contract.d.ts"), types.as_bytes())?;
-    let attempt = |condition| {
-        snapshot.work.package_condition.set(condition);
+    let attempt = |target| {
+        snapshot.work.package_target.set(target);
         let checker = (!skip)
             .then(|| {
                 check::types(
@@ -756,14 +758,14 @@ fn build_staged(
     };
     // A browser export may need a DOM, so it only replaces a default that
     // cannot be bundled.
-    let built = attempt(None).or_else(|default| {
-        if !publication.confined()
-            || default.code != "contract-ts-bundle"
-            || !stage.join("node_modules").is_dir()
-        {
+    let built = attempt(PackageTarget::Native).or_else(|default| {
+        let Some(retry) = publication.retry_target() else {
+            return Err(default);
+        };
+        if default.code != "contract-ts-bundle" || !stage.join("node_modules").is_dir() {
             return Err(default);
         }
-        match attempt(Some("browser")) {
+        match attempt(retry) {
             Err(error) if error.code == "contract-ts-bundle" => Err(default),
             result => result,
         }
@@ -966,6 +968,43 @@ impl Output {
         Ok(raw)
     }
 
+    /// The bundler keeps an import from outside the bundle after the last function that read its
+    /// names has gone. Blank lines replace it, so the source map still holds.
+    fn drop_unread_secrets(&mut self, stage: &Path) -> Result<(), BuildError> {
+        use oxc_ast::ast::{ImportDeclarationSpecifier, Statement};
+        if !self.imports.iter().any(|i| i.path == secrets::IMPORT) {
+            return Ok(());
+        }
+        let mut source =
+            self.read_source(stage, exact_js_ibex_compile::max_bundle_source_bytes())?;
+        let arena = oxc_allocator::Allocator::default();
+        let text = arena.alloc_str(&source);
+        let parsed = oxc_parser::Parser::new(&arena, text, oxc_span::SourceType::mjs()).parse();
+        let semantic = oxc_semantic::SemanticBuilder::new().build(&parsed.program);
+        let scope = semantic.semantic.scoping();
+        let mut read = false;
+        for statement in &parsed.program.body {
+            let Statement::ImportDeclaration(import) = statement else {
+                continue;
+            };
+            if import.source.value != secrets::IMPORT {
+                continue;
+            }
+            let names = import.specifiers.iter().flatten();
+            let mut names = names.map(ImportDeclarationSpecifier::local);
+            if names.any(|name| !scope.symbol_is_unused(name.symbol_id())) {
+                read = true;
+                continue;
+            }
+            let range = import.span.start as usize..import.span.end as usize;
+            let blank = source[range.clone()].replace(|c| c != '\n', " ");
+            source.replace_range(range, &blank);
+        }
+        fs::write(stage.join(BUNDLE_FILENAME), source)?;
+        self.imports.retain(|i| read || i.path != secrets::IMPORT);
+        Ok(())
+    }
+
     fn too_large(&self, bytes: u64, limit: usize) -> BuildError {
         let mut inputs: Vec<_> = self
             .inputs
@@ -1106,6 +1145,9 @@ fn bundle(
         }
         (meta, out) = run(entry)?;
         local = false;
+    }
+    if !public_env.omitted_exports.is_empty() {
+        out.drop_unread_secrets(stage)?;
     }
     meta.inputs.remove(NATIVE_ENTRY);
     out.inputs.remove(NATIVE_ENTRY);
