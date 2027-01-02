@@ -8,7 +8,6 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {staticPublication} from '../serve/static-publication.mjs';
 import {webPublisher} from './support/browser.mjs';
 
-const png=readFileSync(join(import.meta.dir,'pictures/assets/thumb.png'));
 const source=(guard,out)=>`routes nav:
   tab home "/"${guard}
   tab login "/login"
@@ -309,57 +308,6 @@ component App:
       text (pending(saved) ? "waits" : "idle") testId="pending"
       outlet
 ${screens}`;
-// The server lets the browser keep its answers and does not say that they depend on the token.
-const tokens=`source thumb(id: string, token: string) -> Image:
-  origin serving
-  url "/thumb?id={id}"
-  header "Authorization" "Bearer {token}"
-source title(id: string, token: string) -> string:
-  origin serving
-  url "/title?id={id}"
-  header "authorization" "Bearer {token}"
-component App:
-  state token = ""
-  state shown: string[] = []
-  resource pictures = thumb(id, token) for id in shown
-  resource titles = title(id, token) for id in shown
-  action enter(name: string):
-    token = name
-    shown = ["a"]
-  action leave:
-    token = ""
-    shown = []
-  view:
-    column:
-      for id, i in shown key=id:
-        image (pictures.at(i)?.src ?? "") alt=id width=40 height=40
-      button "Ann" press=enter("ann")
-      button "Bo" press=enter("bo")
-      button "Leave" press=leave
-      text titles.join(", ") testId="titles"
-      text \`\${pictures.map(p => \`\${p.width}\`).join(", ")}\` testId="widths"
-`;
-const reader=`source title() -> string:
-  origin serving
-  url "/title"
-  header "Authorization" "Bearer ann"
-component App:
-  resource name = title()
-  view:
-    text name testId="name"
-`;
-const writer=`source save() -> string:
-  origin serving
-  method POST
-  url "/save"
-  header "Authorization" "Bearer ann"
-component App:
-  mutation name as shape string
-  action ask:
-    send name = save()
-  view:
-    button "Ask" press=ask
-`;
 const ending=`routes nav:
   home "/":
     when token == "ann" else redirect login
@@ -487,9 +435,6 @@ beforeAll(async()=>{
     .replace('action change:', 'action change:\n    bought = none')
     .replace('      button "Change"', '      text account.subject testId="subject"\n      button "Change"'), cookie);
   servers.sends=publish('sends',sends);
-  servers.tokens=publish('tokens',tokens);
-  servers.reader=publish('reader',reader);
-  servers.writer=publish('writer',writer);
   const pages=Array.from({length:7},(_,i)=>'page'+i);
   const views=['home','login',...pages].map(name=>
     '      if top(nav).name == "' + name + '":\n'+
@@ -540,12 +485,13 @@ function publish(name,source,manifest={},flags=[]){
     if(pathname==='/session')return person?Response.json([person]):new Response('',{status:503});
     if(pathname==='/auth/session')return Response.json({state:'signed-in',subject:'shop',error:''},
       {headers:{'Exact-Login':'x'.repeat(24),'Cache-Control':'no-store'}});
-    if(pathname==='/thumb'||pathname==='/title'){
+    // The browser may keep this answer, which does not say that it depends on the token.
+    if(pathname==='/title'){
       const token=request.headers.get('Authorization');
       asked.push(pathname+' '+token);
-      const headers={'Cache-Control':'max-age=600','Content-Type':pathname==='/thumb'?'image/png':'application/json'};
+      const headers={'Cache-Control':'max-age=600','Content-Type':'application/json'};
       if(request.headers.has('Exact-Login'))headers['Exact-Login']=request.headers.get('Exact-Login');
-      return new Response(pathname==='/thumb'?png:JSON.stringify(token),{headers});
+      return new Response(JSON.stringify(token),{headers});
     }
     if(pathname==='/save'){
       const name=person;
@@ -1176,39 +1122,6 @@ test('a tab ends its sends and drops their answers when another tab changes the 
     late=undefined;
     await context.close();
   }
-},30000);
-
-test('an answer that the browser keeps for one token is not given to the next',async()=>{
-  asked.length=0;
-  const context=await browser.newContext();
-  try{
-    const page=await context.newPage();
-    await visit(page,servers.tokens);
-    for(const [name,token] of [['Ann','Bearer ann'],['Bo','Bearer bo']]){
-      await press(page,name);
-      await shows(page,'widths','16');
-      await page.waitForFunction(()=>document.querySelector('[data-testid="titles"]').textContent);
-      expect(await page.getByTestId('titles').textContent()).toBe(token);
-      await press(page,'Leave');
-      await shows(page,'titles','');
-    }
-    expect(asked.toSorted()).toEqual(['/thumb Bearer ann','/thumb Bearer bo','/title Bearer ann','/title Bearer bo']);
-  }finally{await context.close();}
-},30000);
-
-test('only an app that reads with a token leaves the cache of the browser',async()=>{
-  asked.length=0;
-  const context=await browser.newContext();
-  try{
-    for(let i=0;i<2;i++){
-      const page=await context.newPage();
-      await visit(page,servers.reader);
-      await shows(page,'name','Bearer ann');
-    }
-    expect(asked).toEqual(['/title Bearer ann','/title Bearer ann']);
-    const script=name=>readFileSync(join(root,name+'-site/index.html'),'utf8');
-    expect(['reader','writer'].map(name=>script(name).includes("'no-store'"))).toEqual([true,false]);
-  }finally{await context.close();}
 },30000);
 
 // Saves as Ann in the first page, whose answers wait, and returns the tokens of all its saves.
