@@ -743,6 +743,7 @@ impl IbexActorRuntime {
                 turn.vm.pop_roots(exports + 1);
                 if !bytes.as_ref().is_err_and(|fault| fault.retires_vm()) {
                     turn.park();
+                    realm.collect_grown(engine.pooled_vm.as_mut().unwrap());
                 }
                 Ok((instance.clone(), engine.outcome(bytes?, &engine.host_state)))
             });

@@ -337,7 +337,13 @@ impl Cache {
             return;
         }
 
-        let bytes = entry_bytes(&key, body, headers);
+        let validators = [&etag, &last_modified];
+        let bytes = validators
+            .into_iter()
+            .flatten()
+            .map(String::len)
+            .sum::<usize>()
+            + entry_bytes(&key, body, headers);
         if !unbounded_store_seed {
             if self.cap_bytes == 0 || bytes > self.cap_bytes {
                 return;
