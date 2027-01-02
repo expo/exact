@@ -1108,3 +1108,26 @@ fn a_pinch_leaves_one_finger_arbitration_to_the_pan_in_either_order() {
         }
     }
 }
+
+#[test]
+fn removing_an_observed_pan_cancels_once() {
+    use PointerPhase::*;
+    for replacing in [false, true] {
+        for cancelled in [false, true] {
+            let mut s = AppleGestureSession::new();
+            s.register_dsl(5, "pan(x,slop=8);panupdate").unwrap();
+            for (phase, x, t) in [(Down, 0., 0.), (Move, 20., 0.01), (Move, 50., 0.02)] {
+                s.step_pointer(PointerSample::new(1, phase, x, 0., t), &[5])
+                    .unwrap();
+            }
+            if cancelled {
+                s.step_pointer(PointerSample::new(1, Cancel, 50., 0., 0.03), &[])
+                    .unwrap();
+            }
+            s.unregister(5, replacing);
+            let commits = s.take_commits();
+            assert_eq!(commits.len(), 1);
+            assert_eq!(commits[0].format_payload(), "30,0,0,1");
+        }
+    }
+}

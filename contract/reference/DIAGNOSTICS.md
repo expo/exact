@@ -5646,6 +5646,7 @@ component A:
 ### `analyze-handler-type`
 
 ```text
+`panupdate` supplies dx, dy and clause as numbers, then cancelled as a bool
 `reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` supplies only numeric payload parameters
 ```
@@ -8151,6 +8152,7 @@ A list press with a `ListActionEvent` needs `bind` and string row keys. Bind a v
 Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
 Two lists name this menu in `contextPopover`. Give each list with `bind` its own menu for a `ListActionEvent`.
 Use a `ListActionEvent` on a button in a keyed list row, or in the `role="menu"` that a `list` with `bind` names in `contextPopover`. Elsewhere, pass the key explicitly to an action taking a string.
+`panupdate` supplies dx, dy and clause as numbers, then cancelled as a bool
 `reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`.
 `…` moves one row at a time, so `reorderdrop=…` cannot take `string[]`. Take the key of the row, `action …(key: string, before: string?)`, or target iOS or macOS.

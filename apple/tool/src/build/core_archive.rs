@@ -3,7 +3,6 @@ use super::core_product::Selected;
 use super::*;
 use std::process::Command;
 
-/// Map a supported core product piece to its Cargo package and library target name.
 fn package_for(piece: &str) -> Option<(&'static str, &'static str)> {
     match piece {
         "session" => Some(("exact-apple-session", "exact_apple_session")),
@@ -14,8 +13,7 @@ fn package_for(piece: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Core products support the session, transport, shown, and inputs archives of the
-/// base, typography, native, admission, and vector catalogues, in both release and development builds.
+/// Check the archive and catalogue for both release and development builds.
 pub(super) fn admit(
     _development: bool,
     catalogue: &str,
@@ -398,6 +396,7 @@ pub(super) fn ios_dynamic_recipe(
         (host.phone, "exact_phone_saves"),
         (host.config.native_measure, "exact_native_measure"),
         (true, "exact_layout_pan"),
+        (true, "exact_pan_updates"),
         (true, "exact_pinch"),
         (true, "exact_selection_events"),
         (true, "exact_scroll_drags"),
@@ -656,6 +655,7 @@ pub struct UIKitFeatures {
     pub(super) hover_pointer: bool,
     pub(super) pointer_events: bool,
     pub(super) pointer_samples: bool,
+    pub(super) pan_updates: bool,
     pub(super) touch_facts: bool,
     pub(super) scroll_drag_end: bool,
     pub(super) resource_usage: bool,
@@ -1077,6 +1077,7 @@ impl CoreArchivePlan {
             gaps,
         )?;
         self.restoration_state = plan.has_restoration_state();
+        self.uikit.pan_updates = exact_core_plan::pan_updates(plan);
         self.pinch = exact_core_plan::pinches(plan);
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
@@ -1151,12 +1152,12 @@ pub fn core_archive_recipe(
     Ok(args)
 }
 
-/// The parts of the engine that a plan selects, whether or not its app has a collection.
-/// Both archives take them from here. [`host_cfgs`] holds the flags of the ordinary archive
-/// alone: the engine behind a collection has such a part in any case, or the app's check
-/// refuses it beside a collection.
+/// Both archives use these flags. [`host_cfgs`] holds the ordinary archive's extra flags.
+/// The engine behind a collection already has those parts or the app's check refuses
+/// them beside a collection.
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
+    let pan_updates = !mac && (plan.uikit.pan_updates || plan.development);
     cfgs([
         (plan.picture_cache, "exact_picture_cache"),
         (plan.native_measure, "exact_native_measure"),
@@ -1259,6 +1260,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
         (plan.page_scroll, "exact_page_scroll"),
+        (pan_updates, "exact_pan_updates"),
         (plan.pinch || plan.development, "exact_pinch"),
         (plan.layout_pan || plan.development, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),

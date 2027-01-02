@@ -1295,3 +1295,58 @@ fn a_host_that_returns_every_swipe_ignores_the_committed_offset() {
         );
     }
 }
+
+#[test]
+fn photo_pan_updates_follow_the_winner_until_lift_or_interruption() {
+    use exact_motion::gesture::PlatformFeel;
+    use PointerPhase::*;
+    for feel in [PlatformFeel::ios(), PlatformFeel::android()] {
+        let mut engine = Engine::new();
+        let mut rt = GestureRuntime::new();
+        rt.set_platform_feel(feel);
+        rt.register_host(&mut engine, 1,
+            "pan(x,slop=12,cross-slop=30,pointers=1..2); pan(y,slop=30,cross-slop=12,pointers=1..2);
+             photo-transform(min-scale=1,max-scale=4); pinch(min-delta=0); simultaneous(0,2);
+             simultaneous(1,2); simultaneous(2,3); exclusive(3,0); exclusive(3,1);panupdate"
+        ).unwrap();
+        let mut time = 0.;
+        let mut send = |id, phase, x, y| {
+            time += 0.02;
+            let p = PointerSample::new(id, phase, x, y, time);
+            let events = if phase == Down {
+                rt.step_down(p, &[1], &mut engine)
+            } else {
+                rt.step(p, &mut engine)
+            }
+            .unwrap();
+            commits(&events)
+                .into_iter()
+                .map(|c| (c.wire_id(), c.format_payload()))
+                .collect::<Vec<_>>()
+        };
+        for end in [Cancel, Down, Up] {
+            assert!(send(1, Down, 100., 300.).is_empty());
+            assert_eq!(send(1, Move, 100., 260.), [(84, "0,0,1,0".into())]);
+            assert_eq!(send(1, Move, 100., 220.), [(84, "0,-40,1,0".into())]);
+            assert_eq!(send(1, Move, 200., 180.), [(84, "100,-80,1,0".into())]);
+            if end == Up {
+                let release = send(1, Up, 200., 180.);
+                assert_eq!(release.iter().map(|c| c.0).collect::<Vec<_>>(), [16, 13]);
+                assert!(release[0].1.ends_with(",100,-80,1"));
+            } else {
+                let mut events = send(if end == Down { 2 } else { 1 }, end, 200., 180.);
+                if end == Down {
+                    events.extend(send(2, Move, 240., 220.));
+                    events.extend(send(2, Up, 240., 220.));
+                }
+                events.extend(send(1, Up, 200., 180.));
+                events.retain(|c| matches!(c.0, 16 | 84));
+                assert_eq!(events, [(84, "100,-80,1,1".into())]);
+            }
+        }
+        send(1, Down, 100., 300.);
+        assert_eq!(send(1, Move, 140., 300.), [(84, "0,0,0,0".into())]);
+        assert_eq!(send(1, Move, 200., 180.), [(84, "60,-120,0,0".into())]);
+        assert!(send(1, Up, 200., 180.)[0].1.ends_with(",60,-120,0"));
+    }
+}
