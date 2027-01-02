@@ -1234,6 +1234,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "fresh", fresh);
     let source = select_template(&source, "restored", restored);
     let source = crate::web_persist::with_drop(&source, drop);
+    let source = select_template(&source, "saves", crate::web_persist::fences(plan));
     let source = select_template(&source, "guards", guarded);
     let source = select_template(&source, "local-fence", (guarded || fresh) && ops.reset);
     let source = select_template(&source, "auth-fence", guarded || fresh);

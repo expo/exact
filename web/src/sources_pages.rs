@@ -130,6 +130,7 @@ pub(super) fn wire(
     app: bool,
     streams: bool,
     account: bool,
+    settle: &str,
 ) -> Checked<String> {
     if keyed {
         runtime.patch("if(!f.entries)return;",
@@ -176,6 +177,7 @@ pub(super) fn wire(
     if app {
         let login = pick(account, "entry.request.gen===accountGen&&");
         helpers.patch("/*page.login*/", login)?;
+        helpers.patch("/*page.slide*/", settle)?;
         let launch = "for(const entry of wanted)if(!entry.capability){";
         let send = "if(entry.request.pageArgs)continue;";
         runtime.after(launch, send)?;

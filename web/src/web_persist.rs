@@ -216,6 +216,13 @@ pub(crate) fn forgets(plan: &Plan, op: &Instruction) -> bool {
     op.op == Opcode::Command && plan.str(StrId(op.args[0] as u32)) == exact_plan::FORGET
 }
 
+/// Whether a `reset` of this tab stores the persisted values before the other tabs hear of it.
+pub(crate) fn fences(plan: &Plan) -> bool {
+    has_persisted_slots(plan)
+        && crate::routes::declared(plan).reset
+        && (plan.facts.route_options.fresh.is_some() || !plan.route_guards.is_empty())
+}
+
 /// Save persisted slots at the outer commit marker. A nested blur can still roll back
 /// if the browser refuses the enclosing history write.
 pub(crate) fn wire_commit(has_persisted: bool, template: &str) -> Result<String, String> {

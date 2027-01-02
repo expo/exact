@@ -190,7 +190,61 @@ component App:
       input blur=cancel aria-label="Draft"
       text me.name testId="all"
 `;
-const servers={},answers={'Bearer ann':['Oak']};
+const screens=`component Home:
+  view:
+    text "Home"
+component Login:
+  view:
+    text "Sign in"
+`;
+// The page fades to the next one, so a change waits until the browser has the picture of the last.
+const faded=`routes nav:
+  home "/" Home
+  login "/login" Login
+source list(who: string) -> string[]:
+  origin serving
+  url "/session?who={who}"
+component App:
+  state who = "ann"
+  resource rows = list(who)
+  action switch:
+    who = "bo"
+    nav = reset(nav, "/login")
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      button "Switch" press=switch
+      text rows.join(", ") testId="rows"
+      outlet
+${screens}`;
+// Each request names the person twice, from two saved states. The script of each screen loads alone.
+const twice=`routes nav:
+  home "/" Home:
+    when token != "" else redirect login
+  login "/login" Login
+source list(who: string, token: string) -> string[]:
+  origin serving
+  url "/pair?who={who}&token={token}"
+component App:
+  state who = "" persist
+  state token = "" persist
+  resource rows = list(who, token) when token != ""
+  action enter(name: string):
+    who = name
+    token = name
+    nav = reset(nav, "/")
+  action leave:
+    who = ""
+    token = ""
+    nav = reset(nav, "/login")
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      button "Ann" press=enter("ann")
+      button "Bo" press=enter("bo")
+      button "Leave" press=leave
+      text rows.join(", ") testId="rows"
+      outlet
+${screens}`;
+const servers={},pairs=[],answers={'Bearer ann':['Oak']};
 let root,browser,person,held,late;
 beforeAll(async()=>{
   root=mkdtempSync(join(tmpdir(),'exact-reset-tabs-'));
@@ -203,6 +257,8 @@ beforeAll(async()=>{
   servers.keyed=publish('keyed',gated(true));
   servers.paged=publish('paged',gated(false));
   servers.launched=publish('launched',launched);
+  servers.faded=publish('faded',faded,{web_routes:{client_shell:true,transition:'fade'}});
+  servers.twice=publish('twice',twice);
   servers.themed=publish('themed',themed,{web_settings:{version:1,slots:{theme:{from:[{key:'old-theme'}]}}}});
   browser=await suiteBrowser('chromium',{needs:['bfcache'],ignoreDefaultArgs:['--disable-back-forward-cache']});
 },120000);
@@ -237,6 +293,10 @@ function publish(name,source,manifest={}){
       if(searchParams.has('me'))return Response.json({name});
     }
     if(pathname==='/session')return person?Response.json([person]):new Response('',{status:503});
+    if(pathname==='/pair'){
+      pairs.push([searchParams.get('who'),searchParams.get('token')].join());
+      return Response.json([searchParams.get('token')]);
+    }
     if(pathname==='/rows'){
       const rows=answers[request.headers.get('Authorization')];
       return rows?Response.json(rows):new Response('',{status:503});
@@ -389,6 +449,50 @@ test('the same person signs in again: the token is the same, and the rows are as
     await context.close();
   }
 },30000);
+
+test('an answer that comes while a fade waits to start is not shown to the next person',async()=>{
+  const context=await browser.newContext();
+  person='Oak';
+  late=Promise.withResolvers();
+  try{
+    const page=await context.newPage();
+    // The browser never gets to the next frame, so only the answer can start the change.
+    await page.addInitScript(()=>{
+      document.startViewTransition=()=>({types:new Set(),ready:Promise.resolve(),finished:new Promise(()=>{}),skipTransition(){}});
+    });
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const asked=page.waitForRequest(/who=ann/);
+    await visit(page,servers.faded);
+    await asked;
+    await press(page,'Switch');
+    await page.route('**/session?who=bo',route=>route.fulfill({json:['Fir']}));
+    late.resolve();
+    await shows(page,'rows','Fir');
+  }finally{
+    late.resolve();
+    late=undefined;
+    await context.close();
+  }
+});
+
+for(const [what,names] of [['switches to another person',['Bo']],['signs out and in at once',['Leave','Ann']]])
+  test(`a tab takes all the values together when another ${what}`,async()=>{
+    const context=await browser.newContext();
+    pairs.length=0;
+    try{
+      const [first,second]=[await context.newPage(),await context.newPage()];
+      for(const page of [first,second])await visit(page,servers.twice);
+      await press(first,'Ann');
+      for(const page of [first,second])await shows(page,'rows','ann');
+      await second.evaluate(names=>{
+        for(const name of names)[...document.querySelectorAll('button')].find(button=>button.textContent===name).click();
+      },names);
+      const last=names.at(-1).toLowerCase();
+      await first.waitForFunction(token=>Object.keys(localStorage).some(key=>key.endsWith(':token')&&localStorage[key]===JSON.stringify(token)),last);
+      for(const page of [second,first])await shows(page,'rows',last);
+      expect(pairs.filter(pair=>!['ann,ann','bo,bo'].includes(pair))).toEqual([]);
+    }finally{await context.close();}
+  },30000);
 
 // A browser promises no order between the two events, and a page can paint between them.
 for(const last of ['token','reset'])
