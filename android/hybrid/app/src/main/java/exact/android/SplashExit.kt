@@ -27,6 +27,9 @@ internal class SplashExit(
         }
     }
 
+    /** Whether Android's splash window covers this one. It goes in the first frame of this window after [attached]. */
+    var covers = false
+
     /** Whether the window's next frame has the page. */
     val hasPage get() = firstFrame == null
 
@@ -49,6 +52,7 @@ internal class SplashExit(
      * [handoff], and the page can be there before.
      */
     fun attached(hide: () -> Unit) {
+        covers = false
         if (hasPage) hide() else hideCopy = hide
     }
 
