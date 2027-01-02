@@ -127,6 +127,11 @@ const follow = (page, name) => page.getByRole('link', {name, exact: true}).click
 const title = page => page.getByLabel('Title');
 const question = page => page.getByRole('alertdialog', {name: 'Discard unsaved changes?'});
 const asked = page => question(page).waitFor();
+// The words of the question look like those of the page or of the mount.
+const looks = async (page, root) => {
+  const look = node => { const s = getComputedStyle(node); return [s.fontFamily, s.fontSize, s.colorScheme]; };
+  expect(await question(page).evaluate(look)).toEqual(await root.evaluate(look));
+};
 const answer = async (page, name) => {
   await press(page, name);
   await question(page).waitFor({state: 'detached'});
@@ -154,7 +159,7 @@ beforeAll(() => {
   for (const [name, source] of Object.entries({stack: STACK, split: SPLIT, sheet: SHEET}))
     sites[name] = [false, true].map(dev => publishLiteral(dir, name + (dev ? '-dev' : ''), source, cli, dev));
   sites.plain = [publishLiteral(dir, 'plain', PLAIN, cli)];
-  for (const history of ['memory', 'document']) {
+  for (const history of ['memory', 'document', 'hash']) {
     const out = sites[history] = join(dir, 'stack', history);
     const embed = Bun.spawnSync([cli, '--static-web', 'build', join(dir, 'stack'), '--out', out, '--embed', '--history', history]);
     expect(embed.exitCode, embed.stdout.toString()).toBe(0);
@@ -190,6 +195,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) describe(engine, () => {
     const {page} = given, before = await editor(given);
     await press(page, button);
     await asked(page);
+    await looks(page, page.locator('body'));
     await kept(page, '/notes/2', before);
     await answer(page, 'Keep Editing');
     await kept(page, '/notes/2', before);
@@ -269,6 +275,27 @@ for (const engine of ['chromium', 'firefox', 'webkit']) describe(engine, () => {
     expect(await question(page).count()).toBe(1);
     await answer(page, 'Discard');
     await page.waitForFunction(() => location.pathname !== '/notes/2');
+  });
+
+  check('Forward asks when it replaces the page beside the list', 'split', async given => {
+    const {page} = given;
+    await page.setViewportSize({width: 900, height: 600});
+    await given.open('/notes/1');
+    await press(page, 'B');
+    await heading(page, 'Note 2');
+    await travel(page, -1);
+    await heading(page, 'Note 1');
+    await draftIn(page);
+    const before = await entries(page);
+    expect(before).toEqual([['/notes/1', '/notes/2'], 0]);
+    for (const choice of ['Keep Editing', 'Discard']) {
+      await travel(page, 1);
+      await asked(page);
+      await kept(page, '/notes/1', before);
+      await answer(page, choice);
+    }
+    await heading(page, 'Note 2');
+    expect(await entries(page)).toEqual([before[0], 1]);
   });
 
   check('a page on top keeps the draft, and Forward opens it again', 'stack', async given => {
@@ -411,7 +438,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) describe(engine, () => {
 test('an embedded app asks, and takes its question with it', async () => {
   const browser = await suiteBrowser('chromium');
   try {
-    for (const history of ['memory', 'document']) {
+    for (const history of ['memory', 'document', 'hash']) {
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
         const {pathname} = new URL(request.url), file = Bun.file(join(sites[history], pathname));
         return pathname === '/' ? new Response('<main></main>', {headers: {'content-type': 'text/html'}})
@@ -431,10 +458,29 @@ test('an embedded app asks, and takes its question with it', async () => {
           await asked(page);
           // The style of an alert applies outside the element that the app draws in.
           expect(await question(page).evaluate(node => getComputedStyle(node).width)).toBe('320px');
+          await looks(page, page.locator('[data-exact-app]').first());
           expect(await page.evaluate(() => app.url)).toBe('/notes/1');
+          // Clearing the draft and discarding it each take the `beforeunload` listener off.
+          const unloads = () => page.evaluate(() =>
+            !dispatchEvent(new Event('beforeunload', {cancelable: true})));
+          await answer(page, 'Keep Editing');
+          expect(await unloads()).toBe(true);
+          await title(page).fill('');
+          await page.locator('[data-exact-leave]').waitFor({state: 'detached'});
+          expect(await unloads()).toBe(false);
+          await draftIn(page);
+          await page.evaluate(() => app.navigate('/'));
+          await asked(page);
+          await answer(page, 'Discard');
+          await heading(page, 'Home');
+          expect(await unloads()).toBe(false);
+          await follow(page, 'One');
+          await draftIn(page);
+          await page.evaluate(() => app.navigate('/'));
+          await asked(page);
           await page.evaluate(() => app.destroy());
           await question(page).waitFor({state: 'detached'});
-          expect(await page.evaluate(() => dispatchEvent(new Event('beforeunload', {cancelable: true})))).toBe(true);
+          expect(await unloads()).toBe(false);
         }
         await page.close();
       } finally {

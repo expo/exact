@@ -87,24 +87,25 @@ function leaveShow(){
   text.textContent='Your edits to this draft will be lost.';
   dialog.append(text,button('Keep Editing',false),button('Discard',true));
   dialog.onclose=()=>{if(leaveDialog===dialog)leaveAnswer(false);};
-  // A patch removes every child of `r` that it did not draw.
+  // A patch removes every child of `r` that it did not draw, so the question stands beside `r`,
+  // where it inherits nothing from it.
+  const scope=document.createElement('div'),look=getComputedStyle(r);
   /*mounted{*/
   // In the light DOM the rules of the app apply only below `data-exact-app`.
-  const scope=document.createElement('div');
   scope.dataset.exactApp=r.dataset.exactApp;
+  /*}else{*//*}mounted*/
   scope.style.display='contents';
+  for(const name of ['fontFamily','fontSize','colorScheme'])scope.style[name]=look[name];
   scope.append(dialog);
   r.parentNode.append(scope);
-  /*}else{*/r.parentNode.append(dialog);
-  /*}mounted*/  dialog.showModal();
+  dialog.showModal();
 }
 function leaveClose(){
   const dialog=leaveDialog,held=leaveHeld;
   leaveDialog=leaveHeld=null;
   dialog?.close();
-  /*mounted{*/dialog?.parentNode.remove();
-  /*}else{*/dialog?.remove();
-  /*}mounted*/  return held;
+  dialog?.parentNode.remove();
+  return held;
 }
 function leaveAnswer(discard){
   // A Back under the question is still returning.
