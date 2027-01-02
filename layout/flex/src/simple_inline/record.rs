@@ -270,7 +270,9 @@ pub(super) fn record_flex_child_obs(
         };
         let held = it.min_content_main >= it.target;
         let tried = it.tried.get().or(alone.then_some(it.target));
-        if let Some(tried) = tried.filter(|_| !held && (by_content || it.basis_definite())) {
+        // An image without a natural size has a min-content width of zero, not its minimum.
+        let bounded = !held && !is_image() && (by_content || it.basis_definite());
+        if let Some(tried) = tried.filter(|_| bounded) {
             let least = outer(tried.min(it.target));
             // Its size or maximum can hold the minimum there, whatever the content is.
             let held_below = it.minimum_within(0, |most| most <= least);

@@ -53,6 +53,7 @@ extension ExactMacAppDelegate {
           pressure: 0)!)
     }
 
+    check(!SceneScrollView.isCompatibleWithResponsiveScrolling, "scrolls beside the main thread")
     let first = line()
     let marks = host.testIds.filter { $0.value.hasPrefix("mark-") }.keys
     check(!marks.isEmpty && marks.allSatisfy { host.views[$0] == nil }, "a mark with a view")

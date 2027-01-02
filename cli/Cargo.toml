@@ -33,7 +33,7 @@ exact-pkg-notifications = { path = "../modules/packages/notifications" }
 contract = { path = "../contract/cli", default-features = false, features = ["exact-delivery"] }
 contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
-exact-delivery = { path = "../delivery" }
+exact-delivery = { path = "../delivery", features = ["android-pictures"] }
 exact-engine-carrier = { path = "../engine/carrier", features = ["build"] }
 toml = "1"
 syn = { version = "2", features = ["full", "extra-traits"] }
@@ -77,6 +77,7 @@ exact-filesystem = { path = "../filesystem" }
 exact-session = { path = "../session" }
 
 [target.'cfg(unix)'.dependencies]
+exact-loader = { path = "../loader" }
 exact-session-host = { path = "../session/host" }
 exact-session-host-engine = { path = "../session/host/engine" }
 exact-session-verify = { path = "../session/verify" }

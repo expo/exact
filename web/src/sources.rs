@@ -32,7 +32,7 @@ pub(crate) use resets::{fences_sends, mark_reset, may_reset, resets_rows};
 #[path = "sources_platform.rs"]
 mod platform_sources;
 #[path = "sources_requests.rs"]
-mod requests;
+pub(crate) mod requests;
 pub(crate) use initial_state::{constant, delayed_roots, initial, root_initializers};
 use requests::request_helpers;
 pub(crate) use requests::{carried, graphql, limit, request, request_helpers_js};

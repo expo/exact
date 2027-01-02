@@ -16,6 +16,8 @@ struct Around {
     grid: bool,
     /// The box is an item of a column.
     column: bool,
+    /// The box is in a block.
+    block: bool,
     /// It has a containing block in the item, which has the same final size both times.
     positioned: bool,
     left: u8,
@@ -25,16 +27,17 @@ struct Around {
 /// That height is definite in the row (CSS Grid 2 §6.2), so a box can read it that found none
 /// before. Only what is named here is known not to: any other kind of box, and any other way to
 /// size one, has the item laid out again.
+/// A proved height does not replace this check: a row as wide as its content can have one and
+/// still get another width once its height is definite.
 pub fn settled_in_row(tree: &dyn LayoutTree, arena: &FragmentArena, item: NodeKey) -> bool {
     let around = Around {
         grid: false,
         column: false,
+        block: false,
         positioned: false,
         left: LEVELS,
     };
-    // Nothing in the item takes a width from a height, or breaks its lines at one.
-    tree.hints(item).intrinsic_depends_on_block == 0
-        && arena.known(tree, item, 11, || settled(tree, item, around))
+    arena.known(tree, item, 11, || settled(tree, item, around))
 }
 
 fn settled(tree: &dyn LayoutTree, node: NodeKey, around: Around) -> bool {
@@ -50,7 +53,9 @@ fn settled(tree: &dyn LayoutTree, node: NodeKey, around: Around) -> bool {
     if info.hints.unproven_natural_height == 0 {
         return true;
     }
-    if !is_listed(&info, around, tree.calc_table()) {
+    if info.hints.intrinsic_depends_on_block != 0 && width_follows_height(s, around)
+        || !is_listed(&info, around, tree.calc_table())
+    {
         return false;
     }
     if info.has_leaf && !s.leaf_sizing.is_replaced() {
@@ -64,10 +69,26 @@ fn settled(tree: &dyn LayoutTree, node: NodeKey, around: Around) -> bool {
     let inside = Around {
         grid: around.grid || s.display == Display::Grid,
         column: s.display == Display::Flex && s.flex_direction.is_column(),
+        block: s.display == Display::Block,
         positioned: around.positioned || s.position != Position::Static,
         left,
     };
     info.children.iter().all(|&ch| settled(tree, ch, inside))
+}
+
+/// Whether a box can take a width from a height, or break its lines at one. A picture without a
+/// percentage or stretched height does not in a block, nor, with a given width, in a column. With
+/// such a height it can even if its width is a percentage, which counts as none where the least
+/// width of its container is asked for. In a row any picture can: the height that the row stretches
+/// it to gives it, by its ratio, a minimum width (CSS Flexbox 1 §4.5).
+fn width_follows_height(s: &BoxStyle, around: Around) -> bool {
+    if !s.leaf_sizing.is_replaced() {
+        return s.uses_ratio() || wraps_as_column(s);
+    }
+    let heights = [s.size[1], s.min_size[1], s.max_size[1]];
+    let reads = heights.iter().any(|v| v.is_percentage() || v.is_stretch());
+    let has_width = s.size[0].is_nonneg_finite_px() || s.size[0].is_percentage();
+    reads || !(around.block || around.column && has_width)
 }
 
 /// The lengths of a box in flow that can read the height of the item once that is definite, one bit
@@ -81,7 +102,8 @@ fn settled(tree: &dyn LayoutTree, node: NodeKey, around: Around) -> bool {
 /// | `position`, top and bottom inset | here: a percentage moves a relative box; sticky is not known |
 /// | `display`, rows of a grid | `is_listed`; no edit of them is known that needs to be told of |
 /// | `flex-direction` | the flex basis of the items (`direction_decides_readers`) |
-/// | `flex-wrap`, `writing`, ratio, columns, size of an image | `intrinsic_depends_on_block` |
+/// | `flex-wrap`, ratio, size of an image | `width_follows_height` |
+/// | `writing`, columns | `is_listed` |
 /// | alignment, float, `order`, gutter | `is_listed`; they read no height |
 /// | all others | they refer to a width, or to nothing |
 pub(crate) fn readers_of_height(s: &BoxStyle, in_column: bool, calc: &CalcTable) -> u8 {

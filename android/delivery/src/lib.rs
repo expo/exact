@@ -102,10 +102,17 @@ impl Updates {
         if state.session.active_release() == ActiveRelease::Embedded {
             return Ok(None);
         }
-        let read = |name: &String| match state.session.open_asset(name) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(Error::MissingAsset(_)) => Ok(None),
-            Err(error) => Err(error),
+        let read = |name: &String| {
+            // Plan files live at the root. Only pictures with checked bindings can shadow APK paths.
+            #[cfg(feature = "pictures")]
+            if name.contains('/') && !exact_delivery::android_picture(name) {
+                return Ok(None);
+            }
+            match state.session.open_asset(name) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(Error::MissingAsset(_)) => Ok(None),
+                Err(error) => Err(error),
+            }
         };
         names.iter().map(read).collect::<Result<_>>().map(Some)
     }

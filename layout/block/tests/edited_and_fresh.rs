@@ -120,6 +120,8 @@ mod shown_again;
 mod shown_items;
 #[path = "edited_and_fresh/shown_lines.rs"]
 mod shown_lines;
+#[path = "edited_and_fresh/shrinking_images.rs"]
+mod shrinking_images;
 #[path = "edited_and_fresh/shrinking_items.rs"]
 mod shrinking_items;
 #[path = "edited_and_fresh/sidebars.rs"]

@@ -16,11 +16,62 @@ fn rows(p: &Plan) -> Option<paint::PaintRows> {
 
 fn reader<'a>(plan: &'a Plan, paint: &'a paint::PaintRows, core: &'a CoreSession) -> Reader<'a> {
     Reader {
+        #[cfg(any(not(exact_core_product), exact_sidebar_links))]
+        routes: None,
         plan,
         windows: None,
         geometry: None,
         paint: Some(paint),
         core,
+    }
+}
+
+#[test]
+fn a_sheet_and_its_children_are_sidebar_actions() {
+    let p = plan(
+        r#"routes nav:
+  library "/" split Page width=240 minWidth=600 empty=Page:
+    deck "/deck/:id" Deck
+    books "/books" modal-on-compact Page
+    stats "/stats" modal Page:
+      chart "/stats/chart" Page
+  redirect "/d/:id" -> deck
+  redirect "/usage" -> stats
+component App:
+  view:
+    main:
+      outlet
+component Page:
+  view:
+    text "Library"
+component Deck(id: string):
+  view:
+    text id
+"#,
+    );
+    let session = boot(&p, 1, Constraints::new(800 * 64, 600 * 64)).unwrap();
+    let reader = session.style_reader();
+    for path in [
+        "/deck/42",
+        "/deck/42?tab=1",
+        "/deck/42#top",
+        "/d/42",
+        "/books",
+        "/books?tab=1",
+        "/books#top",
+    ] {
+        assert!(!reader.sidebar_action(path), "{path}");
+    }
+    for path in [
+        "/",
+        "/stats",
+        "/stats?tab=1",
+        "/stats#top",
+        "/stats/chart",
+        "/usage",
+        "/missing",
+    ] {
+        assert!(reader.sidebar_action(path), "{path}");
     }
 }
 

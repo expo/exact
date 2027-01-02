@@ -155,6 +155,8 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) : Refuse
         }
     }
 
+    val pictureSession get() = session
+
     internal companion object {
         const val TAG = "ExactDelivery"
     }

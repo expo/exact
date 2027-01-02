@@ -24,7 +24,7 @@ if os.getenv("JAVA_HOME") and (Path(os.environ["JAVA_HOME"]) / "bin/java").resol
 recipe = root / "android/hybrid"
 inputs = [recipe / "build.sh", recipe / "host-sources.sh", recipe / "host-products.sh", recipe / "plan-features.sh",
           recipe / "provider-flags.sh", recipe / "abis.sh", recipe / "rust-queries.sh", recipe / "sounds.sh",
-          recipe / "widgets.sh", recipe / "icons.sh", recipe / "offline.sh", recipe / "compile/compile-only.txt",
+          recipe / "widgets.sh", recipe / "icons.sh", recipe / "offline.sh", recipe / "delivery.sh", recipe / "compile/compile-only.txt",
           java, jdk / "lib/modules", Path(stdlib), Path(android)]
 inputs.extend(sorted((jdk / "lib/server").glob("libjvm.*")))
 if compiler_cp:
