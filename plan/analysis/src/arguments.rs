@@ -185,8 +185,19 @@ pub fn shares_files_with_capability(
     host: &str,
     files: bool,
 ) -> bool {
-    let apple = matches!(host, "ios" | "macos");
-    reaches_files(plan, ops, host, files, apple)
+    let kind = if matches!(host, "ios" | "macos") {
+        Attachments::AppFiles
+    } else {
+        Attachments::Any
+    };
+    reaches_files(plan, ops, host, files, kind)
+}
+
+#[derive(Clone, Copy)]
+enum Attachments {
+    Any,
+    AppFiles,
+    Titled,
 }
 
 fn reaches_files(
@@ -194,13 +205,17 @@ fn reaches_files(
     ops: &[Instruction],
     host: &str,
     files: bool,
-    skip_pictures: bool,
+    kind: Attachments,
 ) -> bool {
     share_argument(
         plan,
         ops.iter().copied().map(Some),
-        3,
-        skip_pictures,
+        if matches!(kind, Attachments::Titled) {
+            &[0, 3]
+        } else {
+            &[3]
+        },
+        matches!(kind, Attachments::AppFiles),
         |op| {
             let at = ops.partition_point(|other| other.pc < op.pc);
             !crate::page::skips_with_file_sharing(plan, ops, at, host, files)
@@ -210,28 +225,43 @@ fn reaches_files(
 
 /// Whether a share that `host` can reach names something other than an element.
 pub fn plan_shares_app_files(plan: &Plan, host: &str) -> bool {
+    plan_attaches(plan, host, Attachments::AppFiles)
+}
+
+/// A captured picture needs a provider only when the same call supplies a title.
+pub fn shares_titled_attachments(plan: &Plan, host: &str) -> bool {
+    plan_attaches(plan, host, Attachments::Titled)
+}
+
+fn plan_attaches(plan: &Plan, host: &str, kind: Attachments) -> bool {
     plan.actions.iter().any(|row| {
         let ops: Vec<_> = exact_plan::bytecode::instructions_of(plan.code_at(row.body))
             .flatten()
             .collect();
-        reaches_files(plan, &ops, host, true, true)
+        reaches_files(plan, &ops, host, true, kind)
     })
 }
 
 /// The fifth argument carries HTML. A parallel key is consumed before the send.
 pub fn sends_share_html(plan: &Plan) -> bool {
+    share_uses(plan, 4, |op| op.op == Opcode::Send)
+}
+
+pub fn sends_share_preview(plan: &Plan) -> bool {
+    share_uses(plan, 5, |op| op.op == Opcode::Send)
+}
+
+fn share_uses(plan: &Plan, index: usize, applies: impl Fn(&Instruction) -> bool) -> bool {
     plan.actions.iter().any(|row| {
         let ops = exact_plan::bytecode::instructions_of(plan.code_at(row.body));
-        share_argument(plan, ops.map(Result::ok), 4, false, |op| {
-            op.op == Opcode::Send
-        })
+        share_argument(plan, ops.map(Result::ok), &[index], false, &applies)
     })
 }
 
 fn share_argument(
     plan: &Plan,
     ops: impl Iterator<Item = Option<Instruction>>,
-    index: usize,
+    indices: &[usize],
     skip_pictures: bool,
     applies: impl Fn(&Instruction) -> bool,
 ) -> bool {
@@ -249,7 +279,11 @@ fn share_argument(
             && plan.str(StrId(op.args[1] as u32)) == exact_plan::SHARE_SEND
             || op.op == Opcode::Command
                 && plan.str(exact_plan::StrId(op.args[0] as u32)) == "share";
-        if shares_here && omitted.get(first + index) == Some(&false) {
+        if shares_here
+            && indices
+                .iter()
+                .all(|index| omitted.get(first + index) == Some(&false))
+        {
             shares |= applies(op);
         }
         // On Apple a list made only of picture references needs no file reader.
@@ -257,6 +291,7 @@ fn share_argument(
             || skip_pictures
                 && match op.op {
                     Opcode::Str => plan.str(StrId(op.args[0] as u32)).starts_with('#'),
+                    Opcode::Some => omitted[first],
                     Opcode::List => omitted[first..].iter().all(|&picture| picture),
                     _ => false,
                 };
