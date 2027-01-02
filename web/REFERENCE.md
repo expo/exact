@@ -1041,8 +1041,9 @@ send the settled page with its scripts.
 
 Preparation can refuse one route and keep the others, such as a page that needs a package operation
 that only the browser can run. Every `render=request` route of an app with a sign-in is refused. Each
-request for a refused route answers 500 with an empty body. Log these routes when the server starts,
-and serve their published pages instead:
+request for a refused route answers 500 with “This route cannot be served”. The renderer writes the
+route pattern and reason to standard error. Keep `answer.refusal` out of the response because it
+can contain private paths. To serve the published pages instead, identify the routes at startup:
 
 ```rust
 for (route, why) in server.refusals() {
@@ -1101,6 +1102,12 @@ Run this in the [public read fixture](tests/request-public/app.contract) or in y
 exact build web --release --out dist --request-server --public-source lookup --json
 ```
 
+The standalone builder accepts the same export flags. Run this from the checkout to build the fixture.
+
+```sh
+exact --static-web build web/tests/request-public --out dist --request-server --public-source lookup --json
+```
+
 Repeat `--public-source` for each function of `app.ts` that the host may answer. The browser still calls
 any function you leave out. You can omit the flag even when the browser handles every read.
 
@@ -1144,13 +1151,18 @@ when the build splits data or loads routes on demand, including in a client shel
 controls alone has no reads to answer. Omit `--request-server` for that split. Export requires at least
 one interactive `render=request` route whose published script can read answers from the document.
 
+For a canvas such as `canvas surface=bar(item.price) width=120 height=40 aria-label="Price"`,
+the private file carries the drawer layout and address. Serve the entire `dist/drawers/` directory
+with the page. Use the recorded policy so the browser can start the worker and run WebAssembly.
+If an older policy blocks `web_drawers`, rebuild the publication and private file together.
+
 The server preserves each document's keyboard controls, motion settings, media players, module
 views and viewport styles. The browser still runs the published scripts. If a request needs a
 browser-only package operation, the build names it. A client route can use a `textarea` with
 `markup="markdown"`, `atoms` or both. Put it in a branch such as `if route.name == "compose":`
 so the build can tell that no request route displays it. Export refuses editors a request route
-can display. It also refuses live Markdown readers, event streams, server-driven surfaces,
-games and drawing surfaces anywhere in the app. For these sites,
+can display. It also refuses live Markdown readers, event streams, server-driven surfaces
+and games anywhere in the app. For these sites,
 serve the published page or use `prepare_public` with the app directory where it supports the route.
 
 #### Answer `app.ts` reads from the server
@@ -1447,6 +1459,18 @@ control's padding box, just inside its border, before translation, rotation
 and scale. See [gestures](../docs/site/pages/motion.md#gestures) for a photo
 that zooms at the tapped point.
 
+Drags and photo transforms account for each ancestor's `scale` on each axis.
+Inside a column with `scale=0.5`, a 20 CSS pixel drag moves the photo by
+40 layout units.
+The point between the fingers stays under them as the photo scales.
+The `pinch` and `pinchrelease` actions report the midpoint in viewport
+coordinates and the change in distance between the fingers on screen.
+
+```text
+column width=300 scale=0.5:
+  box width=300 height=120 background-color="-exact-fill" gesture="photo-transform"
+```
+
 A standalone publisher reads the motion module from the path in
 `EXACT_WEB_MOTION_WASM`. To build that module, run this command in the
 matching checkout. Add `--features pinch` if the app has a `pinch` or
@@ -1620,9 +1644,9 @@ Converting the result to text can print any of these values. Numeric equality
 in a condition follows IEEE 754.
 
 The engine refuses non-finite numbers in state writes, numeric derives, keys
-and the arguments of a mutation sent over HTTP. On the web, a mutation in
-`app.ts` can receive a non-finite argument, so check for one in the function. A
-non-finite argument of a resource [fails only that
+and arguments to HTTP and `app.ts` mutations. For example, when
+`d` is zero, `send saved = save(1 / d)` rolls back the turn before `save`
+runs. A non-finite argument of a resource [fails only that
 read](../docs/site/pages/contract.md#read-a-resource), and the rest of the turn
 runs. An action also checks the numbers inside records, lists and options it
 receives or stores. If `count` is zero, the assignment
@@ -1771,6 +1795,35 @@ A bound length can choose between finite string alternatives and interpolate
 them into a calculation. Shared Boolean tests keep the same value throughout
 the interpolation. With K distinct tests, at most 2^K alternatives reach the
 length grammar, and each distinct reachable string is checked once.
+
+A style can read a long chain of derived values. The build evaluates each of
+them once, however many others read it:
+
+```contract
+routes nav:
+  home "/" render=build
+  shop "/shop" render=build
+
+component App:
+  derive shop = top(nav).name == "shop"
+  derive unit = shop ? 1 : 0
+  derive pair = unit + unit
+  derive total = pair + pair
+  view:
+    column:
+      a href=(shop ? "/" : "/shop"):
+        text (shop ? "Home" : "Shop")
+      view width=(total > 0 ? 120 : 80) height=10
+```
+
+A component that the page shares between its calls is an exception: its script
+repeats the whole chain at each read. Work out a long chain in the parent and
+pass the result as a prop.
+
+What counts is how many different results the tests can combine to. If a
+style has too many, `web.static-required` names the derived value that holds
+them: `` `label` has more combinations of alternatives than the build can
+check``. Read fewer conditions in it, or choose between fewer literals.
 
 A string field of a live record has no finite alternatives. The publisher
 follows it through a derive, an option, nested list rows and list

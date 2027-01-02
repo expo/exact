@@ -51,7 +51,10 @@ pub(super) fn auto_min_for_opt_base(
 /// higher (CSS Sizing 4 §4.3). The height from the ratio sets the lines of a wrapping column,
 /// whose content then has no height of its own.
 pub(super) fn rises_over_ratio(s: &BoxStyle) -> bool {
-    s.display == Display::Flex && s.uses_ratio() && s.size[1].is_auto() && !wraps_as_column(s)
+    matches!(s.display, Display::Flex | Display::Block)
+        && s.uses_ratio()
+        && s.size[1].is_auto()
+        && !wraps_as_column(s)
 }
 
 /// Whether such an item can be laid out without its ratio for the height of its content. Where that
@@ -61,6 +64,24 @@ pub(super) fn rises_over_ratio(s: &BoxStyle) -> bool {
 #[inline(never)]
 pub(super) fn shows_content_height(node: NodeKey, ctx: &StepContext<'_>) -> bool {
     rises_over_ratio(ctx.tree.style(node)) && !holds_wrapping_column(ctx.tree, ctx.arena, node)
+}
+
+/// Whether the ratio of a container with a size still open says more than the fast path reads. Not
+/// where the height of its content is asked, nor where nothing in it is in flow.
+#[cold]
+#[inline(never)]
+pub(super) fn takes_size_by_ratio(
+    node: NodeKey,
+    space: &ConstraintSpace,
+    ctx: &StepContext<'_>,
+) -> bool {
+    let mut kids = ctx
+        .tree
+        .children(node)
+        .iter()
+        .map(|&kid| ctx.tree.style(kid));
+    kids.any(|kid| kid.display != Display::None && in_flow(kid))
+        && !(space.ignore_own_size[1] && shows_content_height(node, ctx))
 }
 
 /// The ratio of an item, where its size along `a` can come from it. A leaf applies its own.

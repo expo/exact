@@ -131,6 +131,7 @@ exact-svg-parse = { path = "../../svg-parse" }
 [target.'cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))'.dependencies]
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-engine-origin = { path = "../../engine/origin" }
+exact-origin-home = { path = "../../engine/origin-home" }
 exact-origin-start = { path = "../../engine/origin-start" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
@@ -165,6 +166,11 @@ exact-service-secrets = { path = "../../services/secrets" }
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+exact-delivery = { path = "../../delivery" }
+exact-trust = { path = "../../trust" }
+ring = "0.17"
+rustix = { version = "1", features = ["fs"] }
+png = "0.18"
 exact-scene = { path = "../../scene", features = ["choice_keys"] }
 exact-kept = { path = "../../engine/kept" }
 exact-kept-store = { path = "../../engine/kept/store" }
