@@ -14,6 +14,8 @@ use std::sync::{
 enum Event {
     Update(u64, u64, String, Vec<WindowIntent>),
     Reset(u64, u64),
+    /// A window closes, but its thread can still have work.
+    Closes(u64),
     Retire(u64),
     /// Ask the app of each window whether it can close.
     #[cfg(feature = "tray")]
@@ -29,6 +31,19 @@ enum Event {
 pub(super) struct Group {
     app: Arc<crate::host::ExactApp>,
     lane: Option<Mutex<()>>,
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    account: Option<Account>,
+}
+
+/// What windows that share an account have together.
+#[cfg(all(feature = "account", feature = "collection-windows"))]
+pub(super) struct Account {
+    /// How many logins they have left.
+    pub logins: Arc<AtomicU64>,
+    /// Hears the input of each window.
+    pub hears: Arc<dyn Fn(u64, Action) + Send + Sync>,
+    /// What they come back with.
+    pub returns: Option<Arc<Returns>>,
 }
 
 impl Group {
@@ -42,16 +57,48 @@ impl Group {
         Arc::new(Self {
             app: crate::host::ExactApp::new(plan.clone()),
             lane: (!plan.route_guards.is_empty()).then(Mutex::default),
+            #[cfg(all(feature = "account", feature = "collection-windows"))]
+            account: None,
         })
     }
 
     /// The windows over a collection, which are registered in `app`.
     #[cfg(feature = "collection-windows")]
-    pub fn over(app: Arc<crate::host::ExactApp>) -> Arc<Self> {
-        Arc::new(Self { app, lane: None })
+    pub fn over(app: Arc<crate::host::ExactApp>, plan: &Plan) -> Arc<Self> {
+        Arc::new(Self {
+            app,
+            lane: (!plan.route_guards.is_empty()).then(Mutex::default),
+            #[cfg(feature = "account")]
+            account: None,
+        })
+    }
+
+    /// The windows over an account. A request to open a page belongs to the login that made it.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    pub fn of_account(app: Arc<crate::host::ExactApp>, account: Account) -> Arc<Self> {
+        Arc::new(Self {
+            app,
+            lane: None,
+            account: Some(account),
+        })
+    }
+
+    /// What a request to open a page is counted under. A sign-out ends the requests before it.
+    fn requests(&self) -> u64 {
+        #[cfg(all(feature = "account", feature = "collection-windows"))]
+        if let Some(account) = &self.account {
+            return account.logins.load(Ordering::Acquire);
+        }
+        self.app.auth_epoch()
     }
 
     fn ticket(self: &Arc<Self>, id: u64, epoch: u64, updates: UnboundedSender<Event>) -> Ticket {
+        // A window over an account stays open when its login ends.
+        #[cfg(all(feature = "account", feature = "collection-windows"))]
+        let epoch = match self.account {
+            Some(_) => self.app.auth_epoch(),
+            None => epoch,
+        };
         Ticket(Some(Arc::new(WindowEpoch {
             id,
             epoch: AtomicU64::new(epoch),
@@ -92,6 +139,31 @@ impl Ticket {
                 .0
                 .as_ref()
                 .is_none_or(|w| w.group.app.auth_epoch() == epoch)
+    }
+
+    /// Whether this window still takes a request to open a page that was made at `epoch`.
+    pub fn admits(&self, epoch: u64) -> bool {
+        #[cfg(all(feature = "account", feature = "collection-windows"))]
+        if let Some(WindowEpoch { group, .. }) = self.0.as_deref() {
+            if group.account.is_some() {
+                return group.requests() == epoch;
+            }
+        }
+        self.accepts(epoch)
+    }
+
+    /// Where the input of a window goes that shares its account.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    fn joint_input(&self) -> Option<Sender<Action>> {
+        let window = self.0.as_deref()?;
+        let hears = window.group.account.as_ref()?.hears.clone();
+        let id = window.id;
+        Some(Sender::Joint(Arc::new(move |action| hears(id, action))))
+    }
+
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    pub fn shares_account(&self) -> bool {
+        (self.0.as_ref()).is_some_and(|window| window.group.account.is_some())
     }
 
     pub fn retired(&self) -> bool {
@@ -246,6 +318,46 @@ impl Port {
         !self.leaves
     }
 
+    /// As [`Self::report`], for a window that shows an account. Its engine belongs to the login
+    /// that the windows show now.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    pub fn report_login(&mut self, url: &str, mut intents: Vec<WindowIntent>) {
+        let login = self.login();
+        for intent in &mut intents {
+            let (WindowIntent::Open { issued_epoch, .. }
+            | WindowIntent::Close { issued_epoch, .. }) = intent;
+            *issued_epoch = login;
+        }
+        let moved = std::mem::replace(&mut self.reported, login) != login;
+        self.tell(login, moved, url, intents);
+    }
+
+    /// The login that the windows show now.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    fn login(&self) -> u64 {
+        self.ticket.0.as_ref().map_or(0, |w| w.group.requests())
+    }
+
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    pub fn rooted(&self) -> bool {
+        self.rooted
+    }
+
+    /// Where the window opens. The page that an earlier login asked for is not shown to the next.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    pub fn opens_at(&self) -> &str {
+        if self.reported == self.login() {
+            &self.url
+        } else {
+            "/"
+        }
+    }
+
     pub fn report(&mut self, url: String, mut intents: Vec<WindowIntent>) {
         let epoch = self.ticket.epoch();
         let reset = self.reported != epoch;
@@ -253,14 +365,33 @@ impl Port {
             self.reported = epoch;
             intents.clear();
         }
+        self.tell(epoch, reset, &url, intents);
+    }
+
+    /// Tell the GTK thread of the page that the window shows, and of what it asks for.
+    fn tell(&mut self, epoch: u64, reset: bool, url: &str, intents: Vec<WindowIntent>) {
         let closes = |intent: &WindowIntent| matches!(intent, WindowIntent::Close { .. });
         self.leaves |= intents.iter().any(closes);
         if reset || self.url != url || !intents.is_empty() {
-            self.url.clone_from(&url);
-            let _ = self
-                .updates
-                .unbounded_send(Event::Update(self.id, epoch, url, intents));
+            url.clone_into(&mut self.url);
+            let update = Event::Update(self.id, epoch, self.url.clone(), intents);
+            let _ = self.updates.unbounded_send(update);
         }
+    }
+}
+
+/// Tells the list of windows that one closes.
+pub(super) struct Closing {
+    id: u64,
+    flag: Arc<AtomicBool>,
+    updates: UnboundedSender<Event>,
+}
+
+impl Closing {
+    /// Nothing keeps the window open any more.
+    pub fn accept(&self) {
+        self.flag.store(true, Ordering::Release);
+        let _ = self.updates.unbounded_send(Event::Closes(self.id));
     }
 }
 
@@ -270,8 +401,7 @@ pub(super) struct Member {
     pub events: mpsc::Receiver<Action>,
     pub port: Port,
     pub kept: Rc<Cell<bool>>,
-    /// Set once the window closes, so that no request reuses it.
-    pub closing: Arc<AtomicBool>,
+    pub closing: Closing,
 }
 
 struct Entry {
@@ -282,7 +412,10 @@ struct Entry {
     /// The person quit the app, and the page has not declined. Then the window comes back.
     quits: bool,
     ticket: Ticket,
+    /// Set once the window closes, so that no request reuses it.
     closing: Arc<AtomicBool>,
+    /// It was decided whether the window comes back at the next launch.
+    left: bool,
     /// Shared with the window's `Options::before_unload`.
     asks: Rc<Cell<bool>>,
     window: Window,
@@ -297,14 +430,22 @@ impl Entry {
     fn new(name: &str, place: usize, port: Port) -> (Self, Member) {
         let window = new_window(name);
         let (input, events) = mpsc::channel();
+        #[cfg(all(feature = "account", feature = "collection-windows"))]
+        let input = port.ticket.joint_input().unwrap_or(input);
         let closing = Arc::new(AtomicBool::new(false));
         let kept = Rc::new(Cell::new(false));
+        let closes = Closing {
+            id: port.id,
+            flag: closing.clone(),
+            updates: port.updates.clone(),
+        };
         let entry = Self {
             place,
             kept: kept.clone(),
             quits: false,
             ticket: port.ticket.clone(),
-            closing: closing.clone(),
+            closing,
+            left: false,
             asks: Rc::new(Cell::new(port.asks)),
             window: window.clone(),
             input: input.clone(),
@@ -319,7 +460,7 @@ impl Entry {
                 events,
                 port,
                 kept,
-                closing,
+                closing: closes,
             },
         )
     }
@@ -367,7 +508,7 @@ fn request(
         if let Some((_, entry)) = live.iter().find(|(id, e)| {
             !(leaves && **id == source)
                 && !e.closing.load(Ordering::Acquire)
-                && e.ticket.accepts(issued_epoch)
+                && e.ticket.admits(issued_epoch)
                 && owns(&e.url, &target)
         }) {
             *entry.asked.lock().unwrap() = Some((issued_epoch, url.clone()));
@@ -385,6 +526,29 @@ fn request(
         }
     }
     launch.push((issued_epoch, url));
+}
+
+/// Window `id` closes. It comes back at the next launch if the person quit the app or if no other
+/// window is open, and then it is the `last` one.
+fn leave(
+    id: u64,
+    live: &mut BTreeMap<u64, Entry>,
+    returns: Option<&Arc<Returns>>,
+    last: &mut Option<usize>,
+) {
+    let Some(entry) = live.get_mut(&id).filter(|entry| !entry.left) else {
+        return;
+    };
+    entry.left = true;
+    let (place, quits) = (entry.place, entry.quits);
+    if quits {
+        return;
+    }
+    if live.values().all(|entry| entry.left) {
+        *last = Some(place);
+    } else if let Some(returns) = returns {
+        returns.forget(place);
+    }
 }
 
 /// Take a window that has closed off the list. Returns the address that its page did not take.
@@ -514,7 +678,7 @@ where
     let files = Arc::new(forms::files::Budget::default());
     #[cfg(feature = "reader")]
     let pages = reader::App::shared(app);
-    let current = |epoch| group.as_ref().is_none_or(|g| g.app.auth_epoch() == epoch);
+    let current = |epoch| group.as_ref().is_none_or(|g| g.requests() == epoch);
     let owns = |url: &str, target: &str| {
         (routes.as_ref()).is_some_and(|routes| crate::host::siblings::owns(routes, url, target))
     };
@@ -536,12 +700,19 @@ where
         let mut launch = vec![(0, entry.url().to_owned())];
         // The launch brings back every window that was open when the app ended. An address that it
         // asks for goes before what the first one had.
-        let returns = (!dev).then(|| Returns::open(plan, || data_dir(app)));
-        let returns = returns.flatten();
+        let own = || (!dev).then(|| Returns::open(plan, || data_dir(app)))?;
+        #[cfg(all(feature = "account", feature = "collection-windows"))]
+        let returns = match group.as_ref().and_then(|group| group.account.as_ref()) {
+            Some(account) => account.returns.clone(),
+            None => own(),
+        };
+        #[cfg(not(all(feature = "account", feature = "collection-windows")))]
+        let returns = own();
         let mut places: VecDeque<_> = returns.iter().flat_map(|r| r.places()).collect();
         for _ in places.iter().skip(1) {
             launch.push((0, LaunchUrl::default().url().to_owned()));
         }
+        let mut last = None;
         let mut stopping = false;
         let mut status = Ok(());
         loop {
@@ -551,6 +722,10 @@ where
                 }
                 next += 1;
                 let id = next;
+                // The app goes on after its last window.
+                if let (Some(returns), Some(place)) = (&returns, last.take()) {
+                    returns.forget(place);
+                }
                 let returning = places.pop_front();
                 let place = returning.unwrap_or_else(|| {
                     let taken = |n: &usize| live.values().any(|e: &Entry| e.place == *n);
@@ -568,6 +743,7 @@ where
                     Port {
                         files: files.clone(),
                         asks: api::before_unload(plan),
+                        reported: epoch,
                         rooted: record.as_ref().map_or(id != 1, |r| r.rooted()),
                         ..Port::new(app, (id, url), ticket, updates.clone())
                     },
@@ -624,15 +800,12 @@ where
                 }
             };
             match event {
+                Some(Event::Closes(id)) => leave(id, &mut live, returns.as_ref(), &mut last),
                 Some(Event::Retire(id)) => {
-                    let (place, quits) = (live[&id].place, live[&id].quits);
+                    // An error ends a window that nobody closed.
+                    leave(id, &mut live, returns.as_ref(), &mut last);
                     let asked = retire(id, &mut live);
                     launch.extend(asked.filter(|_| !stopping));
-                    // Closing the last window ends the app, and then that window comes back.
-                    let goes_on = !(live.is_empty() && launch.is_empty());
-                    if let Some(returns) = returns.as_ref().filter(|_| goes_on && !quits) {
-                        returns.forget(place);
-                    }
                 }
                 Some(Event::Reset(issuer, epoch)) if current(epoch) => {
                     for (&id, entry) in &live {
@@ -655,7 +828,7 @@ where
                     let Some(source) = live.get_mut(&id) else {
                         continue;
                     };
-                    if !source.ticket.accepts(epoch) {
+                    if !source.ticket.admits(epoch) {
                         continue;
                     }
                     source.url = url;

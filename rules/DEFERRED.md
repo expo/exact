@@ -178,6 +178,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/tips`** (LLP 1035.006.000). The owner waiver of 2026-12-23 for
   requested improvements releases inline TipKit lessons on iOS, iPadOS and macOS.
+- **`@exact/ink`** (LLP 1172.008.000). The owner waiver of 2026-12-23 for requested improvements releases transparent drawing with app-owned strokes on iOS, iPadOS, macOS and the web.
 
 - **`@exact/age-range`** (LLP 1172.008.000 §3.7). Under the owner waiver of
   2026-12-23 for requested improvements, the owner released the two Declared
@@ -542,6 +543,8 @@ than the beta still needs that reason answered.
   provider to route selected items in standalone iOS and macOS apps.
   The owner also released Spotlight routes and local reminders with
   `tapUrl` for macOS apps with a local collection under the same waiver.
+  Under the same waiver the owner released the rows of a local macOS
+  collection in Spotlight through `intents.entities`.
   The owner waiver of 2026-12-23 releases one unnamed `slot` for Contract
   children in app-owned views on iOS, macOS and Android (LLP 1172.008.003 D5).
   Under the same waiver the owner released child view controllers in

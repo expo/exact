@@ -12,7 +12,8 @@ use exact_origin_start::{AsyncClose, Door, Ended, Launched, StartRefused, Writer
 use exact_partition_writer::{NotPosted, Posted, Refused};
 use exact_plan::collection::CollectionPlan;
 use std::path::PathBuf;
-use std::sync::{mpsc::TryRecvError, Arc, Mutex};
+use std::sync::mpsc::{self, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 /// The store's thread stopped before its windows did.
@@ -34,7 +35,7 @@ pub(in crate::desktop) fn run<const MOTION: bool>(
 ) -> Result<(), String> {
     let path = directory.join("Origin");
     let windows = ExactApp::new(plan.clone());
-    let group = Group::over(windows.clone());
+    let group = Group::over(windows.clone(), plan);
     let shared = Arc::new(Shared::new(app.clone(), windows, path));
     let ran = grouped::<MOTION, _>(&app, plan, entry, dev, Some(group), |options, _, _, _| {
         options.collection = Some(opening::Collection::Device);
@@ -92,7 +93,7 @@ impl Drop for Opening<'_> {
 
 /// The thread that has the store.
 struct Store {
-    said: Sender<Message>,
+    said: mpsc::Sender<Message>,
     /// None until the store is open.
     launched: Option<Launched>,
     thread: JoinHandle<Option<Ended>>,
@@ -286,7 +287,7 @@ struct Opener {
     path: PathBuf,
     /// The window that waits for the store.
     input: Sender<Action>,
-    tell: Sender<Result<Launched, StartRefused>>,
+    tell: mpsc::Sender<Result<Launched, StartRefused>>,
 }
 
 impl Opener {
@@ -299,7 +300,7 @@ impl Opener {
     fn serve(
         self,
         plan: CollectionPlan,
-        said: Sender<Message>,
+        said: mpsc::Sender<Message>,
         heard: &Receiver<Message>,
     ) -> Option<Ended> {
         let (name, windows) = (plan.declaration().name.clone(), self.windows.clone());
@@ -342,6 +343,31 @@ impl Opener {
             epoch: started.engine.epoch(),
         }));
         Some(threads::serve(started, heard, LIMIT))
+    }
+}
+
+impl Display {
+    /// A sign-out retires what the window shows, also a frame that GTK never paints.
+    pub(super) fn revoke(&mut self, engine: &mut Collecting) -> Result<(), String> {
+        self.presented = None;
+        self.held = false;
+        self.editor = None;
+        self.typed.clear();
+        self.scroll.clear();
+        self.aim.clear();
+        self.menus.dismiss(0);
+        let Some(revision) = self.revision.take() else {
+            return Ok(());
+        };
+        let retired = Acknowledgement {
+            session: self.scene.header.session,
+            generation: self.scene.header.generation,
+            revision,
+        };
+        match engine.refuse(retired) {
+            Verdict::Accepted => Ok(()),
+            _ => Err("Unable to retire the guarded window revision".into()),
+        }
     }
 }
 

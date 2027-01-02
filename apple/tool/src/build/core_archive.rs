@@ -540,6 +540,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_vertical_input"),
         (true, "exact_keyboard_accessory"),
         (true, "exact_inline_cancel"),
+        (true, "exact_list_search"),
         (true, "exact_number_field"),
         (true, "exact_writing_suggestions"),
         (true, "exact_switch_control"),
@@ -634,6 +635,7 @@ pub struct UIKitFeatures {
     pub(super) control_events: bool,
     pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
+    pub(super) list_search: bool,
     pub(super) inline_cancel: bool,
     pub(super) number_field: bool,
     pub(super) orientationlock: bool,
@@ -859,6 +861,8 @@ pub struct CoreArchivePlan {
     pub account_windows: bool,
     /// A local collection whose app sends HTTP requests: its archive carries them.
     pub origin_requests: bool,
+    /// A local collection whose rows Spotlight shows: its archive keeps them.
+    pub origin_rows: bool,
     pub clipboard_writer: bool,
     /// The `clipboard-html` feature links both sanitizers without the host command writer.
     pub clipboard_html: bool,
@@ -1322,6 +1326,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linkage: Linkage) -> impl Iterator<Item = &
         (plan.paste_items, "exact_paste_items"),
         (plan.uikit.keyboard_accessory, "exact_keyboard_accessory"),
         (plan.uikit.inline_cancel, "exact_inline_cancel"),
+        (plan.uikit.list_search, "exact_list_search"),
         (plan.uikit.number_field, "exact_number_field"),
         (plan.writing_suggestions, "exact_writing_suggestions"),
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),

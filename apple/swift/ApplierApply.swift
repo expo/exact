@@ -1,5 +1,7 @@
 import UIKit
 
+@inline(__always) private func gateListSearch(_: some UIView, _: UIView, _: Bool) {}
+
 private func fixedTextRoot(_: some UIView) -> Bool { false }
 
 extension SessionView {
@@ -37,6 +39,7 @@ extension SessionView {
       if view.isUserInteractionEnabled != interactive {
         view.isUserInteractionEnabled = interactive
       }
+      gateListSearch(self, view, interactive)
       if let control = view as? UIControl {
         let showEnabled = n.kind == SceneKind.field.rawValue ? enabled : available
         if control.isEnabled != showEnabled { control.isEnabled = showEnabled }

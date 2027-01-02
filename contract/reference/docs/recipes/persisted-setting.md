@@ -80,8 +80,9 @@ button role="switch" aria-checked=shown press=setShown(!shown):
 ```
 
 The key belongs to the app's preferences and the root name `readings`.
-Renaming that state is a storage migration. Without a migration, the new
-name starts from its declared value. A child's private state lasts for
+To rename that state or move it into a store, write the old name after
+`persist`, as in `state shown = false persist key="readings"`. Without the
+key, the new name starts from its declared value. A child's private state lasts for
 that instance, so `persist` there gives `type-persist-child`.
 
 ### Sharing or importing browser settings

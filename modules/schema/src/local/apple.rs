@@ -1080,6 +1080,11 @@ pub fn apple_provider(
                 tips::provider(plan, target)?,
                 root.join("modules/packages/tips"),
             )
+        } else if id == INK_PROVIDER {
+            (
+                ink::provider(plan, target)?,
+                root.join("modules/packages/ink"),
+            )
         } else if id == PENCIL_PROVIDER {
             (
                 pencil::provider(plan, target)?,

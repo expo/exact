@@ -100,6 +100,8 @@ pub mod app_icon;
 pub mod calls;
 #[path = "../../packages/dictionary/src/schema.rs"]
 pub mod dictionary;
+#[path = "../../packages/ink/src/schema.rs"]
+pub mod ink;
 #[path = "../../packages/login-item/src/schema.rs"]
 pub mod login_item;
 #[path = "../../packages/maps/src/schema.rs"]
@@ -125,6 +127,7 @@ pub mod webview;
 pub const BROWSER_PROVIDER: &str = "local/@exact/webview";
 pub const MEDIA_PROVIDER: &str = "local/@exact/media";
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+pub const INK_PROVIDER: &str = "local/@exact/ink";
 const PENCIL_PROVIDER: &str = "local/@exact/pencil";
 pub const SCANNER_PROVIDER: &str = "local/@exact/barcode-scanner";
 
@@ -137,12 +140,18 @@ pub struct StandardView {
     pub name: &'static str,
 }
 
-const STANDARD_VIEWS: [StandardView; 5] = [
+const STANDARD_VIEWS: [StandardView; 6] = [
     StandardView {
         package: tips::PACKAGE_ID,
         provider: TIPS_PROVIDER,
         slice: "core",
         name: "inline-tip",
+    },
+    StandardView {
+        package: ink::PACKAGE_ID,
+        provider: INK_PROVIDER,
+        slice: "core",
+        name: "ink-canvas",
     },
     StandardView {
         package: media::PACKAGE_ID,
@@ -250,6 +259,7 @@ pub fn view_tag(id: &str, declared: &str) -> String {
             | MEDIA_PROVIDER
             | PENCIL_PROVIDER
             | TIPS_PROVIDER
+            | INK_PROVIDER
     ) {
         return format!("exact-{}", declared.to_ascii_lowercase());
     }
@@ -929,6 +939,7 @@ pub fn provider_interface(id: &str) -> &str {
             | dictionary::PACKAGE_ID
             | SIGN_IN
             | passkeys::PACKAGE_ID
+            | ink::PACKAGE_ID
             | pencil::PACKAGE_ID
             | tips::PACKAGE_ID
             | photos::PACKAGE_ID

@@ -222,6 +222,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let keys = self.session.iter();
         let keys = keys.flat_map(|s| s.visible_keys_mismatches());
         let lines = limits.chain(keys).chain(self.log.unkept.iter().cloned());
+        // The router keeps the first screen of a stack, and nothing on it shows the refusal.
+        let root = |line: &&String| line.ends_with("root route");
+        let roots = self.session.iter().flat_map(|s| s.journal()).filter(root);
+        let lines = lines.chain(roots.map(|line| format!("{line}. Use `push` or `reset`.")));
         exact_core::layout_diagnostics! {
             let session = self.session.as_ref();
             let lines = lines.chain(session.and_then(refusal::unsettled_insets));

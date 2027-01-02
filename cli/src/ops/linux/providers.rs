@@ -947,6 +947,8 @@ fn an_account_links_the_clipboard_beside_its_sign_in() {
         );
         let dependencies = super::debian_dependencies(&app, &plan, false);
         assert!(dependencies.contains("libsecret-1-0"), "{dependencies}");
+        let (linked, one) = linked_for(root, &app, &plan);
+        assert!(!linked.contains("collection-windows"), "{linked}");
 
         let picture = source
             .replace("readText", "readImage")
@@ -961,11 +963,12 @@ fn an_account_links_the_clipboard_beside_its_sign_in() {
             "  action copy:\n    openWindow(path(\"notes\"))\n",
             1,
         );
-        let reason = build(&opens).err().unwrap();
-        assert!(
-            reason.starts_with("An app with an account has one window"),
-            "{reason}"
-        );
+        let (app, plan, _) = build(&opens).unwrap();
+        super::tests::open(&app, &plan, root).unwrap();
+        assert!(self::main(root, &app, &plan).contains("run_provider_windows("));
+        let (linked, several) = linked_for(root, &app, &plan);
+        assert!(linked.contains("\"collection-windows"), "{linked}");
+        assert_eq!(several, one);
 
         fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
         write("modules/meter/linux/lib.rs", "// boundary double");

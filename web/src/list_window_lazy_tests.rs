@@ -440,6 +440,7 @@ windowClearStub(a[1]);
 if(Object.hasOwn(a,1)||Object.hasOwn(a._same.pairs,1))throw Error('kept a row after eviction');
 if(a[1].key!==saved||windowResolve(null,a[1]).text!=='5/1/first'||
    windowResolve(null,b[1]).text!=='5/1/second'||keys!==4)throw Error('wrong remount');
+if(updated.map(row=>row.key).join()!=='n1r2:3:0,n1r2:3:1'||2 in updated)throw Error('passed over an unbuilt row');
 keys=0;
 const first=commit(draft([0,1,2]),3);
 const unchanged={chain,version,previous:null,length:first.length,at(){throw Error('same version read')}};
@@ -482,7 +483,11 @@ if(table.bytes!==limit)throw Error('exact key budget');
         ("pairs", runtime.replace("windowKeyCache.get(src)", "null")),
         ("eager", runtime.replace("if(!hit&&!index)for", "for")),
         ("ordinals", runtime.replace("counts.get(id)??0", "0")),
-        ("length", runtime.replace("i<0||i>=length", "i<0")),
+        ("length", runtime.replace("&&+k<length", "")),
+        (
+            "holes",
+            runtime.replace("has:(out,k)=>k in out||holds(k),", ""),
+        ),
         (
             "budget",
             runtime.replace("let bytes=table.bytes", "let bytes=0"),
