@@ -367,11 +367,15 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         push::settings(&root, &crate::hybrid_verify::hybrid_package(&config)?)?;
     }
     let has_module = packages.values().any(|id| local::app_owned(id));
-    let mut libraries = if has_module {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
-    } else {
-        Default::default()
-    };
+    let mut libraries = libraries::Libraries::for_app(
+        &root,
+        &routes,
+        &web,
+        car.is_some(),
+        wear.is_some(),
+        has_module,
+        &config,
+    )?;
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
         if let local::media::PACKAGE_ID
         | app_icon::ID
@@ -512,7 +516,6 @@ pub(crate) fn stage_or_check_with_cleartext(
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
     let app_code_present = crate::app_code::uses_any(app, plan);
-    let app_code_manifest = crate::app_code::manifest_contributions(app, &config)?;
     let app_code_sends = crate::app_code::sends_http(app, &config);
     if offline {
         network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;
@@ -535,6 +538,16 @@ pub(crate) fn stage_or_check_with_cleartext(
     let share_target = contract::native::android_share_target(plan, &config)?;
     let settings = libraries::settings(app, &config)?;
     let requires_staging = libraries::staging_setting(&settings, !icons.is_empty());
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = libraries::Libraries::for_app(
+        app,
+        &routes,
+        &web,
+        car.is_some(),
+        wear.is_some(),
+        has_module,
+        &config,
+    )?;
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
         || offline
         || requires_staging.is_some()
@@ -551,7 +564,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         || messaging
         || catalog.is_some()
         || wear.is_some()
-        || !app_code_manifest.is_empty()
+        || libraries.has_declarations()
         || (out.is_some() && plan.locales.len() > 1);
     let linked = !(routes.is_empty() && web.is_empty());
     if !has_account && !has_views && !has_local && !linked && !needs_activity && !tabs {
@@ -596,12 +609,6 @@ pub(crate) fn stage_or_check_with_cleartext(
     let mut camera = false;
     let mut bluetooth_manifest = None;
     let mut starts = String::new();
-    let has_module = packages.values().any(|id| local::app_owned(id));
-    let mut libraries = if has_module {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
-    } else {
-        Default::default()
-    };
     for (idx, (&ext, &id)) in packages.iter().enumerate() {
         if !id.starts_with("local/") {
             continue;
@@ -1233,7 +1240,6 @@ pub(crate) fn stage_or_check_with_cleartext(
         &[]
     };
     contributions.extend(bluetooth_manifest);
-    contributions.extend(app_code_manifest);
     backup::stage(dir, &settings, &mut contributions)?;
     let mut manifest = exact_module_schema::android::assemble_with_legacy_permissions(
         &base,

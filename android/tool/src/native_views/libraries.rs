@@ -519,17 +519,29 @@ impl Libraries {
             .ok_or_else(|| self.refusals.join("\n"))
     }
 
+    pub(super) fn has_declarations(&self) -> bool {
+        !self.approvals.selected.is_empty()
+            || !self.refusals.is_empty()
+            || self.approvals.has_removals()
+    }
+
     pub(super) fn for_app(
         app: &Path,
         routes: &BTreeMap<String, String>,
         web: &[super::protocol::Filter],
         car_service: bool,
         wear_service: bool,
+        has_module: bool,
+        config: &serde_json::Value,
     ) -> Result<Self> {
         let mut libs = Self {
             car_service,
             wear_service,
-            natives: native::Natives::for_app(app)?,
+            natives: if has_module {
+                native::Natives::for_app(app)?
+            } else {
+                Default::default()
+            },
             ..Self::default()
         };
         if let Some(xml) = local::android_manifest(app)? {
@@ -552,7 +564,11 @@ impl Libraries {
                 ),
                 Err(error) => libs.refusals.push(error),
             }
+            if !has_module {
+                libs.approvals.select_app_entries()?;
+            }
         }
+        libs.approvals.app_settings(config)?;
         Ok(libs)
     }
 

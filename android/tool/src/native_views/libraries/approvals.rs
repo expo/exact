@@ -99,6 +99,61 @@ pub(super) fn playback_permission(item: &BundleContribution) -> bool {
 }
 
 impl Approvals {
+    pub(super) fn has_removals(&self) -> bool {
+        !self.removals.is_empty()
+    }
+
+    /// Without local modules the fragment declares app entries directly.
+    pub(super) fn select_app_entries(&mut self) -> Result<(), String> {
+        for (key, item) in &self.allowed {
+            let needs_class = match item {
+                AndroidComponent(c) => !matches!(c.element.as_str(), "permission" | "uses-library"),
+                AndroidApplication { attribute, .. } => attribute == "appComponentFactory",
+                _ => false,
+            };
+            if needs_class {
+                return Err(format!("{APP}: {key} needs a local module that supplies its class. For an app library, declare it in AndroidManifest.xml beside app.contract."));
+            }
+            self.selected.insert(item.clone());
+        }
+        Ok(())
+    }
+
+    pub(super) fn app_settings(&mut self, config: &serde_json::Value) -> Result<(), String> {
+        let android = &config["host"]["android"];
+        let selected = &mut self.selected;
+        for permission in config["android"]["permissions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if let Some(name) = permission.as_str() {
+                selected.insert(AndroidPermission { name: name.into() });
+            }
+        }
+        for feature in android["features"].as_array().into_iter().flatten() {
+            if let Some(name) = feature["name"].as_str() {
+                selected.insert(AndroidFeature {
+                    name: name.into(),
+                    required: feature["required"].as_bool().unwrap_or(false),
+                });
+            }
+        }
+        for query in android["queries"].as_array().into_iter().flatten() {
+            let action = query["action"].as_str();
+            let package = query["package"].as_str();
+            reject_if!(action.is_none() && package.is_none() =>
+                "Give each host.android.queries entry an action or package.");
+            if let Some(name) = action {
+                selected.insert(AndroidQueryAction { name: name.into() });
+            }
+            if let Some(name) = package {
+                selected.insert(AndroidQueryPackage { name: name.into() });
+            }
+        }
+        Ok(())
+    }
+
     /// The app's libraries have already been read. A matching package marker handles the
     /// remaining permission request, including when several archives each drop their own.
     pub(super) fn cover_permissions(&mut self, package: &Self) {

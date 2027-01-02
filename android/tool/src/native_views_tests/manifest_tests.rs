@@ -655,3 +655,45 @@ fn unused_app_code_keeps_explicit_android_declarations() {
     let xml = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
     assert!(xml.contains("android.hardware.nfc"), "{xml}");
 }
+
+#[test]
+fn android_settings_without_app_code() {
+    let (dir, plan, _) = compile_app(
+        r#"{"app":{"id":"dev.exact.manifest","name":"Manifest"}}"#,
+        "component App:\n  view:\n    text \"Ready\"\n",
+    );
+    let app = dir.path().join("app");
+    let out = dir.path().join("out");
+    let check = || crate::check_manifests(&plan, &app, 29);
+    let stage = || stage_android_native_views(&plan, &app, &out);
+    std::fs::create_dir(app.join("android")).unwrap();
+    let fragment = app.join("android/AndroidManifest.xml");
+    let write_fragment = |body: &str| {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">{body}</manifest>"#
+        );
+        std::fs::write(&fragment, xml).unwrap();
+    };
+    for (body, reason) in [
+        (r#"<application android:largeHeap="true"/>"#, "largeHeap"),
+        (
+            r#"<application><service android:name="dev.example.Job" android:exported="false"/></application>"#,
+            "local module",
+        ),
+    ] {
+        write_fragment(body);
+        let error = check().unwrap_err();
+        assert!(
+            error.contains("android/AndroidManifest.xml") && error.contains(reason),
+            "{error}"
+        );
+        assert_eq!(stage().unwrap_err(), error);
+    }
+    write_fragment(
+        r#"<application><meta-data android:name="dev.example.reader.MODE" android:value="scan"/></application>"#,
+    );
+    check().unwrap();
+    stage().unwrap();
+    let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert_eq!(xml.matches("dev.example.reader.MODE").count(), 1);
+}
