@@ -888,3 +888,93 @@ impl Presentations for Presenter {
     let reason = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{reason}");
 }
+
+#[test]
+fn the_stream_example_posts_to_the_named_room() {
+    use std::{io::Read, net::TcpListener, process::Command};
+
+    let guide = include_str!("../../../../AUTHORING.md");
+    let (_, example) = guide.split_once("### Send a stream from Rust\n").unwrap();
+    let block = |language| {
+        let (_, rest) = example.split_once(&format!("```{language}\n")).unwrap();
+        rest.split_once("```").unwrap().0
+    };
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap().to_string();
+    let app = App::new();
+    let schema = meter_schema(block("text"));
+    let api = crate::codegen::generate_rust_provider(&schema, Target::Android).unwrap();
+    app.file("api.rs", &api);
+    app.file(
+        "implementation.rs",
+        &block("rust").replace("127.0.0.1:7000", &address),
+    );
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust-runtime");
+    let main = r#"
+#![allow(dead_code)]
+#[path = r"RUNTIME/module.rs"] mod module;
+#[path = r"RUNTIME/stream.rs"] mod stream;
+mod api;
+mod implementation;
+use module::{Context, Fields, Json, Service};
+use std::sync::Arc;
+
+impl stream::Output for stream::Line {
+    fn send(&self, value: Json) -> bool { self.send(value).is_some() }
+    fn closed(&self) -> bool { self.closed() }
+    fn on_close(&self, hook: stream::Hook) { self.on_close(hook) }
+}
+
+fn main() {
+    let stop = Default::default();
+    let mut provider = implementation::Provider::default();
+    let mut context = Context::new("".as_ref(), &stop);
+    let room = |name: &str| Fields::from([("room".into(), Json::String(name.into()))]);
+    let [red, blue] = ["red", "blue"].map(|name| {
+        let line = Arc::new(stream::Line::new(32, true));
+        context.output = Some(line.clone());
+        provider.invoke(&context, "messages", &room(name)).unwrap();
+        line
+    });
+    context.output = None;
+    let mut post = |name: &str, text: &str| {
+        let mut fields = room(name);
+        fields.insert("text".into(), Json::String(text.into()));
+        provider.invoke(&context, "post", &fields)
+    };
+    post("red", "one").unwrap();
+    post("blue", "two").unwrap();
+    blue.close();
+    post("red", "three").unwrap();
+    assert!(post("blue", "closed").is_err());
+    assert!(post("red", "one\ntwo").is_err());
+    red.close();
+    context.output = Some(Arc::new(stream::Line::new(32, true)));
+    assert!(provider.invoke(&context, "messages", &room("bad\rname")).is_err());
+}
+"#;
+    app.file(
+        "main.rs",
+        &main.replace("RUNTIME", runtime.to_str().unwrap()),
+    );
+    let built = Command::new("rustc")
+        .current_dir(&app.0)
+        .args(["--edition=2021", "--cfg", "exact_streams", "main.rs"])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let status = Command::new(app.0.join("main")).status().unwrap();
+    server.set_nonblocking(true).unwrap();
+    let received = [(); 2].map(|_| {
+        let (mut peer, _) = server.accept().unwrap();
+        let mut received = String::new();
+        peer.read_to_string(&mut received).unwrap();
+        received
+    });
+    assert_eq!(received, ["join red\none\nthree\n", "join blue\ntwo\n"]);
+    assert!(status.success());
+}

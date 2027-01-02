@@ -4610,7 +4610,7 @@ messages arrive faster than the page takes them:
 type Message = { number: number, text: string }
 module:
   stream messages(room: string): Message lossless(32)
-  async post(text: string) -> unit
+  async post(room: string, text: string) -> unit
 ```
 
 | Policy | When the page has not taken the values before |
@@ -4627,14 +4627,17 @@ reason, call `sender.fail(reason)`.
 
 In `modules/room/rust/lib.rs`, the function of a stream takes a `Sender`. Return
 soon, because the module’s other calls wait for it, and send the values from a
-thread. This provider reads lines from a server on your computer. An Android
-device reaches it after `adb reverse tcp:7000 tcp:7000`.
+thread. This example opens one socket per subscription to a local server.
+The first line joins a room. Every later line is a post to that room.
+Use a room name unique across workspaces and check access on the server.
+An Android device reaches it after `adb reverse tcp:7000 tcp:7000`.
 
 ```rust
 use super::api::{Context, Message, MessagesArgs, Operations, PostArgs, Sender};
 use std::{
     io::{BufRead, BufReader, Write},
     net::{Shutdown, TcpStream},
+    sync::{Arc, Weak},
     thread,
 };
 
@@ -4642,7 +4645,7 @@ const SERVER: &str = "127.0.0.1:7000";
 
 #[derive(Default)]
 pub struct Provider {
-    connection: Option<TcpStream>,
+    rooms: Vec<(String, Weak<TcpStream>)>,
 }
 
 impl Operations for Provider {
@@ -4652,16 +4655,20 @@ impl Operations for Provider {
         args: MessagesArgs,
         sender: Sender<Message>,
     ) -> Result<(), String> {
+        if args.room.is_empty() || args.room.contains(['\r', '\n']) {
+            return Err("give the room a single-line name".into());
+        }
         let connect = || {
             let mut connection = TcpStream::connect(SERVER)?;
             writeln!(connection, "join {}", args.room)?;
-            Ok((connection.try_clone()?, connection.try_clone()?, connection))
+            Ok((Arc::new(connection.try_clone()?), connection))
         };
-        let (writing, closing, reading) = connect().map_err(|e: std::io::Error| e.to_string())?;
-        self.connection = Some(writing);
-        // The thread waits for the socket, so closing the page has to end that wait.
+        let (socket, reading) = connect().map_err(|e: std::io::Error| e.to_string())?;
+        self.rooms.retain(|(_, writer)| writer.strong_count() > 0);
+        self.rooms.push((args.room, Arc::downgrade(&socket)));
+        // The close hook owns the writer. Closing the page also wakes the reader.
         sender.on_close(move || {
-            let _ = closing.shutdown(Shutdown::Both);
+            let _ = socket.shutdown(Shutdown::Both);
         });
         thread::spawn(move || {
             for (index, line) in BufReader::new(reading).lines().enumerate() {
@@ -4676,8 +4683,14 @@ impl Operations for Provider {
     }
 
     fn post(&mut self, _: &Context, args: PostArgs) -> Result<(), String> {
-        let connection = self.connection.as_mut().ok_or("no room is open")?;
-        writeln!(connection, "{}", args.text).map_err(|e| e.to_string())
+        if args.text.contains(['\r', '\n']) {
+            return Err("send one line per post".into());
+        }
+        let socket = self.rooms.iter()
+            .filter(|(room, _)| *room == args.room)
+            .find_map(|(_, writer)| writer.upgrade())
+            .ok_or("that room is not open")?;
+        writeln!(&*socket, "{}", args.text).map_err(|e| e.to_string())
     }
 }
 ```
@@ -4691,7 +4704,7 @@ use messages, post, Message from "local/room"
 component App:
   resource message = messages(room="birds") as shape Message
   action greet:
-    post(text="hello")
+    post(room="birds", text="hello")
   view:
     column:
       if current(message):
