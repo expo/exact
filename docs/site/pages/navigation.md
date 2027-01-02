@@ -99,7 +99,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux. For Win
 
 ## Give a full-screen stack a height
 
-Screens with `position="absolute" inset=0` add nothing to the height of `main`. Without a height of its own, `main` can be zero points tall, and so can a list inside it. Give `main` `height="100%"` so the list has space to fill. `navigationKey` selects a screen without sizing it. `min-height=0` lets the list shrink.
+Screens with `position="absolute" inset=0` add nothing to the height of `main`. If nothing else gives `main` a height, it is zero points tall, and so is a list with `flex=1` in one of its screens. On iOS the window is then blank, without even the title. `exact check` does not report this. Give `main` `height="100%"` so that the list fills the window below the header and scrolls.
 
 ```contract
 routes nav:
@@ -112,13 +112,13 @@ component App:
         column navigationKey=`${e.id}` position="absolute" inset=0:
           header requires="navigation-bar":
             text "Library" role="heading"
-          list testId="books" listStyle="inset-grouped" flex=1 min-height=0:
+          list testId="books" listStyle="inset-grouped" flex=1:
             section:
               row:
                 text "The Secret Garden"
 ```
 
-If the screens stay in the normal flow, they can size the stack themselves. For an embedded stack, size it to the space its host gives it.
+Without `position="absolute"`, a screen is as tall as its content and gives `main` that height. A list in it is then as tall as all its rows and does not scroll by itself. When the stack shares the window with other content, such as a tab bar, give the box around the screens the space that is left, as the `column` around the `outlet` in [A mail app](#a-mail-app) does.
 
 Save the example as `app.contract` and this test as `app.test.contract`, then run `exact test --target ios app.test.contract`.
 
@@ -128,7 +128,7 @@ test "the list has a positive height":
   expect layout "books" height >= 1
 ```
 
-To see the test fail, remove only `height="100%"` from `main` and run it again. The list measures zero points tall. The test checks layout without a device, not whether the title appears in the iOS navigation bar.
+To see the test fail, remove `height="100%"` from `main` and run it again. The list measures zero points tall. The test computes the layout without a device, so it does not show whether the title appears in the iOS navigation bar.
 
 ## What a header becomes
 
