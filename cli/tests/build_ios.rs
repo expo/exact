@@ -1359,6 +1359,12 @@ export function keep(): string { return "" }"#,
             && !error.contains("does not keep"),
         "{error}"
     );
+    let dev = mobile(dir, "dev ios --once", false);
+    assert_eq!(
+        dev["findings"][0]["message"],
+        contract::Manifest::WATCH_SECRETS_UNAVAILABLE,
+        "{dev}"
+    );
 }
 
 #[test]
