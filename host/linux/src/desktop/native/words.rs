@@ -48,6 +48,16 @@ impl Word {
         })
     }
 
+    /// Whether the keys reach it. `aria-hidden` leaves it to the pointer.
+    fn stops(&self) -> bool {
+        roles::pressed_role(self.role).is_some() && !self.hidden
+    }
+
+    /// Whether it can take the focus.
+    pub fn takes_focus(&self) -> bool {
+        self.enabled && self.stops()
+    }
+
     /// Whether `widget` can stay the widget of this word.
     pub fn fits(&self, widget: &Widget, target: Target) -> bool {
         let shown = widget.downcast_ref::<Shown>().map(|w| w.imp().kind.get());
@@ -67,9 +77,13 @@ impl Word {
         let keys = role.map(|_| Keys::of(self.role));
         pressed::listen(&widget, target, self.mouse, keys, input);
         if role.is_some() {
-            widget.set_focusable(true);
             pressed::take_focus_on_click(&widget);
         }
+        let shown = widget.downgrade();
+        keep_unread(&widget, move || {
+            let shown = shown.upgrade().and_downcast::<Shown>();
+            shown.is_some_and(|shown| shown.imp().unread.get())
+        });
         name_node(&widget, target);
         widget
     }
@@ -80,10 +94,12 @@ impl Word {
         };
         let data = shown.imp();
         widget.set_sensitive(self.enabled);
+        widget.set_focusable(self.stops());
         widget.set_can_target(!self.passes);
         widget.set_focus_on_click(!self.keeps_focus);
         let spoken = widget.upcast_ref();
         content::set_name(spoken, &self.name);
+        data.unread.set(self.hidden);
         content::set_flags(spoken, self.hidden, self.state & state::BUSY != 0);
         let opens = self.state & (state::EXPANDED | state::COLLAPSED) != 0;
         if opens {
@@ -110,6 +126,8 @@ struct ShownData {
     press: Press,
     kind: Cell<Option<(Role, bool)>>,
     opens: Cell<bool>,
+    /// A screen reader skips it.
+    unread: Cell<bool>,
     pressed: Cell<bool>,
     /// The boxes of the word, from the corner of the widget.
     places: RefCell<Vec<Rect>>,

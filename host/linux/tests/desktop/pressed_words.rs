@@ -107,7 +107,7 @@ fn a_screen_reader_finds_and_presses_a_word() {
 #[cfg(feature = "context-menus")]
 mod hand {
     use super::*;
-    use layers::tests::{in_window, Hand};
+    use layers::tests::{in_window, labelled, Hand};
 
     /// The word that a screen reader calls `name`.
     async fn find(hand: &Hand, name: &str) -> Widget {
@@ -194,6 +194,90 @@ mod hand {
             hand.focused("Aim").await;
             hand.key("Return").await;
             focused(&hand, "the long house rules").await;
+            hand.0.close();
+        });
+    }
+
+    /// As with a box that has a press, `aria-hidden` leaves a word to the pointer.
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn tab_passes_over_a_word_that_screen_readers_skip() {
+        const APP: &str = r#"component App:
+  state log = "Log"
+  state hidden = true
+  action run(name: string):
+    log = `${log} ${name}`
+  action turn:
+    hidden = !hidden
+  view:
+    column width=300 gap=8:
+      button "Turn" press=turn
+      text:
+        text "Read or "
+        text "skip" role="button" aria-hidden=hidden press=run("skip")
+        text " or "
+        text "ask" role="button" press=run("ask")
+      text log
+"#;
+        let name =
+            "worker::tests::pressed_words::hand::tab_passes_over_a_word_that_screen_readers_skip";
+        in_window(name, contract::compile(APP).unwrap(), async {
+            let hand = Hand::opened("Turn").await;
+            let skip = find(&hand, "skip").await;
+            hand.drawn().await;
+            assert!(motion::hidden_from_assistive_technology(&skip));
+            click(&hand, &skip, (skip.width() / 2, skip.height() / 2)).await;
+            hand.shows("Log skip").await;
+            hand.click("1", "Turn").await;
+            hand.eventually(|_| skip.is_focusable()).await;
+            hand.key("Tab").await;
+            focused(&hand, "skip").await;
+            hand.click("1", "Turn").await;
+            hand.eventually(|_| !skip.is_focusable()).await;
+            hand.key("Tab").await;
+            focused(&hand, "ask").await;
+            hand.key("shift+Tab").await;
+            hand.focused("Turn").await;
+            // GTK takes the state away when it shows a window again.
+            hand.0.set_visible(false);
+            hand.0.set_visible(true);
+            hand.eventually(|_| skip.is_mapped()).await;
+            hand.drawn().await;
+            assert!(motion::hidden_from_assistive_technology(&skip));
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_focus_on_a_word_passes_no_neighbour_of_what_has_gone() {
+        const APP: &str = r#"component App:
+  state tools: string[4] = ["Bold", "Italic", "Code"]
+  action remove(tool: string):
+    tools = tools.filter(t => t != tool)
+    focus("rules")
+  view:
+    column width=300:
+      row role="toolbar" aria-label="Format":
+        for tool in tools key=tool:
+          button tool press=remove(tool)
+      text:
+        text "Read the "
+        text "rules" id="rules" role="link" press=remove("")
+"#;
+        let name = "worker::tests::pressed_words::hand::a_focus_on_a_word_passes_no_neighbour_of_what_has_gone";
+        in_window(name, contract::compile(APP).unwrap(), async {
+            let hand = Hand::opened("Italic").await;
+            let passed = Rc::new(Cell::new(false));
+            for tool in ["Bold", "Code"] {
+                let label = labelled(hand.0.upcast_ref(), tool).unwrap();
+                let passed = passed.clone();
+                let button = label.parent().unwrap();
+                button.connect_has_focus_notify(move |_| passed.set(true));
+            }
+            hand.click("1", "Italic").await;
+            focused(&hand, "rules").await;
+            assert!(!passed.get(), "the focus went by way of a neighbour");
             hand.0.close();
         });
     }

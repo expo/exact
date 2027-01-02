@@ -31,7 +31,8 @@ pub(in crate::desktop) fn bind(
                 c.filter(|c| c.modal == _modal && c.enabled && !c.hidden)?;
             }
             let word = || controls.iter().find_map(|c| inline::word(c, node));
-            Some((c.map(|c| c.target).or_else(word)?, action))
+            let target = c.map(|c| c.target);
+            Some((target.or_else(|| Some(word()?.0))?, action))
         })
         .collect()
 }

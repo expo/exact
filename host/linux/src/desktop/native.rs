@@ -609,11 +609,9 @@ use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
 pub(super) use fields::named;
-#[cfg(feature = "commands")]
-pub(super) use fields::target;
 #[cfg(feature = "context-menus")]
 pub(super) use fields::{around, name_around, node};
-pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
+pub(super) use fields::{editor, focused_node, keep_language, name_node, target, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use hollow::{concealed, hollow, hollowed, hollows, take_name};
 pub(super) use pressable::{marker, plain_caption, solid};

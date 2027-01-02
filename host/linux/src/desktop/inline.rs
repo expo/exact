@@ -79,10 +79,9 @@ pub(super) fn parts(c: &Control) -> Option<&Parts> {
 }
 
 /// The word of a text that is this node.
-pub(super) fn word(c: &Control, node: u32) -> Option<Target> {
-    let mut spans = parts(c)?.spans.iter();
-    let span = spans.find(|s| s.target.node == node && s.word.is_some())?;
-    Some(span.target)
+pub(super) fn word(c: &Control, node: u32) -> Option<(Target, &native::Word)> {
+    let span = parts(c)?.spans.iter().find(|s| s.target.node == node)?;
+    Some((span.target, span.word.as_deref()?))
 }
 
 #[derive(Clone, PartialEq)]
