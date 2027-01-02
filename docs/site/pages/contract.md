@@ -730,7 +730,7 @@ component App:
 
 `list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. In a [`scroll document`](navigation.md#going-back) the window is the limit: write `display="block" max-height="none"`, and the list keeps the rows near the window. Give it one direct `for` (`lower-collection-template`). Include a header or a loading row in the collection. Before a row is drawn, the list takes its height from the numeric `height`, `min-height` and `max-height` of the element under the `for`. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. A list that reads a declared collection always needs it written.
 
-On the web, iOS, macOS, Android, Linux and Windows, a vertical list with `height` and `listStyle="none"` can also hold one empty `view` before the loop, one after it, or both. On hosts that [send intersection events](interactions.md), `view height=1 intersect=edgeSeen` calls `edgeSeen` when the mark enters or leaves the viewport. Give the view a positive numeric height. It also accepts `testId` and `background-color`. On native hosts use literal values for both attributes. Keep the view outside any `if`. Leave `class`, `display`, `role`, snapping, selection, refresh and reordering off the list.
+On the web, iOS, macOS, Android, Linux and Windows, a vertical list with `height` and `listStyle="none"` can also hold one empty `view` before the loop, one after it, or both. On hosts that [send intersection events](interactions.md), `view height=1 intersect=edgeSeen` calls `edgeSeen` when the mark enters or leaves the viewport. Give the view a positive numeric height. It also accepts `testId` and `background-color`. On native hosts use literal values for both attributes. Keep the view outside any `if`. Leave `class`, `direction`, `display`, `keep-mounted`, `role`, snapping, selection, refresh and reordering off the list.
 
 These views scroll with the rows and count toward the content height. Only rows get item numbers and keys. A jump to the first row passes the leading view. The ends for `reachstart`, `reachend`, `scroll-start="end"` and `scrollFollowEnd` include both views. On the terminal, leave the views out and use `reachstart` or `reachend` on the list to load rows.
 
@@ -1044,7 +1044,7 @@ Defaults can read only file-level names, just like prop defaults. The compiler c
 
 ### Keep one feature in a store
 
-A `store` declares the state, derived values, resources, mutations and actions of one feature in one place. A component that owns one writes `store basket = Basket("Ada")`. Provide and inject it whole, by its name, and read its members with a dot. The type of each comes from the store.
+A `store` declares the state, derived values, resources, mutations, actions and tasks of one feature in one place. A component that owns one writes `store basket = Basket("Ada")`. Provide and inject it whole, by its name, and read its members with a dot. The type of each comes from the store.
 
 Only the store's own actions change it. Write an action for each change, such as `write` here, and call it from a component. A field takes `value=basket.note` and `input=basket.write`, because `bind=basket.note` is refused, as is an assignment or a `send` outside the store.
 
@@ -1137,7 +1137,55 @@ component Editor:
       button "Save" press=desk.save disabled=pending(desk.saved)
 ```
 
-Only the root and the screen of a route can own a store. A store can stand in a file of its own, which `use NoteDesk from "./note.contract"` names. Its `source` declarations stay in the app's root file. The [reference](contract-grammar.md#store) lists what a store cannot hold. In a [test](testing.md), `expect state basket.note == "no salt"` reads a member of a store in the root.
+Any other component can own a store too. The store lasts as long as that component, so a row of a list keeps its own under its key when the list changes order, and the store ends with the row. A `task` in a store ends at the same time. A store can own another store for its own use, or take one from a component above its owner with `inject:`. Here each row has a timer, and every timer adds to the total in the root:
+
+```contract
+store Kitchen:
+  state minutes = 0
+  state draft = "" persist
+  action add:
+    minutes = minutes + 1
+  action write(value: string):
+    draft = value
+
+store Timer(start: number):
+  inject:
+    kitchen: Kitchen
+  state left = start
+  derive done = left == 0
+  action tick:
+    left = left - 1
+    kitchen.add()
+  task clock when !done:
+    every(60000, tick)
+
+component App:
+  state dishes = ["Soup", "Rice"]
+  store kitchen = Kitchen()
+  provide:
+    kitchen
+  action swap:
+    dishes = ["Rice", "Soup"]
+  view:
+    column:
+      text `${kitchen.minutes} minutes in all`
+      input value=kitchen.draft input=kitchen.write aria-label="Note"
+      button "Rice first" press=swap
+      for dish in dishes key=dish:
+        Dish(name=dish)
+
+component Dish(name: string):
+  store timer = Timer(10)
+  view:
+    text (timer.done ? `${name} is ready` : `${name}: ${timer.left} minutes`)
+```
+
+- Each member follows the rules for its kind in the component that owns the store. A `persist` or `restore` state needs a store in the root, and a row with a task cannot also have a request. The message then names the member and the `store` line.
+- A state takes its first value from the arguments once. When an argument changes while the owner stays, the state stays as it is, and derived values and requests read the new argument. To start the store again for another record, give its owner a key, as in `Editor(id=selected) key=selected`.
+- A mutation of any component can name the store's resource in `refreshes desk.note`.
+- Only the store that owns another store reads it. To show one of its values, write a `derive` in the outer store.
+
+A store can stand in a file of its own, which `use NoteDesk from "./note.contract"` names. Its `source` declarations stay in the app's root file. The [reference](contract-grammar.md#store) lists what a store cannot hold. In a [test](testing.md), `expect state basket.note == "no salt"` reads a member of a store in the root.
 
 ### Slots
 
@@ -2981,7 +3029,7 @@ The iOS and macOS builds [declare the languages of the tables](../../@main/contr
 
 Call `setLocale("de")` in an action to choose German. A native app keeps the choice [where it keeps persisted state](data.md#save-a-small-value) and draws its first frame in German at the next launch. On Linux and Windows, `exact check` asks for an `app.id` first. Where the app cannot save persisted state, such as on iOS and macOS without an `app.id`, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of the app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. On iOS, macOS, Android and a GNOME desktop, a 12- or 24-hour choice that `exactTime().formatLocale` names still applies after you switch languages. Text saved in a state initializer keeps its original language.
 
-If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
+If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`). If the tables have texts in two languages or more, it warns about words written in the view itself (`lower-text-untranslated`). Give an element whose words are the same in every language, such as a name, the `lang` they are in.
 
 A standalone web app with one script and several languages loads the selected language from `exact-texts/<locale>.json` before drawing if its base keys and messages total at least 4,096 bytes. Smaller base tables stay in the script. In `exact dev web` and on [pages rendered with answers](../../@main/web/REFERENCE.md#request-rendering), even a small base table has its own file. The selected file includes the base text for any missing key. The page keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
