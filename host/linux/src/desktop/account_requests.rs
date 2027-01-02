@@ -1,30 +1,65 @@
-//! The declared requests of an account's window, apart from pictures and streams
+//! The declared requests of an account's windows, apart from pictures and streams
 //! (LLP 1231.000 D24).
 use super::*;
 use exact_auth_door::DoorWork;
 use exact_core_engine::{Capability, CoreEngine, HttpOwner};
 use std::collections::VecDeque;
+use std::thread::JoinHandle;
 
 /// How many reads are on the wire at once. Writes go one at a time, in the order of the app.
+/// All windows of a login count together.
 const READS: usize = 4;
 
 /// The write whose turn it is. The turn lasts from its first attempt to leave until the app has
 /// its answer, through a 401, the renewal and the retry.
 struct Turn {
+    window: u64,
     write: Capability,
     out: bool,
 }
 
+/// A request that waits, and the window that hears the answer.
+struct Waiting {
+    work: DoorWork,
+    hears: Hears,
+}
+
+/// Where a window hears what a thread has done for it.
+pub(super) struct Hears {
+    pub(super) send: Sender<Answer>,
+    pub(super) input: Sender<Action>,
+}
+
+impl Hears {
+    fn wake(&self) {
+        let _ = self.input.send(Action::Wake);
+    }
+
+    /// Run `work` on a thread, tell the window its answer, and then call `after`.
+    pub(super) fn task(
+        self,
+        work: impl FnOnce() -> Answer + Send + 'static,
+        after: impl FnOnce() + Send + 'static,
+    ) -> JoinHandle<()> {
+        std::thread::spawn(move || {
+            if self.send.send(work()).is_ok() {
+                self.wake();
+            }
+            after();
+        })
+    }
+}
+
 /// What one login has on the wire, and what waits for its turn with its token still sealed.
-/// Work that waits when the person signs out is never sent.
+/// Work that waits when the person signs out or its window closes is never sent.
 #[derive(Default)]
 pub(super) struct Lanes {
     generation: u64,
     reads: usize,
     turn: Option<Turn>,
-    waiting: VecDeque<DoorWork>,
-    /// The writes that have left, also those of an earlier login.
-    writes: Vec<std::thread::JoinHandle<()>>,
+    waiting: VecDeque<Waiting>,
+    /// The writes that have left and their windows, also those of an earlier login.
+    writes: Vec<(u64, JoinHandle<()>)>,
     /// Hears when a closing window begins to wait for `writes`.
     #[cfg(test)]
     pub(super) finishes: Option<Sender<()>>,
@@ -42,27 +77,49 @@ impl Lanes {
         }
     }
 
+    /// The writes of `window` that have left, which end although it has closed.
+    #[cfg(feature = "collection-windows")]
+    pub(super) fn take_writes(&mut self, window: u64) -> Vec<JoinHandle<()>> {
+        let writes = std::mem::take(&mut self.writes).into_iter();
+        let (own, others): (Vec<_>, _) = writes.partition(|(of, _)| *of == window);
+        self.writes = others;
+        own.into_iter().map(|(_, write)| write).collect()
+    }
+
+    /// Whether a request waits that the next window to run can send.
+    #[cfg(feature = "collection-windows")]
+    pub(super) fn waits(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
     /// Let each write that has left end before the app does.
     pub(super) fn finish(self) {
         #[cfg(test)]
         self.finishes.iter().for_each(|test| test.send(()).unwrap());
-        for write in self.writes {
+        for (_, write) in self.writes {
             let _ = write.join();
         }
     }
 
-    pub(super) fn push(&mut self, work: DoorWork) {
+    pub(super) fn push(&mut self, work: DoorWork, hears: Hears) {
         // The login can have changed since the door handed this out.
         if work.capability().generation() == self.generation {
-            self.waiting.push_back(work);
+            self.waiting.push_back(Waiting { work, hears });
         }
     }
 
-    /// Whether `write` may leave: it has the turn, or the app has the answer to the one that had.
-    fn may_write(&self, engine: &CoreEngine, write: &Capability) -> bool {
+    /// Whether `write` of `window` may leave: it has the turn, or the app has the answer to the one
+    /// that had. `engine` finds the engine of a window that is open.
+    fn may_write<'e>(
+        &self,
+        engine: impl FnOnce(u64) -> Option<&'e CoreEngine>,
+        window: u64,
+        write: &Capability,
+    ) -> bool {
         self.turn.as_ref().is_none_or(|turn| {
-            let same = turn.write.ticket() == write.ticket();
-            !turn.out && (same || engine.http_owner(&turn.write).is_none())
+            let same = turn.window == window && turn.write.ticket() == write.ticket();
+            let owner = || engine(turn.window)?.http_owner(&turn.write);
+            !turn.out && (same || owner().is_none())
         })
     }
 
@@ -136,38 +193,49 @@ pub(super) fn may_sign(work: &DoorWork, issuer: &str) -> Option<&'static str> {
         .then_some("auth.secret goes only to the declared issuer")
 }
 
-impl<B: LeasedBackend + 'static> Session<'_, B> {
-    /// Hand over what has room. True means the door has more to hand out.
-    pub(super) fn send_waiting(&mut self) -> bool {
-        let mut again = false;
+impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Session<'a, B, S> {
+    pub(super) fn hears(&self) -> Hears {
+        Hears {
+            send: self.send.clone(),
+            input: self.input.clone(),
+        }
+    }
+
+    /// Send what has room, also for the other windows.
+    pub(super) fn send_waiting(&mut self) {
+        let mut lanes = std::mem::take(self.door.lanes());
         let mut kept = VecDeque::new();
-        while let Some(work) = self.lanes.waiting.pop_front() {
-            let engine = self.door.engine_ref().map(|engine| engine.engine());
+        while let Some(Waiting { work, hears }) = lanes.waiting.pop_front() {
+            let window = work.capability().window();
+            let find = |id| self.door.engine_of(id).map(|engine| engine.engine());
+            let engine = find(window);
             let (Some(engine), Some(capability)) = (engine, work.engine_capability()) else {
                 continue;
             };
-            // The app has cancelled it, or its page has ended.
+            // The app has cancelled it, or its page or its window has ended.
             let Some(owner) = engine.http_owner(capability) else {
                 continue;
             };
             let wrote = matches!(owner, HttpOwner::Mutation(_));
             let room = match wrote {
-                true => self.lanes.may_write(engine, capability),
-                false => self.lanes.reads < READS,
+                true => lanes.may_write(find, window, capability),
+                false => lanes.reads < READS,
             };
             if !room {
-                kept.push_back(work);
+                kept.push_back(Waiting { work, hears });
                 continue;
             }
             let limit = engine.request_limit(capability);
-            let write = wrote.then(|| capability.clone());
+            let turn = wrote.then(|| Turn {
+                window,
+                write: capability.clone(),
+                out: false,
+            });
             if let Some(why) = refusal(&work, &self.issuer) {
                 // A busy store keeps the refusal from the app for now.
-                if let Some(write) = write {
-                    self.lanes.turn = Some(Turn { write, out: false });
-                }
+                lanes.turn = turn.or(lanes.turn);
                 self.door.deliver(work.capability(), reads::refused(why));
-                again = true;
+                hears.wake();
                 continue;
             }
             let sent = self.door.dispatch(&work, |out| {
@@ -185,30 +253,34 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             });
             // The door hands out again what the store or a renewal holds up.
             use exact_engine_api::Verdict::{Delayed, Queued};
-            if let (Some(write), Ok(_) | Err(Delayed | Queued)) = (write, &sent) {
+            if let (Some(turn), Ok(_) | Err(Delayed | Queued)) = (turn, &sent) {
                 let out = sent.is_ok();
-                self.lanes.turn = Some(Turn { write, out });
+                lanes.turn = Some(Turn { out, ..turn });
             }
             match sent {
+                // A busy store already has its own retry deadline.
                 Err(Delayed) => {}
-                Err(_) => again = true,
+                // This can start a refresh or deliver a refusal.
+                Err(_) => hears.wake(),
                 Ok(outbound) => {
-                    self.lanes.reads += usize::from(!wrote);
+                    lanes.reads += usize::from(!wrote);
                     // A write makes one attempt on a connection of its own.
                     let agent = match wrote {
                         true => reads::agent(),
                         false => self.agent.clone(),
                     };
-                    let task = self.task(move || {
+                    let after = self.door.when_landed(work.capability(), wrote);
+                    let run = move || {
                         let reply = outbound.send(&agent).unwrap_or_else(reads::failure);
                         Answer::Reply(work.capability().clone(), wrote, reply)
-                    });
-                    self.lanes.writes.retain(|write| !write.is_finished());
-                    self.lanes.writes.extend(wrote.then_some(task));
+                    };
+                    let task = hears.task(run, after);
+                    lanes.writes.retain(|(_, write)| !write.is_finished());
+                    lanes.writes.extend(wrote.then_some((window, task)));
                 }
             }
         }
-        self.lanes.waiting = kept;
-        again
+        lanes.waiting = kept;
+        *self.door.lanes() = lanes;
     }
 }

@@ -31,6 +31,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 mod close;
+mod fields;
 #[cfg(feature = "commands")]
 pub(super) mod links;
 mod local;
@@ -41,7 +42,7 @@ mod scrolls;
 pub(super) mod several;
 pub(super) mod startup;
 #[cfg(feature = "collection-windows")]
-use close::closed;
+pub(super) use close::closed;
 pub(super) use close::drain;
 pub(super) use local::open_collecting;
 use local::Local;
@@ -221,7 +222,7 @@ pub(super) fn admitted((app, plan): Opened, provider: api::Provider) -> Result<O
     Ok((app, plan))
 }
 
-const LIMIT: Duration = Duration::from_secs(10);
+pub(super) const LIMIT: Duration = Duration::from_secs(10);
 
 pub(super) fn draw() -> [u8; 16] {
     let mut bytes = [0; 16];
@@ -307,6 +308,14 @@ fn serve<const MOTION: bool, D: Store>(
         script::CollectionCalls<exact_engine_origin::Capability>,
     >,
 ) -> Result<(), String> {
+    // A sign-out in another window can retire this one before its page opens.
+    #[cfg(feature = "collection-windows")]
+    let ticket = windows::Ticket::for_port(channels.port.as_ref());
+    #[cfg(feature = "collection-windows")]
+    let Some(turn) = ticket.enter()?
+    else {
+        return end(session, channels.input.clone(), &channels.events);
+    };
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
     let timed = startup::Startup::new(&channels, size).open(&mut session.engine.0, &wall)?;
@@ -320,6 +329,8 @@ fn serve<const MOTION: bool, D: Store>(
         view: Display::showing(!catalogue.is_empty() || !images.empty()),
     };
     host.settle()?;
+    #[cfg(feature = "collection-windows")]
+    drop(turn);
     // A sibling can send this window to another page before it shows one.
     #[cfg(feature = "collection-windows")]
     let mut asked = None;
@@ -339,10 +350,15 @@ fn serve<const MOTION: bool, D: Store>(
             asked = Some(action);
             continue;
         }
+        #[cfg(feature = "collection-windows")]
+        let Some(_turn) = ticket.enter()?
+        else {
+            return host.finish(&channels.events, &ticket);
+        };
         host.input(action)?;
     }
     #[cfg(feature = "collection-windows")]
-    if let Some(action) = asked {
+    if let (Some(action), Some(_turn)) = (asked, ticket.enter()?) {
         // That page goes before what the window had.
         if let Some(record) = &mut channels.record {
             record.take();
@@ -451,6 +467,12 @@ impl<D: Store> Backend for Device<D> {
 
     fn surface(&self) -> Surface<'_> {
         self.view.surface(&self.session.engine.0, self.size)
+    }
+
+    #[cfg(feature = "collection-windows")]
+    fn revoke(&mut self) -> Result<(), String> {
+        self.view.revoke(&mut self.session.engine.0)?;
+        self.settle()
     }
 
     #[cfg(feature = "collection-windows")]
@@ -611,12 +633,20 @@ impl<D: Store> Backend for Device<D> {
     ) -> Result<(), String> {
         #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         drop(self.calls);
-        let notify = self.input;
-        let closing = self.session.begin_close(move || {
-            let _ = notify.send(Action::Wake);
-        });
-        drain(closing, events)
+        end(self.session, self.input, events)
     }
+}
+
+/// Close `session`, whose writer wakes `input`.
+fn end<D: Store>(
+    session: Started<Local, D>,
+    input: Sender<Action>,
+    events: &Receiver<Action>,
+) -> Result<(), String> {
+    let closing = session.begin_close(move || {
+        let _ = input.send(Action::Wake);
+    });
+    drain(closing, events)
 }
 
 impl<D: Store> Device<D> {
@@ -790,6 +820,7 @@ impl Display {
             self.obey(engine.engine(), commands);
         }
     }
+
     /// Read the status items of the applied revision.
     #[cfg(feature = "tray")]
     fn place(&mut self, engine: &exact_core_engine::CoreEngine) {
@@ -1059,108 +1090,6 @@ impl Display {
         edit.changed
             .take()
             .filter(|s| Some(s) != edit.initial.as_ref())
-    }
-
-    #[cfg(feature = "commands")]
-    fn dialog(
-        &self,
-        engine: &mut Collecting,
-        button: Option<(Target, &str)>,
-        name: &str,
-        release: Option<exact_engine_api::MouseRelease>,
-    ) -> Result<(), String> {
-        let Some(dialog) = self.companion.dialog(name) else {
-            return Ok(());
-        };
-        let generation = self
-            .scene
-            .item(dialog)
-            .ok_or("Missing dialog")?
-            .node
-            .generation;
-        let (node, stamp) = button
-            .map(|(t, _)| (t.node, t.generation))
-            .unwrap_or((dialog, generation));
-        let input = exact_engine_api::DialogInput {
-            release,
-            dialog,
-            generation,
-            name: name.into(),
-            command: button.map(|(_, action)| action.into()),
-            top: self.companion.open_modals.last().cloned(),
-        };
-        let target = Target {
-            visit: 0,
-            node,
-            generation: stamp,
-        };
-        self.shown_field(engine, target, FieldAction::Dialog(Box::new(input)))
-    }
-
-    fn field(
-        &self,
-        engine: &mut Collecting,
-        target: Target,
-        action: FieldAction,
-    ) -> Result<(), String> {
-        if !engine.engine().terminal_handles_field(target.node, &action) {
-            return Ok(());
-        }
-        self.shown_field(engine, target, action)
-    }
-
-    fn shown_field(
-        &self,
-        engine: &mut Collecting,
-        target: Target,
-        action: FieldAction,
-    ) -> Result<(), String> {
-        self.shown(
-            engine,
-            target.generation,
-            Event::Field {
-                node: target.node,
-                action,
-            },
-        )
-    }
-
-    fn shown(&self, engine: &mut Collecting, generation: u32, event: Event) -> Result<(), String> {
-        let identity = self.identity.ok_or("Missing collection presentation")?;
-        match engine.post_shown(identity, self.scene.header.revision, generation, event) {
-            Verdict::Queued => Ok(()),
-            why => Err(format!("Collection field action refused: {why:?}")),
-        }
-    }
-
-    #[cfg(feature = "commands")]
-    pub(super) fn pick_files(
-        &mut self,
-        engine: &mut Collecting,
-        target: Target,
-        wire: Option<&str>,
-    ) -> Result<bool, String> {
-        if !engine.engine().posted_is_empty() {
-            return Ok(false);
-        }
-        let before = engine.next_turn_index();
-        self.shown_field(engine, target, FieldAction::Files(wire.map(str::to_owned)))?;
-        // run() can return an unrelated timer refusal. Only this input's
-        // recorded disposition permits the worker to publish the copies.
-        engine.run();
-        let accepted = accepted(engine, target.node, before);
-        if accepted
-            && self.media.is_none()
-            && engine
-                .engine()
-                .plan()
-                .nodes
-                .iter()
-                .any(|n| n.node_type == exact_schema::NodeType::Image as u8)
-        {
-            self.media = Some(Box::default());
-        }
-        Ok(accepted)
     }
 
     pub(super) fn input(

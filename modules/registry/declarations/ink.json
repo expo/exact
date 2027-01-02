@@ -1,0 +1,265 @@
+{
+  "enums": {
+    "InkPolicy": [
+      "anyInput",
+      "pencilOnly"
+    ],
+    "InkTool": [
+      "pen",
+      "marker",
+      "pencil"
+    ]
+  },
+  "kind": "module-schema",
+  "name": "@exact/ink",
+  "operations": [],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "InkDrawing": {
+      "count": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": null
+        }
+      },
+      "strokes": {
+        "optional": false,
+        "type": "InkStroke[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "InkStroke"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      }
+    },
+    "InkPoint": {
+      "x": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "y": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "InkStroke": {
+      "color": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "points": {
+        "optional": false,
+        "type": "InkPoint[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "InkPoint"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "tool": {
+        "optional": false,
+        "type": "enum<pen|marker|pencil>",
+        "wire": {
+          "kind": "named",
+          "name": "InkTool"
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "ios": [
+          "swift/Ink.swift",
+          "swift/PencilPad.swift"
+        ],
+        "macos": [
+          "swift/Ink.swift",
+          "swift/MousePad.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_ink_core"
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "android": "Remove ink-canvas on this host or build for iOS, macOS or the web.",
+    "linux": "Remove ink-canvas on this host or build for iOS, macOS or the web.",
+    "tvos": "Remove ink-canvas on this host or build for iOS, macOS or the web.",
+    "windows": "Remove ink-canvas on this host or build for iOS, macOS or the web."
+  },
+  "version": "0.1.0",
+  "views": {
+    "ink-canvas": {
+      "commands": [],
+      "doc": "",
+      "events": [
+        {
+          "doc": "",
+          "name": "strokeBegan",
+          "payload": {
+            "kind": "int",
+            "max": null,
+            "min": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "strokeEnded",
+          "payload": {
+            "kind": "named",
+            "name": "InkDrawing"
+          }
+        },
+        {
+          "doc": "",
+          "name": "edited",
+          "payload": {
+            "kind": "named",
+            "name": "InkDrawing"
+          }
+        }
+      ],
+      "grants": [],
+      "name": "ink-canvas",
+      "props": [
+        {
+          "doc": "",
+          "name": "strokes",
+          "optional": false,
+          "type": {
+            "item": {
+              "kind": "named",
+              "name": "InkStroke"
+            },
+            "kind": "list",
+            "max_len": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "inkColor",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "string",
+              "max_bytes": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "inkWidth",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "float",
+              "max": null,
+              "min": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "tool",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "named",
+              "name": "InkTool"
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "drawingPolicy",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "named",
+              "name": "InkPolicy"
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "undoVersion",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "int",
+              "max": null,
+              "min": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "clearVersion",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "int",
+              "max": null,
+              "min": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "recolorVersion",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "int",
+              "max": null,
+              "min": null
+            },
+            "kind": "option"
+          }
+        }
+      ],
+      "slice": "core"
+    }
+  }
+}
