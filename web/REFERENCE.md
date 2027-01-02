@@ -1041,9 +1041,11 @@ send the settled page with its scripts.
 
 Preparation can refuse one route and keep the others, such as a page that needs a package operation
 that only the browser can run. Every `render=request` route of an app with a sign-in is refused. Each
-request for a refused route answers 500 with “This route cannot be served”. A parameter or a reply can
+request for a refused route gets a page titled “500” in the app’s language. The English
+fallback reads “This route cannot be served”. A parameter or a reply can
 also lead to a view that the server cannot render, such as `link href=item.link` with an address that
-no route matches. That request gets the same page, and other addresses of the route still render.
+no route matches. That request gets the same page in the language selected for the
+request when a translation is available. Other addresses of the route still render.
 
 For both, the renderer writes one line to standard error, with the route pattern, the place in the
 app if it is known, and the code of the [refusal](#refusals):
@@ -1138,8 +1140,9 @@ any function you leave out. You can omit the flag even when the browser handles 
 Copy `dist` and both private files from the same build. Serve only `dist`.
 Keep `result.request_server.path` and `result.request_server.places` together outside
 the public directory. If you rename the first file to `server.json`, rename the second
-to `server.places`. The server reads the second file only to locate a refusal. If the
-file is missing or its digest differs, the line says `source locations unavailable`.
+to `server.places`. The server reads the second file on the first refusal and keeps the
+result until restart. If the file is missing or its digest differs, the log says
+`source locations unavailable` until you restart the server with the matching file.
 
 Set `REQUEST_SHA256` in trusted deployment configuration to
 `result.request_server.sha256` from the build. Taking the digest from the deployed file would let

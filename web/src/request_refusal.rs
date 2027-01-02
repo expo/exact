@@ -105,6 +105,8 @@ type Place = (usize, usize, usize);
 pub(super) struct Places {
     #[serde(skip)]
     pub(super) external: Option<(std::path::PathBuf, String)>,
+    #[serde(skip)]
+    loaded: std::sync::OnceLock<Option<Box<Places>>>,
     components: BTreeMap<usize, String>,
     files: Vec<String>,
     nodes: Vec<Option<Place>>,
@@ -177,7 +179,10 @@ impl Places {
 
     fn location(&self, site: &str) -> Option<String> {
         if let Some((path, pin)) = &self.external {
-            return match super::archive::read_places(path, pin) {
+            return match self
+                .loaded
+                .get_or_init(|| super::archive::read_places(path, pin).map(Box::new))
+            {
                 Some(places) => places.location(site),
                 None => Some("source locations unavailable".into()),
             };

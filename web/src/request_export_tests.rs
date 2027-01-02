@@ -657,23 +657,40 @@ fn a_deployed_server_logs_where_the_app_declares_what_it_refused() {
     let file = Path::new(private["path"].as_str().unwrap());
     let places = file.with_extension("places");
     let bytes = std::fs::read(&places).unwrap();
-    std::fs::write(&places, b"{}").unwrap();
-    let server = load_public(
-        &site.out,
-        file,
-        private["sha256"].as_str().unwrap(),
+    let second = app_of(MANIFEST, &format!("\n{source}"), &[("app.ts", APP)]);
+    let built_again = build_public(
+        &release_at(second.path(), second.path().join("site")),
+        None,
         &["lookup"],
-    )
-    .unwrap();
+    );
+    let sibling = &built_again.result["request_server"]["places"];
+    let load = || {
+        load_public(
+            &site.out,
+            file,
+            private["sha256"].as_str().unwrap(),
+            &["lookup"],
+        )
+        .unwrap()
+    };
+    let refuse = |server: &Server| ask(server, LIMITS, |_| Ok(json!({"title": "/vault"})));
+    let server = load();
     let valid = ask(&server, LIMITS, |_| Ok(json!({"title": "/"})));
     assert_eq!(valid.status, 200);
-    let refuse = || ask(&server, LIMITS, |_| Ok(json!({"title": "/vault"})));
-    assert!(refuse()
-        .log
-        .unwrap()
-        .contains("source locations unavailable"));
+    std::fs::copy(sibling.as_str().unwrap(), &places).unwrap();
+    assert_ne!(std::fs::read(&places).unwrap(), bytes);
+    let unavailable = "source locations unavailable";
+    assert!(refuse(&server).log.unwrap().contains(unavailable));
+    std::fs::remove_file(&places).unwrap();
+    let missing = load();
+    assert!(refuse(&missing).log.unwrap().contains(unavailable));
     std::fs::write(&places, bytes).unwrap();
-    let page = refuse();
+    assert!(refuse(&missing).log.unwrap().contains(unavailable));
+    assert!(refuse(&server).log.unwrap().contains(unavailable));
+    let server = load();
+    let page = refuse(&server);
+    std::fs::remove_file(&places).unwrap();
+    assert_eq!(refuse(&server).log, page.log);
     assert_eq!(page.status, 500, "{page:?}");
     let line = source.lines().position(|l| l.contains("\"back\"")).unwrap();
     let place = format!("app.contract:{}:14: web.static-required", line + 1);

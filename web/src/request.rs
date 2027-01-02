@@ -574,7 +574,6 @@ impl Server {
         let mut language = None;
         let mut failures = Vec::new();
         let result = (|| {
-            budget.check(None)?;
             let request = self.request.as_ref().expect("admitted request route");
             let mut engine = request.engine(snapshot::host()).map_err(Answer::refused)?;
             // Choose before opening. Initializers, guards and the first GET can all read t().
@@ -583,6 +582,7 @@ impl Server {
                 .resolve_languages(languages)
                 .filter(|_| !languages.is_empty())
                 .map(|id| engine.plan().str(id).to_owned());
+            budget.check(None)?;
             if let Some(tag) = &language {
                 engine
                     .try_update_host_facts(|facts| {
