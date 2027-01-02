@@ -89,7 +89,12 @@ fn serve_files(dir: &Path) -> DevServer {
     server
 }
 
-fn request(server: &DevServer, method: &str, path: &str, headers: &str) -> (u16, String, String) {
+pub(super) fn request(
+    server: &DevServer,
+    method: &str,
+    path: &str,
+    headers: &str,
+) -> (u16, String, String) {
     let stream = TcpStream::connect(server.bound).unwrap();
     super::super::dev_tests::http_request(stream, method, path, headers)
 }

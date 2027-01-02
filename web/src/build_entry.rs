@@ -143,12 +143,34 @@ impl DevSession {
 
     /// Report the actual lookups of this generation even when publication fails.
     pub fn build_observed(&mut self, options: &Build) -> (Envelope, Vec<PathBuf>) {
+        let (envelope, paths, _) = self.observe(options, false);
+        (envelope, paths)
+    }
+
+    /// Build a development page without a check of the arms that it leaves out. A page that leaves
+    /// some out comes with that check, for the caller to run. A release is checked first.
+    pub fn build_page(
+        &mut self,
+        options: &Build,
+    ) -> (Envelope, Vec<PathBuf>, Option<crate::WholeCheck>) {
+        self.observe(options, options.development)
+    }
+
+    fn observe(
+        &mut self,
+        options: &Build,
+        check_later: bool,
+    ) -> (Envelope, Vec<PathBuf>, Option<crate::WholeCheck>) {
+        let mut later = None;
         self.cache.site.translation = None;
         let mut result = self.compiler.observe_source_paths(|session| {
             let mut census = census::Census::default();
             census.jobs.limit = self.jobs;
+            census.check_later = check_later;
             let cache = Some(&mut self.cache);
-            build_cached_in(options, session, Measure::RawOnly, cache, &mut census)
+            let result = build_cached_in(options, session, Measure::RawOnly, cache, &mut census);
+            later = census.later;
+            result
         });
         // The compiler checks the imports of app.ts even if no script of the page holds them.
         if let (0, Ok(app)) = (result.0.exit_code, options.app.canonicalize()) {
@@ -160,7 +182,14 @@ impl DevSession {
         if let Some(edit) = &mut self.cache.site.translation {
             edit.paths.clone_from(&result.1);
         }
-        result
+        let later = later.filter(|_| result.0.exit_code == 0);
+        let later = later.map(|plan| crate::WholeCheck {
+            options: options.clone(),
+            plan,
+            assets: self.cache.assets.clone(),
+            jobs: self.jobs,
+        });
+        (result.0, result.1, later)
     }
 }
 

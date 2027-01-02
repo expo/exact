@@ -725,3 +725,43 @@ test('a changed grant and a repaired build reload the page, and the terminal say
     await text('Count 0');
     assert.match(log(), /an open page reloads, because it shows the error of a failed build\.\n/);
   }), 60_000);
+
+for (const engine of engines) test(`${engine} keeps the page beside the errors of what it leaves out`, () => {
+  const error = ' aria-controls="absent"';
+  return dev(engine, {'app.contract': `component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button \`Count \${count}\` press=add
+      Card(busy=false)
+component Card(busy: bool):
+  view:
+    column:
+      if busy:
+        text "Wait"${error}
+      else:
+        text "Ready"
+`}, async ({page, save, text, stays, log}) => {
+    await page.getByText('Count 0').click();
+    const notice = page.locator('[data-exact-findings]');
+    await notice.getByText(/Errors in parts that this page leaves out \(.+-1\)/).waitFor();
+    assert.match(await notice.locator('pre').innerText(), /absent/);
+    assert.equal(log().match(/check failed/g).length, 1, log());
+    await text('Count 1');
+    // A save that leaves the error in names it for the new page only.
+    save('app.contract', ['"Ready"', '"Done"']);
+    await text('Done');
+    await notice.getByText(/\(.+-2\)/).waitFor();
+    assert.equal(await notice.count(), 1);
+    await notice.getByRole('button', {name: 'Hide'}).click();
+    assert.equal(await notice.count(), 0);
+    save('app.contract', [error, ''], ['"Done"', '"Repaired"']);
+    await text('Repaired');
+    while (!log().includes('has no errors now')) await Bun.sleep(20);
+    assert.equal(await notice.count(), 0);
+    await text('Count 1');
+    await stays();
+  });
+}, 60_000);

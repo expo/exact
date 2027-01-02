@@ -448,6 +448,42 @@ The page reloads, and the terminal says why, after
 - a failed build and its repair, and `r` in the terminal
 - any edit of a page with a canvas world, or of a page of a release build.
 
+### Errors in parts that the page leaves out
+
+If a constant rules out a branch, the page does not contain it. Here the page
+never shows "Wait":
+
+```contract
+component App:
+  view:
+    main:
+      Card(busy=false)
+
+component Card(busy: bool):
+  view:
+    if busy:
+      text "Wait" aria-controls="absent"
+    else:
+      text "Ready"
+```
+
+`exact dev` and `exact dev web` serve the page as soon as it is ready and check
+such branches afterwards, while you use the page. The terminal then prints the
+errors, and the open page shows them in a notice that you can hide:
+
+```text
+exact dev (web): built (48291-1767355200000-1)
+exact dev (web): check failed (48291-1767355200000-1). The page leaves out these parts and still runs.
+```
+
+The name in parentheses is the version that the errors belong to. If you save
+before the check ends, it stops, and a new one follows the next version. If the
+page itself has an error, you see that one first. When a check finds no errors,
+nothing is printed unless the one before it found some.
+
+`exact check web`, `exact build web`, `exact dev web --once` and
+`exact dev web --release` check every branch first and fail on an error in it.
+
 ### Preview the release build
 
 `exact dev web --release` serves the pages of a release build and reloads them

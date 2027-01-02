@@ -1,0 +1,190 @@
+use super::super::{DevServer, InputWatch};
+use super::*;
+use std::{fs, path::Path, sync::mpsc, time::Duration};
+
+const APP: &str = r#"component App:
+  view:
+    main:
+      Card(busy=false)
+component Card(busy: bool):
+  view:
+    column:
+      if busy:
+        text "Wait" aria-controls="absent"
+      else:
+        text "Ready"
+"#;
+
+fn app(source: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let manifest = r#"{"app":{"id":"com.example.omitted","name":"Omitted"}}"#;
+    fs::write(root.join("app.json"), manifest).unwrap();
+    fs::write(root.join("app.contract"), source).unwrap();
+    (dir, root)
+}
+
+fn save(root: &Path, source: &str) {
+    fs::write(root.join("app.contract"), source).unwrap();
+}
+
+fn get(server: &DevServer, path: &str) -> (u16, String) {
+    let (status, _, body) = super::super::tests::request(server, "GET", path, "");
+    (status, body)
+}
+
+/// Wait for the check as the loop of `exact dev` does.
+fn ended(server: &DevServer) -> u64 {
+    assert!(server.omitted.is_running());
+    for _ in 0..3000 {
+        if let Some(generation) = server.checked() {
+            return generation;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the check did not end");
+}
+
+fn report(server: &mut DevServer, inputs: &mut InputWatch) -> Option<String> {
+    let generation = ended(server);
+    server.report_checked(generation, inputs)
+}
+
+#[test]
+fn the_errors_of_what_a_page_leaves_out_follow_the_page_once() {
+    let (_dir, root) = app(APP);
+    let mut inputs = InputWatch::new(&root);
+    let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed && first.checking, "{}", first.summary);
+    assert_eq!(get(&server, "/").0, 200);
+    let ask = |server: &DevServer, revision: &str, check: u64| {
+        let path = format!("/__exact_dev/version?{revision}&check={check}&texts");
+        get(server, &path).1
+    };
+    assert_eq!(ask(&server, &first.revision, 0), first.revision);
+
+    let told = report(&mut server, &mut inputs).expect("the check finds the error");
+    assert!(
+        told.contains(&first.revision) && told.contains("absent"),
+        "{told}"
+    );
+    assert_eq!(server.checked(), None);
+    let page = ask(&server, &first.revision, 0);
+    let text = page.strip_prefix(&format!("{}\n1\n", first.revision));
+    assert!(text.is_some_and(|text| told.ends_with(text)), "{page}");
+    assert_eq!(
+        ask(&server, &first.revision, 1),
+        first.revision,
+        "told twice"
+    );
+    assert_eq!(get(&server, "/").0, 200, "the page stays");
+
+    // A build of the same site lets go of the errors until its own check has ended.
+    fs::write(root.join("notes.txt"), "unused").unwrap();
+    assert_eq!(server.refresh().revision, first.revision);
+    let gone = format!("{}\n0\n", first.revision);
+    assert_eq!(ask(&server, &first.revision, 1), gone);
+    let told = report(&mut server, &mut inputs).expect("the error still stands");
+    assert!(told.contains("absent"), "{told}");
+
+    save(&root, &APP.replace(" aria-controls=\"absent\"", ""));
+    let repaired = server.refresh();
+    let gone = format!("{}\n0\n", repaired.revision);
+    assert_eq!(ask(&server, &first.revision, 2), gone);
+    let told = report(&mut server, &mut inputs).unwrap();
+    assert!(told.contains("no errors now"), "{told}");
+
+    // An error of the page itself stops the page, and nothing is checked beside it.
+    save(
+        &root,
+        &APP.replace("\"Ready\"", "\"Ready\" aria-controls=\"gone\""),
+    );
+    let failed = server.refresh();
+    assert!(!failed.passed && !failed.checking && failed.summary.contains("gone"));
+    assert!(!server.omitted.is_running());
+    assert_eq!(get(&server, "/").0, 500);
+}
+
+/// Seed: a check that goes on after an edit and then reports an error of the old sources.
+#[test]
+fn seeded_an_error_from_before_an_edit_is_refused() {
+    let (_dir, root) = app(APP);
+    let mut inputs = InputWatch::new(&root);
+    let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
+    assert!(server.refresh().passed);
+    let old = Diagnostic::new(exact_diag::ids::CHECK_FINDING, "old error");
+
+    // It ends before the edit, and the edit is seen before the error is shown.
+    let (generation, errors) = (server.generation, vec![old.clone()]);
+    let check = move |_: &mut WholeCache, _: &Arc<AtomicBool>| (errors, Vec::new());
+    server
+        .omitted
+        .start(generation, SystemTime::now(), &[], Some(check));
+    let generation = ended(&server);
+    save(&root, &APP.replace("Ready", "Second"));
+    let mut built = 0;
+    inputs.rebuild(false, |inputs| {
+        built += 1;
+        let _ = server.refresh_inputs(inputs);
+    });
+    assert_eq!(built, 1);
+    assert_eq!(server.report_checked(generation, &mut inputs), None);
+
+    // It still runs at the edit, which stops it. The check of the edit waits for it.
+    let (stopped, was_stopped) = mpsc::channel();
+    let (end, goes_on) = mpsc::channel::<()>();
+    let check = move |_: &mut WholeCache, stop: &Arc<AtomicBool>| {
+        while !stop.load(Ordering::Relaxed) {
+            thread::yield_now();
+        }
+        stopped.send(()).unwrap();
+        goes_on.recv().unwrap();
+        (vec![old], Vec::new())
+    };
+    server
+        .omitted
+        .start(server.generation, SystemTime::now(), &[], Some(check));
+    save(&root, &APP.replace("Ready", "Third"));
+    let third = server.refresh();
+    assert!(third.passed && third.checking, "{}", third.summary);
+    was_stopped.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert_eq!(server.checked(), None, "two checks ran at once");
+    end.send(()).unwrap();
+    let told = report(&mut server, &mut inputs).unwrap();
+    assert!(
+        told.contains("absent") && !told.contains("old error"),
+        "{told}"
+    );
+    assert!(told.contains(&third.revision), "{told}");
+}
+
+#[test]
+fn what_only_the_check_read_is_watched() {
+    let (_dir, root) = app("component App:\n  view:\n    text \"Ready\"\n");
+    let outside = tempfile::tempdir().unwrap();
+    let (import, script) = (outside.path().join("import"), root.join("later.ts"));
+    fs::write(&import, "one").unwrap();
+    fs::write(&script, "one").unwrap();
+    let mut inputs = InputWatch::new(&root);
+    let started = SystemTime::now() + Duration::from_secs(5);
+    let rebuilt = |inputs: &mut InputWatch| {
+        let mut built = false;
+        inputs.rebuild(false, |_| built = true);
+        built
+    };
+    // While it runs, a script that the build did not read can be one that the check reads.
+    inputs.observe(crate::ops::dev::SourceTarget::Web, Vec::new(), true);
+    fs::write(&script, "two").unwrap();
+    assert!(!rebuilt(&mut inputs));
+    inputs.expect_more_scripts();
+    fs::write(&script, "three").unwrap();
+    assert!(rebuilt(&mut inputs));
+
+    inputs.observe_checked(vec![import.clone()], started);
+    assert!(!rebuilt(&mut inputs));
+    fs::write(&import, "three").unwrap();
+    assert!(rebuilt(&mut inputs));
+    fs::write(&script, "four").unwrap();
+    assert!(!rebuilt(&mut inputs));
+}

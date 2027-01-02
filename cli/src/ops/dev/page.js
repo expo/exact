@@ -242,14 +242,38 @@
     revision=next.revision;
     return true;
   }
+  // What the check found in the parts that this page leaves out. It stands beside the body, which an
+  // edit replaces, and the app's styles do not reach it.
+  let check=0,notice;
+  function show(id,text){
+    check=id;
+    notice?.remove();
+    if(!id)return;
+    notice=document.createElement('div');
+    notice.setAttribute('data-exact-findings',revision);
+    notice.style.cssText='all:initial!important;position:fixed!important;inset:auto 0 0!important;z-index:2147483647!important';
+    const box=document.createElement('section'),name=document.createElement('strong'),list=document.createElement('pre'),hide=document.createElement('button');
+    box.style.cssText='box-sizing:border-box;max-height:40vh;overflow:auto;padding:12px 16px;background:#161618;color:#f5f5f7;border-top:2px solid #ff6961;font:12px/1.45 ui-monospace,monospace';
+    name.textContent='Errors in parts that this page leaves out ('+revision+')';
+    list.style.cssText='margin:8px 0 0;white-space:pre-wrap;font:inherit';
+    list.textContent=text;
+    hide.type='button';
+    hide.textContent='Hide';
+    hide.style.cssText='float:right;font:inherit';
+    hide.onclick=()=>notice.remove();
+    box.setAttribute('role','status');
+    box.append(hide,name,list);
+    notice.attachShadow({mode:'open'}).append(box);
+    root.append(notice);
+  }
   // A page that takes the new texts cancels the event.
   const texts=tag=>!dispatchEvent(new CustomEvent('exact-texts',{detail:tag,cancelable:true}));
   async function watch(){
     try{
       const {hidden}=document;
-      const reply=await ask('version',revision+'&texts'+(hidden?'&hidden':''));
+      const reply=await ask('version',revision+'&check='+check+'&texts'+(hidden?'&hidden':''));
       if(reply.ok){
-        const [next,tag]=(await reply.text()).split(' ');
+        const [line,id,...found]=(await reply.text()).split('\n'),[next,tag]=line.split(' ');
         if(next!==revision){
           if(tag&&texts(tag))revision=next;
           else if(tag||!await views()){
@@ -261,6 +285,7 @@
             }
           }
         }
+        if(id)show(+id,found.join('\n'));
         if(!hidden)return void watch();
       }
     }catch{}

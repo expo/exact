@@ -220,6 +220,10 @@ pub(crate) struct Census {
     /// The plan is not the one that this build publishes: it still has the arms that the published
     /// one leaves out. Only what the app gets wrong is of interest, not how its scripts split.
     pub(crate) unpublished: bool,
+    /// The caller checks the arms that the published plan leaves out after the build.
+    pub(crate) check_later: bool,
+    /// The plan for that check.
+    pub(crate) later: Option<std::sync::Arc<crate::Compiled>>,
     /// `exact dev` serves the preview origin, or a check leaves the need for one to the build.
     pub dev_previews: bool,
     pub jobs: crate::CheckJobs,
