@@ -19,6 +19,9 @@ component Provided(name: string):
   view:
     MyBtn(label=name, id=key):
       text name
+component Kind(kind: string):
+  view:
+    Named(name=`field-${kind}`)
 component Leaf(label: string):
   view:
     text label
@@ -41,7 +44,12 @@ fn shared(target: &str, calls: &str, others: usize, options: crate::LowerOptions
       button "Other" id="other"
 {others}{calls}{PARTS}"#
     );
-    let (plan, _) = lower_with_options(&source, None, crate::ComponentTier::Frames, options);
+    shared_in(&source, options)
+}
+
+/// The shared `MyBtn` calls of an app.
+fn shared_in(source: &str, options: crate::LowerOptions) -> usize {
+    let (plan, _) = lower_with_options(source, None, crate::ComponentTier::Frames, options);
     (plan.component_uses.iter())
         .filter(|call| plan.str(plan.component_defs[call.def.0 as usize].name) == "MyBtn")
         .count()
@@ -73,11 +81,10 @@ fn the_number_of_other_calls_does_not_decide_whether_an_id_is_shared() {
         ("a", buttons([", id=\"a\"", ", id=\"b\""]), 2),
         ("a", buttons([", id=\"a\"", ""]), 2),
         ("live", buttons([", id=live", ", id=\"b\""]), 2),
-        // The publisher refuses an `id` that an argument computes twice, in copies too.
-        ("a", buttons([", id=`${\"a\"}`", ", id=`${\"a\"}`"]), 2),
         // Only the calls that repeat an `id` are copies.
         ("a", buttons([", id=\"a\"", ", id=\"a\"", "", ""]), 2),
         ("a", buttons([", id=\"other\"", ", id=\"b\"", ""]), 2),
+        ("a", buttons([", id=`${\"a\"}`", ", id=\"a\"", "", ""]), 2),
         ("a", row(&indent(buttons([", id=\"a\"", "", ""]))), 2),
         ("a", row(&indent(buttons([", id=i", ", id=`b-${i}`"]))), 2),
     ];
@@ -100,6 +107,52 @@ fn a_wrapper_shares_unless_its_call_repeats_an_id() {
         for others in OTHERS {
             let shared = shared("a", &calls.concat(), others, web());
             assert_eq!(shared > 0, shares, "{others} {names:?}");
+        }
+    }
+}
+
+/// A template in an argument is as fixed as the props it reads.
+#[test]
+fn a_template_argument_names_a_fixed_id() {
+    for (kinds, shares) in [(["a", "b"], true), (["a", "a"], false)] {
+        let calls = kinds.map(|kind| format!("      Kind(kind=\"{kind}\")\n"));
+        for others in OTHERS {
+            let shared = shared("field-a", &calls.concat(), others, web());
+            assert_eq!(shared > 0, shares, "{others} {kinds:?}");
+        }
+    }
+}
+
+/// A route can be drawn in an authored loop over the stack instead of an `outlet`.
+#[test]
+fn an_authored_stack_counts_the_ids_of_its_screens() {
+    for (ids, expected) in [(["a", "b"], 2), (["a", "a"], 0)] {
+        for others in OTHERS {
+            let others = "      Leaf(label=\"leaf\")\n".repeat(others);
+            let screens = ["home", "doc"].iter().zip(ids).map(|(name, id)| {
+                format!(
+                    r#"        if e.name == "{name}":
+          column navigationKey=`${{e.id}}`:
+            MyBtn(label="{name}", id="{id}"):
+              text "{name}"
+"#
+                )
+            });
+            let screens: String = screens.collect();
+            let source = format!(
+                r#"routes nav:
+  home "/"
+  doc "/docs"
+component App:
+  action go:
+    focus("a")
+  view:
+    column:
+      button "Go" press=go
+{others}      for e in stack(nav) key=e.id:
+{screens}{PARTS}"#
+            );
+            assert_eq!(shared_in(&source, web()), expected, "{ids:?}");
         }
     }
 }

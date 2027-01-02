@@ -179,11 +179,11 @@ impl<'a> RepeatedIds<'a> {
                             inside = 2;
                         }
                     }
-                    // A page is counted where the app mounts it.
+                    // Each screen counts once, as a page of an `outlet` does.
                     Node::Each { list, .. }
                         if slot.is_some_and(|slot| crate::routes::is_stack_list(list, slot)) =>
                     {
-                        continue
+                        inside = 1
                     }
                     Node::Each { .. } if !n.is_keyed_use() => inside = 2,
                     Node::Children { .. } | Node::Slot { .. } => {
@@ -268,17 +268,13 @@ fn fixed(id: &[Piece]) -> Option<&str> {
 /// The `id` of an element of `c` as text and props of `c`, or `None` when it reads anything else.
 /// The publisher names no copy after another expression, so those can share.
 fn pieces(value: &Expr, c: &Component, bound: &[&str]) -> Option<Vec<Piece>> {
-    match untyped(value) {
-        Expr::Template(parts, _) => join(parts.iter().map(|part| match part {
-            TemplatePart::Text(text) => Some(Piece::Text(text.clone())),
-            TemplatePart::Expr(value) => piece(value, c, bound),
-        })),
-        value => join([piece(value, c, bound)].into_iter()),
-    }
-}
-
-fn piece(value: &Expr, c: &Component, bound: &[&str]) -> Option<Piece> {
-    Some(match untyped(value) {
+    let piece = match untyped(value) {
+        Expr::Template(parts, _) => {
+            return join(parts.iter().map(|part| match part {
+                TemplatePart::Text(text) => Some(vec![Piece::Text(text.clone())]),
+                TemplatePart::Expr(value) => pieces(value, c, bound),
+            }))
+        }
         Expr::Str(text, _) => Piece::Text(text.clone()),
         Expr::Number(n, _) => Piece::Text(exact_plan::bytecode::js_number(*n)),
         Expr::Ident(name, _) => {
@@ -291,7 +287,8 @@ fn piece(value: &Expr, c: &Component, bound: &[&str]) -> Option<Piece> {
             }
         }
         _ => return None,
-    })
+    };
+    join([Some(vec![piece])].into_iter())
 }
 
 /// The `id` that a call of `name` in `caller` makes of one that `name` writes.
@@ -305,25 +302,27 @@ fn pass(
 ) -> Option<Vec<Piece>> {
     join(id.iter().map(|part| {
         match part {
-            Piece::Text(_) | Piece::Open => Some(part.clone()),
+            Piece::Text(_) | Piece::Open => Some(vec![part.clone()]),
             Piece::Prop(prop) => match args.iter().find(|a| a.name == *prop) {
-                Some(arg) => piece(&arg.value, caller, bound),
+                Some(arg) => pieces(&arg.value, caller, bound),
                 // A default is written outside the caller and reads none of its names.
-                None => piece(file.prop_default(name, prop)?, caller, bound)
-                    .filter(|part| matches!(part, Piece::Text(_))),
+                None => pieces(file.prop_default(name, prop)?, caller, bound)
+                    .filter(|parts| parts.iter().all(|part| matches!(part, Piece::Text(_)))),
             },
         }
     }))
 }
 
 /// Adjacent texts become one and an empty one goes, so equal ids compare equal.
-fn join(parts: impl Iterator<Item = Option<Piece>>) -> Option<Vec<Piece>> {
+fn join(parts: impl Iterator<Item = Option<Vec<Piece>>>) -> Option<Vec<Piece>> {
     let mut joined = Vec::new();
-    for part in parts {
-        match (joined.last_mut(), part?) {
-            (Some(Piece::Text(text)), Piece::Text(more)) => text.push_str(&more),
-            (_, Piece::Text(text)) if text.is_empty() => {}
-            (_, part) => joined.push(part),
+    for parts in parts {
+        for part in parts? {
+            match (joined.last_mut(), part) {
+                (Some(Piece::Text(text)), Piece::Text(more)) => text.push_str(&more),
+                (_, Piece::Text(text)) if text.is_empty() => {}
+                (_, part) => joined.push(part),
+            }
         }
     }
     Some(joined)

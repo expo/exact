@@ -854,7 +854,6 @@ pub(crate) fn prepare_with_expanded_tier(
             // Only the root owns the router, which a component that a route names can read.
             if !held.contains(c.name.as_str())
                 || reads_router(c)
-                || writes_repeated(c)
                 || !crate::components_frames::copyable(c, classes, &style_map)
             {
                 continue;

@@ -605,3 +605,33 @@ ${button('"docs"', '"a"')}${buttonParts}`, '/', async page => {
   await page.goBack();
   expect(await pressed(page, 'Go home')).toBe('home');
 });
+
+published('a command finds the element of its own screen in an authored stack', 'stack-targets', `routes nav:
+  home "/" render=build
+  doc "/docs" render=build
+  notfound render=build
+component App:
+  action go:
+    focus("field-search")
+  action open:
+    nav = push(nav, "/docs")
+  view:
+    column:
+${leaves}      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\`:
+            button "Go home" press=go
+            button "Docs" press=open
+            Field(label="home", kind="search")
+        if e.name == "doc":
+          column navigationKey=\`\${e.id}\`:
+            button "Go docs" press=go
+${button('"docs"', '"field-search"', '            ')}component Field(label: string, kind: string):
+  view:
+    MyBtn(label=label, id=\`field-\${kind}\`):
+      text label
+${buttonParts}`, '/', async page => {
+  expect(await pressed(page, 'Go home')).toBe('home');
+  await press(page, 'Docs');
+  expect(await pressed(page, 'Go docs')).toBe('docs');
+});
