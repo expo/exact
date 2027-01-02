@@ -112,7 +112,20 @@ impl<'a> Shown<'a, '_> {
                 Expr::Ident(name, _) => Some(name.as_str()),
                 _ => None,
             });
-            self.inputs.insert(name, names.collect());
+            let mut names: BTreeSet<_> = names.collect();
+            // A name that the view binds again may be read as that one.
+            for node in Node::walk(&component.view) {
+                let bound = match node {
+                    Node::Each { var, index, .. } => [Some(var), index.as_ref()],
+                    Node::Match { some, .. } => [Some(&some.0), None],
+                    Node::Let { name, .. } => [Some(name), None],
+                    _ => continue,
+                };
+                for name in bound.into_iter().flatten() {
+                    names.remove(name.as_str());
+                }
+            }
+            self.inputs.insert(name, names);
         }
         &self.inputs[name]
     }

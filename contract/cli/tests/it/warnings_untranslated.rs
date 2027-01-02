@@ -102,6 +102,7 @@ fn words_passed_to_a_component_are_named_at_every_call_that_shows_them() {
         for body in [
             "  view\n    text t(\"save\") testId=label\n",
             "  view\n    text label lang=\"en\"\n",
+            "  state names = [\"a\"]\n  view\n    column testId=label\n      for label in names key=label\n        text label\n",
         ] {
             assert_eq!(
                 lines(&view(calls, call, body), &["en", "de"]),

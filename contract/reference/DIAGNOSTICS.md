@@ -9448,7 +9448,7 @@ component App:
 ### `lower-row-inset`
 
 ```text
-a native app sets this row of a `list` in by 16 points on each side, and the web does not, because the row's outermost element has no horizontal padding. Write the padding on this element, where `padding=0` makes the row as wide as the list, or write `listStyle="none"` on the list
+a native app sets this row of a `list` in by 16 points at each side where the row's outermost element has no padding, and the web does not. Write the padding on this element, where `padding=0` makes the row as wide as the list, or write `listStyle="none"` on the list
 ```
 
 ### `lower-row-lookup`
