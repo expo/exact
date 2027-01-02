@@ -11,6 +11,7 @@ enum MacAccountStartup {
         return
       }
       replace(old, in: window, at: "/", with: raw, pictures: pictures)
+      scheduleAccountStreamFrame(window.sessionView)
     }
     host.onRefusal = { [weak window] in window?.sessionView?.presentRefusal($0) }
     host.onUpdate = { [weak window] in

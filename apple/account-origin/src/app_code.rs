@@ -117,9 +117,24 @@ impl Libraries {
     }
 
     #[cfg(exact_app_streams)]
+    pub fn retired(&self, generation: u64) -> bool {
+        self.scope.is_some_and(|(prior, _)| prior != generation)
+    }
+
+    #[cfg(exact_app_streams)]
+    pub fn buffered(&self) -> bool {
+        self.inner.has_unparked(|_| true)
+    }
+
+    #[cfg(exact_app_streams)]
     pub fn pending(&self, window: u64) -> bool {
         self.inner
             .has_pending_latest_for(|p| p.capability.window() == window)
+    }
+
+    #[cfg(all(test, exact_app_streams))]
+    pub fn busy(&self) -> bool {
+        self.inner.is_busy()
     }
 
     #[cfg(all(test, exact_app_streams))]
@@ -142,10 +157,6 @@ impl Libraries {
     ) {
         use exact_auth_door::CompiledRead;
         use exact_library_session::{StreamNotice, StreamSampleData};
-        // Leave the next batch in the bounded library queue until the lease is available.
-        if door.contended() {
-            return;
-        }
         let generation = door.generation();
         self.inner.drain_window_streams(
             |p| frame == Some(p.capability.window()) || p.capability.generation() != generation,

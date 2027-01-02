@@ -55,10 +55,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Shown
             return false;
         };
         let window = engine.engine().session();
-        if flush {
-            self.compiled_frame(window);
-        }
-        self.libraries.pending(window)
+        self.compiled_frame(window, flush)
     }
 
     #[cfg(feature = "account-modules")]

@@ -22,6 +22,8 @@ private final class AccountStreamFrames {
   }
   frames.pacer.schedule { [weak view] in
     guard let view, let session = view.session, session == raw else { return false }
-    return exact_account_view_calls_pump_frame(session)
+    guard exact_account_view_calls_pump_frame(session) else { return false }
+    view.take()
+    return view.session == session && exact_account_view_has_pending_latest(session)
   }
 }

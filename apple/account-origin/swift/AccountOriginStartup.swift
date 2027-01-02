@@ -47,6 +47,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
         scheduleAccountStreamFrame(self?.mounted)
       }
       self.mount(session, pictures: self.host?.entries.showPictures)
+      scheduleAccountStreamFrame(self.mounted)
     }
     host.onRefusal = { [weak self] why in self?.show(why) }
     host.onAuthorize = { [weak self] url, callback, done in
