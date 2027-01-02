@@ -1213,7 +1213,7 @@ fn literal_string(literal: &StringLiteral<'_>) -> String {
 
 impl ModuleRefs {
     fn import(&mut self, id: String, runtime: bool, at: oxc_span::Span) {
-        if runtime && self.package.is_none() && crate::local::generated(&id) {
+        if runtime && self.package.is_none() && crate::local::hosted(&id) {
             self.package = Some((id.clone(), at.start));
         }
         self.specifiers.push((id, runtime));

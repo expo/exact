@@ -1,6 +1,9 @@
 //! The packages that TypeScript imports and the web does not have.
 use super::{line_span, Loader, Origin, Walked};
-use crate::sources::{preflight::Calls, Kind};
+use crate::{
+    sources::{preflight::Calls, Kind},
+    PreflightDiagnostic,
+};
 use exact_module_schema::local::page_script;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -71,10 +74,9 @@ impl Loader<'_, '_> {
                 let bundling = page_script::bundling(manifest);
                 let message = page_script::refusal(bundling, &name, &hosts, Some(&why));
                 let span = line_span(&file.script.text, at);
-                let id = "contract-module-target-unsupported";
-                let mut error = crate::sources::name_error(id, message, span);
-                error.file = Some(file.file.clone().into());
-                self.edge_errors.push(error);
+                let refusal =
+                    PreflightDiagnostic::unsupported_import(&file.file, span, name, message);
+                self.declaration_diagnostics.push(refusal);
             }
             // The whole program keeps the calls for the checks of app.json.
             for m in &mut self.units[index].file.modules {

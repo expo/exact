@@ -21,6 +21,9 @@ const REQUIRE: &str =
 const TYPE_EQUALS: &str = "import type lens = require('local/lens');\nexport const go = async () => ({ width: 1 } as lens.Frame).width;\n";
 
 const SIDE_EFFECT: &str = "import 'local/lens';\nexport const go = async () => 1;\n";
+const STREAM: &str = "// A helper.\nimport { hingeChanges } from '@exact/sensors';\nexport const go = async () => (hingeChanges ? 1 : 2);\n";
+const MAP: &str =
+    "import { map } from '@exact/maps';\nexport const go = async () => (map ? 1 : 2);\n";
 const HELPED: &str =
     "import { go as run } from './helper';\nexport const go = async () => run();\n";
 const HELPED_MJS: &str =
@@ -108,6 +111,10 @@ fn check_and_build_agree_on_each_package_import() {
         settings["grants"] = json!(["clipboard.write"]);
         settings
     };
+    let maps = |mut settings: Value| {
+        settings["packages"] = json!(["@exact/maps"]);
+        settings
+    };
     let case = |name, settings, contract, script, files, refusal| Case {
         name,
         settings,
@@ -130,6 +137,7 @@ fn check_and_build_agree_on_each_package_import() {
         "ios and web",
         "from Contract",
     ];
+    const MAPS: &[&str] = &["`@exact/maps`", "android and web", "from Contract"];
     let cases = [
         case(
             "only on iOS",
@@ -385,6 +393,22 @@ fn check_and_build_agree_on_each_package_import() {
             &[],
             Some(("app.ts", 1, &["`@exact/clipboard`", "`dataActor`", "web"])),
         ),
+        case(
+            "app-sources, a package with only a view",
+            maps(trusted()),
+            SIZE,
+            MAP,
+            &[],
+            Some(("app.ts", 1, MAPS)),
+        ),
+        case(
+            "dataActor, a package with only a view",
+            maps(actor()),
+            SIZE,
+            MAP,
+            &[],
+            Some(("app.ts", 1, MAPS)),
+        ),
     ];
     let mut wrong = Vec::new();
     for case in &cases {
@@ -403,4 +427,25 @@ fn check_and_build_agree_on_each_package_import() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_finding_about_app_json_leaves_the_import_its_place() {
+    let case = Case {
+        name: "a stream that the web lacks",
+        settings: json!({"packages": ["@exact/sensors"]}),
+        contract: SIZE,
+        script: HELPED_MJS,
+        files: &[("helper.mts", STREAM)],
+        refusal: None,
+    };
+    for found in findings(&case) {
+        let place = |file: &str| {
+            let ranges = found.iter().filter_map(|d| d.range.as_ref());
+            let mut lines = ranges.filter(|r| r.file.ends_with(file)).map(|r| r.line);
+            lines.next()
+        };
+        assert_eq!(place("helper.mts"), Some(2), "{found:#?}");
+        assert_eq!(place("app.json"), Some(1), "{found:#?}");
+    }
 }

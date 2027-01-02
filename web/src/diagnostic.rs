@@ -243,8 +243,9 @@ pub(crate) fn compiler_refusal(
         let mut diagnostic = refusal(INPUT, &error.message, remedy);
         diagnostic.id = error.id;
         diagnostic.actual = pointer;
-        // An error about app.json has no place in it, and one about TypeScript has.
-        let script = file.extension().is_some_and(|extension| extension == "ts");
+        // An error about app.json has no place in it, and one about a script has.
+        let kind = file.extension().and_then(|extension| extension.to_str());
+        let script = !matches!(kind, None | Some("json" | "contract"));
         let place = script.then(|| locate(file, error.span)).flatten();
         diagnostic.range = place.or_else(|| {
             let text = std::fs::read_to_string(file).unwrap_or_default();

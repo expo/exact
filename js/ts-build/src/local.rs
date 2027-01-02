@@ -14,7 +14,7 @@ mod bytes;
 mod standard;
 pub use standard::{other_declaration, package_hosts};
 
-pub(super) use standard::{generated, written};
+pub(super) use standard::{generated, hosted, written};
 
 const BRIDGE: &str = "node_modules/local/_bridge.ts";
 /// The bundle exports it only if a call to a module is left in the code.
