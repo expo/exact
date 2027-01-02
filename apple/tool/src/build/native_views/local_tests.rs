@@ -625,10 +625,16 @@ component App:
         &format!(r#"navigationKey="2" {bar}"#)
     ));
     let visit = "-exact-scroll-content-inset=`bottom #rows-${name} 8px`";
-    for id in ["`rows-${name}`", "name", r#""rows-1""#, "`${name}-1`"] {
+    for id in [
+        "`rows-${name}`",
+        "page.platform",
+        r#""rows-1""#,
+        "`${name}-1`",
+    ] {
         assert!(links(&format!("id={id}"), visit), "{id}");
     }
-    for id in ["`other-${name}`", r#""other""#] {
+    // The only value of name is "rows", shorter than the literal prefix "rows-".
+    for id in ["`other-${name}`", r#""other""#, "name"] {
         assert!(!links(&format!("id={id}"), visit), "{id}");
     }
     let gap = visit.replace("8px", "${8}px");
