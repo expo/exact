@@ -9,6 +9,8 @@ use exact_plan::collection::CollectionPlan;
 pub(crate) enum OriginCollection {
     /// Ascending primary key: the flat reader and entries.
     Flat,
+    /// A flat collection whose source may declare a request deadline.
+    Served { timed: bool },
     /// A declared order: the projected fold, window checks and store entries.
     Projected,
     /// The projected entries and Notebook's selected write entry.
@@ -103,6 +105,12 @@ impl OriginCollection {
             Self::Notebook
         } else if opened.declaration().projected_order().is_some() {
             Self::Projected
+        } else if let Some(served) = &opened.declaration().served {
+            let plan = opened.plan();
+            let source = plan.fetches[served.source.0 as usize].source;
+            Self::Served {
+                timed: plan.request_timeout(source).is_some(),
+            }
         } else {
             Self::Flat
         }
@@ -111,7 +119,7 @@ impl OriginCollection {
     /// The generated registry calls the constructor exported only by its archive.
     pub(crate) fn constructor(self) -> &'static str {
         match self {
-            Self::Flat => "exact_origin_links_create_flat",
+            Self::Flat | Self::Served { .. } => "exact_origin_links_create_flat",
             Self::Projected => "exact_origin_links_create_projected",
             Self::Notebook => "exact_origin_links_create_notebook",
         }
@@ -120,7 +128,7 @@ impl OriginCollection {
     /// Refuse, by the collection's name, a plan whose declaration these entries do not carry.
     pub(crate) fn check(self, opened: CollectionPlan) -> Result<Self> {
         let links = match self {
-            Self::Flat => CollectionLinks::FLAT,
+            Self::Flat | Self::Served { .. } => CollectionLinks::FLAT,
             Self::Projected => CollectionLinks::FLAT.with_projected_order(),
             Self::Notebook => CollectionLinks::NOTEBOOK,
         };
@@ -133,9 +141,53 @@ impl OriginCollection {
     /// The origin archive's Cargo features for this selection.
     pub(crate) fn features(self) -> &'static [&'static str] {
         match self {
-            Self::Flat => &[],
+            Self::Flat | Self::Served { timed: false } => &[],
+            Self::Served { timed: true } => &["--features", "served-timeout"],
             Self::Projected => &["--features", "projected-order"],
             Self::Notebook => &["--features", "notebook-write-stamps"],
         }
     }
+}
+
+pub const COLLECTION_ID: &str =
+    "Apple hosts do not support a collection without the app's id. Set `app.id` in app.json.";
+
+/// The single-window carrier can refresh one public snapshot per launch.
+pub fn check_served(
+    compiled: &contract::CompiledCollection,
+    shared: bool,
+    host: &str,
+) -> std::result::Result<(), String> {
+    let opened = &compiled.plan;
+    let declaration = opened.declaration();
+    if declaration.served.is_none() {
+        return Ok(());
+    }
+    let name = &declaration.name;
+    if opened.plan().account_call().is_some()
+        || compiled
+            .map
+            .admitted_manifest()
+            .map(|(manifest, _)| manifest.auth_on(host))
+            .transpose()?
+            .flatten()
+            .is_some()
+    {
+        return Err(format!("Remove sign-in from the served collection `{name}` or use an `origin` collection with `partition account keep-sealed`."));
+    }
+    if shared || opened.plan().has_kept_mutations() {
+        return Err(format!("The served collection `{name}` needs one window. Remove extra windows and kept mutations or use an `origin` collection."));
+    }
+    if opened.paging().is_some()
+        || declaration.has_composite_key()
+        || declaration.is_in_served_order()
+        || declaration.has_mapped_fields()
+    {
+        return Err(format!("For the served collection `{name}`, return one list with the declared field names, use one key and order by that key. Remove field mappings and paging."));
+    }
+    if contract::delivery_file(compiled.map.compiled_app_root()).exists() {
+        let platform = if host == "macos" { "Mac" } else { "iOS" };
+        return Err(format!("Remove delivery.json or use a device-local `origin` collection for signed {platform} updates."));
+    }
+    CollectionLinks::FLAT.check_served(opened)
 }
