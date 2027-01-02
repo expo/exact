@@ -1,5 +1,5 @@
 //! App-owned packages (LLP 1172.008.003 D2–D5).
-use super::calls::{at_class, declares_controller, swift_errors};
+use super::calls::{at_class, declares_controller, swift_errors, Pulls};
 use super::sdk::captures_source_location;
 use crate::build::swift_link::{self, SimulatorJobs};
 pub use crate::build::widgets::own::Files as WidgetFiles;
@@ -89,7 +89,8 @@ pub struct Packages {
     pub slots: bool,
     pub views: bool,
     pub calls: bool,
-    pub(crate) script_streams: bool,
+    pulls: Pulls,
+    live_calls: bool,
     pub background_calls: bool,
     /// A notification tap can open a page.
     pub reminder_paths: bool,
@@ -145,7 +146,7 @@ pub fn has_calls(plan: &Plan) -> bool {
 pub fn runs_beside_collection(plan: &Plan) -> bool {
     calls(plan).all(|row| {
         let package = local::provider_interface(plan.str(row.package));
-        package == local::login_item::PACKAGE_ID
+        row.live || package == local::login_item::PACKAGE_ID
     })
 }
 
@@ -343,7 +344,12 @@ pub(crate) fn check_with_requests(
     }
     let mut result = Packages {
         calls: has_calls(plan),
-        script_streams: map.is_some_and(contract::SourceMap::imports_module_stream),
+        pulls: if map.is_some_and(contract::SourceMap::imports_module_stream) {
+            Pulls::Script
+        } else {
+            Pulls::None
+        },
+        live_calls: calls(plan).any(|row| row.live),
         slots: exact_core_link::plan_uses_native_slots(plan),
         routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
@@ -632,6 +638,16 @@ impl Packages {
         self.operations
             .iter()
             .any(|op| op.module == "ExactClipboard" && op.name == local::clipboard::WRITE_IMAGE)
+    }
+
+    pub(in crate::build) fn use_stream_pulls(&mut self, script: bool, account: bool) {
+        self.pulls = if account && self.live_calls {
+            Pulls::Account
+        } else if script {
+            Pulls::Script
+        } else {
+            Pulls::None
+        };
     }
 
     pub(in crate::build) fn collection_providers(&self, plan: &Plan) -> bool {
@@ -1158,7 +1174,7 @@ impl Packages {
                 &self.commands,
                 &self.start,
                 separate,
-                self.script_streams,
+                self.pulls,
                 registry,
             );
         }
@@ -1238,6 +1254,9 @@ impl Packages {
         }
         if self.calls {
             sources.push(host.join("NativeCalls.swift"));
+        }
+        if self.pulls != Pulls::None {
+            sources.push(host.join("ScriptStreams.swift"));
         }
         if sdk != "macosx" && (self.installed_abi || self.launches()) {
             sources.push(host.join("ModuleLaunch.swift"));
@@ -1427,14 +1446,11 @@ impl Packages {
             registry =
                 "@_exported import ExactAppModules\n@_exported import ExactRegistration\n".into();
             if self.calls {
-                registry.push_str(&super::calls::host(self.script_streams));
+                registry.push_str(&super::calls::host(self.pulls != Pulls::None));
             }
             if self.installed_abi {
                 registry.push_str(LAUNCH_HOST);
             }
-        }
-        if self.script_streams {
-            sources.push(root().join("apple/native-views/ScriptStreams.swift"));
         }
         if self.preview_database.is_some()
             || self.installed_abi && ctx.sdk_name == "iphonesimulator"
