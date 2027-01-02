@@ -253,6 +253,25 @@ export function segmentDrags({node, mouseClick}) {
     await p.evaluate(`${node('blue')}.parentNode.style.direction='rtl'`);
     await mouseClick(p,'blue','red');
     await mouseClick(p,'red','before');
+    // Simulate a release whose click never reaches the group listener.
+    await p.evaluate(`window.addEventListener('click',e=>e.stopImmediatePropagation(),{capture:true,once:true})`);
+    await mouseClick(p,'red','before');
+    await p.evaluate(`(()=>{
+      const b=${node('blue')},r=b.getBoundingClientRect();
+      b.parentNode.dispatchEvent(new MouseEvent('click',{
+        bubbles:true,detail:1,clientX:r.x+r.width/2,clientY:r.y+r.height/2
+      }));
+    })()`);
     assert.deepEqual(await p.evaluate('hits'),['blue','blue','red']);
+  };
+}
+
+export function headerDrag({node, mouseClick}) {
+  return async p => {
+    const count = () => p.evaluate(`${node('count')}.textContent`);
+    await mouseClick(p, 'one', 'two');
+    assert.equal(await count(), '1');
+    await mouseClick(p, 'one', 'blocked');
+    assert.equal(await count(), '1');
   };
 }

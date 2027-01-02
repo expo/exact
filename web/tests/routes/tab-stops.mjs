@@ -8,7 +8,7 @@ import {siteFor} from '../routes-browser.mjs';
 import {serveStatic} from '../../serve/serve.mjs';
 import {fixtureReady} from '../support/browser.mjs';
 import {once} from '../support/differential.mjs';
-import {segmentDrags, widgetKeys, keyedWidgets, wrappedGroups, dialogRecovery} from './widget-keys.mjs';
+import {headerDrag, segmentDrags, widgetKeys, keyedWidgets, wrappedGroups, dialogRecovery} from './widget-keys.mjs';
 
 const node = id => `document.querySelector('[data-testid="${id}"]')`;
 const active = p => p.evaluate('document.activeElement.dataset.testid');
@@ -975,6 +975,10 @@ export function tabStopTests({test,tab,afterAll}) {
       } finally {await p.close();}
     });
   }
+  for(const kind of ['local-header','local-component']){
+    test(`tab lists drag in a header/${kind}`,()=>serve(kind,'release',headerDrag({node,mouseClick})),300000);
+  }
+
   test('tab lists a script can open a dialog on the first press',()=>serve('inline-dialog','release',async p=>{
     await p.evaluate(`${node('sort')}.click()`);
     assert.equal(await p.evaluate(`${node('presses')}.textContent`),'1');

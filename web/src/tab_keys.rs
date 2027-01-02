@@ -190,6 +190,7 @@ struct Owner {
     changing: bool,
     replaceable: bool,
     in_fieldset: bool,
+    in_header: bool,
 }
 
 struct Member {
@@ -479,6 +480,14 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let parent = crate::mode::dom_parent(plan, at, arm);
             let mut child = None;
             for parent in crate::mode::ancestry(plan, parent) {
+                if roles.contains("tab")
+                    && !path.owners.is_empty()
+                    && props::direct(plan, parent.0 as usize, PropId::SemanticTag) == Some("header")
+                {
+                    for &index in &path.owners {
+                        owners[index].in_header = true;
+                    }
+                }
                 if fieldsets.contains(&parent.0) {
                     path.in_fieldset = true;
                     path.inherits |=
@@ -523,6 +532,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                             changing: replaceable,
                             replaceable,
                             in_fieldset: false,
+                            in_header: false,
                         });
                         path.owned = groups.len() == 1;
                     }
@@ -605,11 +615,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
-            segments |= (radio
-                || tab
-                    && crate::mode::ancestry(plan, plan.node(parent).parent).any(|site| {
-                        props::direct(plan, site.0 as usize, PropId::SemanticTag) == Some("header")
-                    }))
+            segments |= (radio || tab && owner.in_header)
                 && plan.events(&node).any(|event| event == EventKind::Press);
             let menu = groups.contains("menu");
             if handles_keys && (tab || radio || menu) {

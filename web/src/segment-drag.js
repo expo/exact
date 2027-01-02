@@ -8,7 +8,7 @@
     root.addEventListener('click',e=>{
         const from=start;
         start=null;
-        if(!from||!e.detail||e.defaultPrevented||!from.isConnected)return;
+        if(!from||!e.isTrusted||!e.detail||e.defaultPrevented||!from.isConnected)return;
         if(e.target!==from.parentNode&&(e.pointerType==='mouse'||!from.contains(e.target)))return;
         const to=button(from.getRootNode().elementFromPoint(e.clientX,e.clientY));
         if(!to||to===from||to.parentNode!==from.parentNode)return;
