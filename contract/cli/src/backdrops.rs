@@ -49,7 +49,7 @@ pub(super) fn notes(target: &str, rows: &BTreeSet<Backdrop>) -> BTreeSet<(Span, 
     let note = |row: &Backdrop| {
         Some(match target {
             "macos" => (row.span, "On macOS, sheets, alerts and popovers keep the system's dimming. Exact draws this `::backdrop` in the panel preview."),
-            "ios" if row.alert || row.popover || !row.painted_panel => (row.span, "On iOS, alerts, action sheets, page sheets and popovers keep the system's dimming. To draw this `::backdrop`, set `navigationPresentation=\"overlay\"` on a modal dialog and omit sheet detents and the grabber."),
+            "ios" if row.alert || row.popover || !row.painted_panel => (row.span, "On iOS, alerts, action sheets, page sheets and popovers keep the system's dimming. To draw this `::backdrop`, set `navigationPresentation=\"overlay\"` on a modal dialog."),
             "android" if row.alert => (row.span, "Android shows this alert over the system's own dimming and does not draw its `::backdrop`."),
             "linux" if row.popover && row.blur.is_some() => (row.span, "Linux draws the colour of a `::backdrop` only when `showModal` opens the dialog. It does not dim a popover and does not blur the page."),
             "android" | "linux" if row.popover => (row.span, "Android and Linux do not dim the page behind a popover. They draw the `::backdrop` only when `showModal` opens the dialog."),

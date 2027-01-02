@@ -97,7 +97,7 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
             registry.contains("UIBlurEffect(style: .systemUltraThinMaterial)"),
             backdrop
         );
-        let bytes = 32 + 4 * u32::from(side) + 12 * u32::from(backdrop);
+        let bytes = 36 + 4 * u32::from(side) + 12 * u32::from(backdrop);
         let (h, _) = scene_headers(false, true, true, true, images, false);
         std::fs::write(dir.path().join("Scene.h"), h).unwrap();
         let source = dir.path().join("bridge.c");

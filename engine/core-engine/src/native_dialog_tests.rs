@@ -1332,6 +1332,9 @@ fn modal_placement_keeps_the_authored_edges_and_presentation() {
       dialog id="sheet" aria-label="Sheet" testId="sheet" navigationPresentation="sheet" background-color="white"
       dialog id="overlay" aria-label="Overlay" testId="overlay" navigationPresentation="overlay"
       dialog id="top" aria-label="Top" testId="top" position="absolute" top=0
+      button "Open" commandfor="dual" command="show-modal"
+      dialog id="dual" aria-label="Dual" testId="dual" popover="auto" background-color="white" position="absolute" top=0
+      dialog id="static" aria-label="Static" testId="static" background-color="white" top=0
       dialog id="fill" aria-label="Fill" testId="fill" position="absolute" inset=0 navigationPresentation="overlay"
 "#,
     );
@@ -1341,6 +1344,8 @@ fn modal_placement_keeps_the_authored_edges_and_presentation() {
         ("overlay", 2),
         ("top", 4),
         ("fill", 6),
+        ("dual", 4),
+        ("static", 0),
     ] {
         let node = host.node(name);
         let row = host.scene.row::<exact_scene::Dialog>(node).unwrap().0;

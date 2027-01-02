@@ -999,7 +999,7 @@ impl Dialogs {
             };
             let placement = numbers
                 .id(node)
-                .filter(|_| root.kind == 1)
+                .filter(|_| root.accepts_modal && matches!(root.kind, 1 | 3))
                 .map_or(0, |slot| {
                     let props = reader.get(slot).and_then(|r| r.properties.carried());
                     let mode = match props
@@ -1010,9 +1010,9 @@ impl Dialogs {
                         Some(Value::Str(s)) if *s == "overlay" => 2,
                         _ => 0,
                     };
-                    let pinned = _core
-                        .computed_style(slot)
-                        .is_some_and(|s| s.insets.iter().any(|v| !matches!(v, StyleValue::Auto)));
+                    let pinned = _core.computed_style(slot).is_some_and(|s| {
+                        s.position != 0 && s.insets.iter().any(|v| !matches!(v, StyleValue::Auto))
+                    });
                     mode | (u32::from(pinned) << 2)
                 });
             let dialog = Dialog::new(

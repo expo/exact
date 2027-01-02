@@ -280,6 +280,7 @@ fn dialog_presentation_is_a_literal_and_only_sheets_take_detents() {
     };
     compile(r#""sheet" background-color="white" navigationDetent="medium""#).unwrap();
     compile(r#""overlay""#).unwrap();
+    compile(r#""overlay" navigationGrabber="auto""#).unwrap();
     for attrs in [
         r#""push""#,
         r#""overlay" navigationDetent="medium""#,

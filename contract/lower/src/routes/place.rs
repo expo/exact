@@ -357,10 +357,10 @@ impl NavPlace {
                         a.span,
                     );
                 }
-                if overlay && (has("navigationDetent") || has("navigationGrabber")) {
+                if overlay && crate::sites::requires_sheet(attrs) {
                     return err(
                         "lower-attr-value",
-                        r#"Detents and grabbers belong to sheets. Use navigationPresentation="sheet" or remove navigationDetent and navigationGrabber."#,
+                        r#"Detents and explicit grabber visibility belong to sheets. Use navigationPresentation="sheet" or remove navigationDetent and navigationGrabber."#,
                         a.span,
                     );
                 }

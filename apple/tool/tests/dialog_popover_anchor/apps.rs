@@ -360,7 +360,10 @@ fn dialogs_keep_their_place_in_every_kind_of_page() -> Result<()> {
                 .replace("component App:", "component App:\n  state note = \"\"")
                 .replace(
                     "      text \"Foot\"",
-                    r#"      scroll height=60:
+                    r#"      button "Open sheet" commandfor="sheet" command="show-modal"
+      dialog id="sheet" aria-label="Painted sheet" navigationPresentation="sheet" background-color="white":
+        button "Close sheet" commandfor="sheet" command="close" height=44
+      scroll height=60:
         button "Open note" commandfor="note" command="show-modal"
         column height=1800
         dialog id="note" navigationPresentation="overlay" width=280 padding=12 aria-label="Edit":
@@ -433,6 +436,12 @@ final class Observe: XCTestCase {{
         XCTAssertTrue(close.waitForNonExistence(timeout: 10), "\(name) \(dialog) stays")
       }}
       if name == "dialog-plain" {{
+        app.buttons["Open sheet"].tap()
+        let closeSheet = app.buttons["Close sheet"]
+        XCTAssertTrue(closeSheet.waitForExistence(timeout: 5))
+        XCTAssertLessThan(closeSheet.frame.midY, window.height / 3)
+        closeSheet.tap()
+        XCTAssertTrue(closeSheet.waitForNonExistence(timeout: 5))
         app.buttons["Open note"].tap()
         let field = app.textFields["Note"]
         let done = app.windows.firstMatch.buttons["Done"]

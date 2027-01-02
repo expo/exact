@@ -950,3 +950,34 @@ fn a_view_box_joined_by_signs_keeps_its_ratio() {
         assert_eq!((width, height), (120., 60.), "{id}");
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn dialog_presentation_overrides_paint_before_the_first_owner_report() {
+    let plan = compile(
+        r#"component App:
+  view:
+    main width="100%" height="100%" interactive-widget="resizes-visual":
+      dialog id="sheet" aria-label="Sheet" navigationPresentation="sheet" background-color="white":
+        scroll testId="sheet-port" height=874:
+          text "Sheet"
+      dialog id="overlay" aria-label="Overlay" navigationPresentation="overlay" position="absolute" inset=0:
+        scroll testId="overlay-port" height=874:
+          text "Overlay"
+"#,
+    );
+    let mut sample = sample_at(402., 874.);
+    sample.safe_area.top = 86.;
+    sample.keyboard_height = 280.;
+    let mut engine = grouped::uikit(&plan, host(sample.viewport()));
+    engine.open("/").unwrap();
+    engine.resize_with_sample(sample);
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let terms = ["sheet-port", "overlay-port"].map(|name| {
+        let node = node_id(&mut engine, name);
+        let port = engine.scroll_terms(scene.header.revision, node).unwrap();
+        (port.overlap.top, port.keyboard.bottom)
+    });
+    assert_eq!(terms, [(0., 0.), (86., 280.)]);
+}
