@@ -520,6 +520,18 @@ pub(crate) fn sections(
     class: ClassRows<'_>,
     declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Vec<Node>, LowerError> {
+    let (header, children) = match children.split_first() {
+        Some((first @ Node::Element { tag, attrs, .. }, rest))
+            if crate::search::is_search(tag, attrs)
+                && attrs.iter().any(|a| {
+                    a.name == "searchBarPlacement"
+                        && matches!(&a.value, Expr::Str(s, _) if s == "list-header")
+                }) =>
+        {
+            (Some(first), rest)
+        }
+        _ => (None, children),
+    };
     // A section made by a loop or a condition may stand first or follow others.
     let fixed_start = matches!(children.first(), Some(Node::Element { .. }));
     let mut sections = children
@@ -543,6 +555,9 @@ pub(crate) fn sections(
         }
     } else if list.source {
         inset::source_list(&mut sections, &actions::chevron(class.cx));
+    }
+    if let Some(header) = header {
+        sections.insert(0, header.clone());
     }
     Ok(sections)
 }
