@@ -570,7 +570,7 @@ pub(crate) unsafe fn factory_from_jni(
 }
 
 #[cfg(all(exact_app_library, exact_app_sockets))]
-session_jni!(Java_exact_android_LibrarySocketsNative_install(
+session_jni!(Java_exact_android_LibrarySocketsInstall_install(
     env, session: &mut Session, factory: JObject,
 ) -> (), fallback(()) {
     match factory_from_jni(env, factory) {

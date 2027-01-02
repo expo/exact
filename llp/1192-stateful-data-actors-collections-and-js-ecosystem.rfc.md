@@ -67,7 +67,8 @@ can exit only once the lookup returns.
 Development and release APKs support WebSockets and `exact:secrets`.
 A release requires secure WebSockets, including in grants the bundle drops.
 Only a module that keeps a `net.websocket` grant links the actor's socket
-client and checks for silence.
+client and checks for silence. Sockets alone link no HTTP client. Compiled
+code gets its own HTTP client only with a `net.fetch` grant in `app.json`.
 Sockets use the WebSocket client of
 compiled libraries, which asks Rust for the addresses and port to dial. Rust resolves the
 name and applies the address check of `exact:http` with the `net.websocket`

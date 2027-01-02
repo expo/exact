@@ -670,7 +670,7 @@ exact check android --release
 exact build android --release
 ```
 
-The release requires `wss://` for every socket grant, even one the code never uses. The token stays in the app's private files under a key of the Android Keystore, so after a restart the app connects again without a new sign-in.
+In a release, every socket grant of the actor must permit secure WebSockets only, even a grant the code never uses. `net.websocket wss://feed.example.com` and `net.websocket wss:` both do. The release was run on an Android 10 emulator and not yet on a phone. The token stays in the app's private files under a key of the Android Keystore, so after a restart the app connects again without a new sign-in.
 
 For development with a server on your computer, grant its loopback address, as in `net.fetch http://127.0.0.1:8787` and `net.websocket ws://127.0.0.1:8787`, and forward the port to the device:
 

@@ -28,9 +28,6 @@ import javax.net.ssl.SSLEngineResult
 
 internal object LibrarySocketsNative {
     @JvmStatic
-    external fun install(handle: Long, factory: LibrarySocketsFactory)
-
-    @JvmStatic
     external fun onEvent(
         poolCtx: Long,
         id: Long,

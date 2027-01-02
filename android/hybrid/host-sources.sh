@@ -3,7 +3,7 @@ has_ibc=$app_ibc has_app_http=$app_http has_app_upload=$app_upload has_app_downl
 has_ibex_http=0
 [ "$has_app_http$has_ibc" != 11 ] || has_ibex_http=1
 has_library_http=0
-[ "$has_app_http$has_app_code" != 11 ] || has_library_http=1
+[ "$app_code_http$has_app_code" != 11 ] || has_library_http=1
 has_library_sockets=0
 [ "${app_code_sockets:-0}$has_app_code" != 11 ] || has_library_sockets=1
 
