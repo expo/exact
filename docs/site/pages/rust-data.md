@@ -25,6 +25,14 @@ impl App {
 
 Use [generated records](rust.md#match-the-types) from `exact_types` in place of positional `Value` fields. Replace `Answer::Later` and `parse` with an [awaited request](rust.md#send-a-request). Move any [crate dependencies](rust.md#use-other-crates) to a manifest beside `app.rs`.
 
+A data crate ran in its own process. On native hosts, `app.rs` runs in the app's process. A crash there ends the app. Return an error for failures the caller can handle.
+
+## Send a file
+
+Native code can read any file the operating system lets the app read. An Exact `fs.read` grant cannot restrict it. Keep the operating system's permission to use a picked file for as long as the upload needs it.
+
+On the web, return `URL.createObjectURL(file)` as the picked file's `path`. Pass that string to `http::put(url).body_file(path)` or `http::background_upload(url, path)`. For part of a file use `.body_file_range(path, offset, length)`. Revoke the URL after the upload finishes. Closing the page ends the transfer.
+
 ## Keep a secret
 
 Move each `secret.keep` grant to the `grants` array in `app.json`. Use [the secrets API](rust.md#keep-secrets-and-hardware-keys). Check when each write should happen. A completed write survives a later error in the method.
