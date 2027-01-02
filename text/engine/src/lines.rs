@@ -973,7 +973,6 @@ pub struct LineJob {
     pub continuation: bool,
     break_cursor: usize,
     filtering_band: bool,
-    /// The next line takes the first gap at `block` if its first word fits none there.
     stays: bool,
     /// Regular choices first, then emergency choices, as in `Scan::seen`.
     choices: [Vec<BreakPoint>; 2],
