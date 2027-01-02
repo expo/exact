@@ -93,6 +93,7 @@ private final class MacOuterShadowView: SceneIdentifiedView {
     @MainActor func paint(_ layer: CAShapeLayer) {
       let rect = box.insetBy(dx: -spread, dy: -spread)
       (layer.path, layer.contents, layer.mask) = (nil, nil, nil)
+      layer.contentsScale = scale
       guard color & 255 != 0, !rect.isEmpty else { return }
       let dx = (offset.width * scale).rounded() / scale
       let dy = (offset.height * scale).rounded() / scale
@@ -108,7 +109,7 @@ private final class MacOuterShadowView: SceneIdentifiedView {
       // A blur of 32 pixels is smooth when it is stretched, so a wider one needs no more.
       let fit = min(
         scale, 32 / blur, (Self.maxPixels / 4 / (extent.width * extent.height)).squareRoot(),
-        Self.maxSide / max(extent.width, extent.height))
+        (Self.maxSide - 1) / max(extent.width, extent.height))
       layer.frame = extent
       layer.contents = macDrawBitmap(extent.size, fit, space) { ctx in
         let width = CGFloat(ctx.width)
@@ -121,6 +122,7 @@ private final class MacOuterShadowView: SceneIdentifiedView {
         ctx.fillPath()
       }
       let mask = MacBoxBorder.suppress(CAShapeLayer())
+      mask.contentsScale = scale
       mask.frame = CGRect(origin: .zero, size: extent.size)
       mask.bounds = extent
       mask.path = CGPath(rect: extent, transform: nil).subtracting(boxPath)

@@ -458,6 +458,10 @@ final class ReferenceDrawShadowView: NSView {
       shadows.sync(box, 1, snap, host)
       let carrier = shadows.outerCarriers(for: 1)[0]
       carrier.updateLayer()
+      let shape = carrier.layer!.sublayers![0]
+      precondition(
+        [shape, shape.mask ?? shape].allSatisfy { $0.contentsScale == 2 },
+        "\(name): a path drawn at the scale of points")
       let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
       host.cacheDisplay(in: host.bounds, to: rep)
       let scale = rep.pixelsWide / 80
