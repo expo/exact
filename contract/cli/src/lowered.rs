@@ -189,6 +189,16 @@ fn compile_path_lowered(
             PathMode::Check(checked) => (ComponentTier::Frames, true, Some(&mut checked.holes)),
         };
         let host = cx.page_target.clone();
+        if checking
+            && host.as_deref() == Some("web")
+            && (file.collections().len() > 1
+                || file
+                    .collections()
+                    .iter()
+                    .all(|d| d.partition.is_none() && d.served.is_none()))
+        {
+            select_browser_collections(&mut file, &mut sources);
+        }
         sources.allow_web_options = checking || cx.authored_test && host.as_deref() == Some("web");
         let target = (capture, surfaces, profile, checking, tier, host.as_deref());
         compile_loaded_lowered(
@@ -212,6 +222,13 @@ fn compile_path_lowered(
         warned.extend(own);
     }
     refused.join(compiled)
+}
+
+fn select_browser_collections(file: &mut File, sources: &mut sources::Sources) {
+    file.select_browser_collections();
+    if let Some(selected) = sources.selected.as_deref_mut() {
+        selected.select_browser_collections();
+    }
 }
 
 /// Compile an admitted publication using the same loader as the build CLI.
@@ -303,6 +320,10 @@ pub(crate) fn compile_publication_in(
             );
         }
         sources.allow_web_options = target == Some("web");
+        let browser = !port && sources.allow_web_options && !file.collections().is_empty();
+        if browser {
+            select_browser_collections(&mut file, &mut sources);
+        }
         // All shipping targets (`CoreEngine` on Apple/Android/Desktop and `exact-static-web`)
         // execute Format-6 `FRAMES_FORMAT_DIGEST` framed components natively (`LLP 1243.002` D2/D3).
         // Collection-port builds still keep components inline inside `CollectionPlan` (via
@@ -313,7 +334,7 @@ pub(crate) fn compile_publication_in(
             capture,
             true,
             contract_lower::Profile::Web,
-            port,
+            port || browser,
             tier,
             target,
         );
@@ -501,7 +522,7 @@ pub(crate) fn compile_file_lowered<'a>(
     finalize_account: Option<&'a mut FinalizeAccount<'a>>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
-    compile_file_lowered_with_holes(
+    let mut result = compile_file_lowered_with_holes(
         &mut cx,
         file,
         assets,
@@ -513,7 +534,13 @@ pub(crate) fn compile_file_lowered<'a>(
         (None, false),
         BTreeMap::new(),
         None,
-    )
+    );
+    // A file with a path gets these where its errors are resolved.
+    if let Err(all) = &mut result {
+        let lines = crate::store_lines::StoreLines::of(file);
+        all.iter_mut().for_each(|e| lines.add_to(e));
+    }
+    result
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -889,7 +916,9 @@ fn compile_file_as_shared<'a>(
                 }
                 // A component nothing uses is not lowered; its literal values
                 // are checked as the lint checks them (LLP 1156.005 D3).
-                let unused = contract_lower::lint_unused_with_views(file, Some(&declared_views));
+                let mut unused =
+                    contract_lower::lint_unused_with_views(file, Some(&declared_views));
+                unused.extend(contract_lower::unowned_schedules(file));
                 match unused.is_empty() {
                     true => Ok(built),
                     false => Err(each(unused)),
@@ -911,8 +940,7 @@ fn compile_file_as_shared<'a>(
         related.chain([(e.span, &*e.message)])
     });
     let warnings = lower_warnings.iter().map(|e| (e.span, &*e.message));
-    let at = (errors.chain(warnings)).flat_map(|(span, text)| shared.standing(span, text));
-    let at = shared.alike(at.collect());
+    let at = shared.apart(errors.chain(warnings), result.is_err());
     if !at.is_empty() {
         let mut error = CompileError::from(contract_lower::LowerError {
             id: CALLS_APART,
