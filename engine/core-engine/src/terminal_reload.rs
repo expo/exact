@@ -118,7 +118,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(store) = self.admitted.root_settings() {
             admitted.set_root_settings(store.clone());
         }
-        Self::build_shell(admitted, id, |_| self.window.sibling(), self.host.sibling())
+        #[cfg_attr(not(exact_canvas_images), expect(unused_mut))]
+        let mut sibling =
+            Self::build_shell(admitted, id, |_| self.window.sibling(), self.host.sibling())?;
+        #[cfg(exact_canvas_images)]
+        {
+            sibling.view.sites.portable_symbols = self.view.sites.portable_symbols;
+        }
+        Ok(sibling)
     }
 
     fn open_with_terminal_carry(

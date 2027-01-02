@@ -139,7 +139,10 @@ pub fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             "exact_app_http",
         ),
         (
-            plan.app_direct && plan.app_code && plan.ibex_carrier,
+            plan.app_direct
+                && plan.app_code
+                && (plan.ibex_carrier
+                    || plan.piece == "account-origin" && !plan.data_actor.is_empty()),
             "exact_app_direct",
         ),
         (
@@ -208,7 +211,7 @@ pub(super) fn target_directory(
     if plan.app_modules {
         directory.as_mut_os_string().push("-app-modules");
     }
-    if plan.script_streams {
+    if plan.script_streams || plan.account_module_streams {
         directory.as_mut_os_string().push("-streams");
     }
     if plan.app_socket {
@@ -256,6 +259,7 @@ pub fn build_target_origin_archive_with_options(
 ) -> Result<(PathBuf, String, String)> {
     let selected = OriginArchive::for_target(envelope, plan)?;
     let mut flags = target_flags(plan);
+    flags.extend(collection_flags(selected.collection));
     let directory = target_directory(out, selected, timer, plan, &flags);
     let dir_str = directory
         .to_str()
@@ -306,6 +310,9 @@ pub fn build_target_origin_archive_with_options(
     super::streams::archive(&plan.event_streams, &mut args, &mut flags);
     if account && plan.app_modules {
         args.extend(strings(&["--features", "account-modules"]));
+        if plan.account_module_streams {
+            args.extend(strings(&["--features", "account-module-streams"]));
+        }
     }
     if account && !plan.data_actor.is_empty() {
         account_actor(&plan.data_actor, plan.app_socket, &mut args);
@@ -468,6 +475,7 @@ pub(super) fn command(
     (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
     let mut flags = Vec::new();
+    flags.extend(collection_flags(selected.collection));
     let images = hooks.images;
     catalogue_flags(&mut flags, catalogue, images);
     let needs_native = selected.list_selection
@@ -747,6 +755,11 @@ pub(super) fn command(
     Ok((cargo, args))
 }
 
+fn collection_flags(collection: OriginCollection) -> impl Iterator<Item = &'static str> {
+    let local = !matches!(collection, OriginCollection::Served { .. });
+    cfgs([(local, "exact_local_collection")])
+}
+
 pub(super) fn archive_directory(
     out: &Path,
     private: Option<&Path>,
@@ -755,6 +768,8 @@ pub(super) fn archive_directory(
 ) -> PathBuf {
     let name = match collection {
         OriginCollection::Flat => "rust-origin",
+        OriginCollection::Served { timed: false } => "rust-origin-source",
+        OriginCollection::Served { timed: true } => "rust-origin-served",
         OriginCollection::Projected => "rust-origin-projected",
         OriginCollection::Notebook => "rust-origin-notebook",
     };

@@ -8,18 +8,18 @@ use exact_core_engine::Capability;
 use exact_engine_api::{Call, Engine};
 #[cfg(not(any(exact_local_calls, exact_rust_sources)))]
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
-#[cfg(all(exact_app_http, not(exact_no_library_http)))]
+#[cfg(exact_library_http)]
 use exact_library_session::network::MakeClient;
 #[cfg(exact_app_sockets)]
 use exact_library_session::sockets::MakeSocketClient;
 pub use exact_library_session::{abi, AppLibraries, Libraries};
 use std::sync::Arc;
-#[cfg(any(all(exact_app_http, not(exact_no_library_http)), exact_app_sockets))]
+#[cfg(any(exact_library_http, exact_app_sockets))]
 use std::sync::OnceLock;
 
-#[cfg(all(exact_app_http, not(exact_no_library_http)))]
+#[cfg(exact_library_http)]
 use crate::library_factory::AndroidHttpInstall;
-#[cfg(all(exact_app_http, not(exact_no_library_http)))]
+#[cfg(exact_library_http)]
 pub use crate::library_factory::MakeTransfers;
 
 enum State {
@@ -33,7 +33,7 @@ enum State {
 /// the libraries close and answers arriving during teardown cannot wake a dead owner.
 pub(crate) struct AppLibraryState {
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
-    #[cfg(all(exact_app_http, not(exact_no_library_http)))]
+    #[cfg(exact_library_http)]
     http: Arc<OnceLock<AndroidHttpInstall>>,
     #[cfg(exact_app_sockets)]
     sockets: Arc<OnceLock<Arc<MakeSocketClient>>>,
@@ -67,6 +67,8 @@ pub(crate) struct AppLibraryState {
     packages_dirty: Arc<std::sync::atomic::AtomicBool>,
     epoch: u64,
     account: Option<String>,
+    #[cfg(test)]
+    pub(crate) account_copies: u32,
     state: State,
 }
 
@@ -74,7 +76,7 @@ impl Default for AppLibraryState {
     fn default() -> Self {
         Self {
             wake: None,
-            #[cfg(all(exact_app_http, not(exact_no_library_http)))]
+            #[cfg(exact_library_http)]
             http: Arc::new(OnceLock::new()),
             #[cfg(exact_app_sockets)]
             sockets: Arc::new(OnceLock::new()),
@@ -108,6 +110,8 @@ impl Default for AppLibraryState {
             packages_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             epoch: 0,
             account: None,
+            #[cfg(test)]
+            account_copies: 0,
             state: State::Pending(Vec::new()),
         }
     }
@@ -134,7 +138,7 @@ impl Drop for AppLibraryState {
 }
 
 impl AppLibraryState {
-    #[cfg(all(exact_app_http, not(exact_no_library_http)))]
+    #[cfg(exact_library_http)]
     pub(crate) fn set_http(&self, install: AndroidHttpInstall) {
         let _ = self.http.set(install);
     }
@@ -168,7 +172,7 @@ fn unavailable_reply() -> Reply {
 
 impl Session {
     /// Installs the per-opening pooled HTTP client factory for compiled app libraries.
-    #[cfg(all(exact_app_http, not(exact_no_library_http)))]
+    #[cfg(exact_library_http)]
     pub fn install_library_http(&mut self, make_client: Arc<MakeClient>) {
         self.app_libraries.set_http(AndroidHttpInstall {
             make_client,
@@ -179,7 +183,7 @@ impl Session {
 
     /// Installs the per-opening pooled HTTP client factory together with file root and
     /// background transfer backend factory.
-    #[cfg(all(exact_app_http, not(exact_no_library_http)))]
+    #[cfg(exact_library_http)]
     pub fn install_library_http_with_options(
         &mut self,
         make_client: Arc<MakeClient>,
@@ -267,7 +271,7 @@ impl Session {
             exact_app_sockets
         ))]
         {
-            #[cfg(all(exact_app_http, not(exact_no_library_http)))]
+            #[cfg(exact_library_http)]
             let http = self.app_libraries.http.clone();
             #[cfg(exact_app_sockets)]
             let sockets_cell = self.app_libraries.sockets.clone();
@@ -332,7 +336,7 @@ impl Session {
                 crate::library_factory::build_android_library_bundle(
                     grants,
                     crate::library_factory::AndroidBundleInputs {
-                        #[cfg(all(exact_app_http, not(exact_no_library_http)))]
+                        #[cfg(exact_library_http)]
                         http: Some(crate::library_factory::AndroidHttpSource::Cell(
                             http.clone(),
                         )),
@@ -401,7 +405,7 @@ impl Session {
             exact_app_sockets
         )))]
         {
-            #[cfg(all(exact_app_http, not(exact_no_library_http)))]
+            #[cfg(exact_library_http)]
             {
                 let http = self.app_libraries.http.clone();
                 libraries.install(app, platform, |grants| {
@@ -413,7 +417,7 @@ impl Session {
                     )
                 })?;
             }
-            #[cfg(any(not(exact_app_http), exact_no_library_http))]
+            #[cfg(not(exact_library_http))]
             libraries.install(app, platform, |_| {
                 Ok((exact_library_session::NoNetwork, ()))
             })?;
@@ -438,18 +442,25 @@ impl Session {
 
     /// Closes open compiled libraries (stopping their requests and failing waiting calls) when
     /// an auth fence, navigation reset, or account change occurs.
-    pub(crate) fn sync_app_libraries_account(&mut self, fenced: bool) {
+    pub(crate) fn sync_app_libraries_account(&mut self, account_changed: bool) {
         let epoch = self.engine.navigation_epoch();
         let account = self.engine.account_seal();
-        let changed = fenced
+        let changed = account_changed
             || epoch != self.app_libraries.epoch
             || self.app_libraries.account.as_deref() != account;
+        if !changed {
+            return;
+        }
         self.app_libraries.epoch = epoch;
         self.app_libraries.account = account.map(str::to_owned);
-        if changed {
-            if let State::Ready(libraries) = &mut self.app_libraries.state {
-                libraries.reset("the account changed");
-            }
+        #[cfg(test)]
+        {
+            self.app_libraries.account_copies += 1;
+        }
+        #[cfg(all(exact_local_calls, any(test, exact_app_packages)))]
+        self.retire_compiled_packages();
+        if let State::Ready(libraries) = &mut self.app_libraries.state {
+            libraries.reset("the account changed");
         }
     }
 
@@ -556,7 +567,7 @@ impl Session {
         #[cfg(any(test, exact_app_streams))]
         for op in stream_ops {
             let fenced = self.engine.sync_auth_fence();
-            self.sync_app_libraries_account(fenced);
+            self.sync_app_libraries_account(false);
             if fenced {
                 progressed = true;
                 break;
@@ -634,7 +645,7 @@ impl Session {
         }
         for (cap, reply) in answers {
             let fenced = self.engine.sync_auth_fence();
-            self.sync_app_libraries_account(fenced);
+            self.sync_app_libraries_account(false);
             if !fenced {
                 let _ = self.engine.deliver(&cap, reply);
             }
@@ -721,8 +732,7 @@ impl Session {
     #[cfg(not(exact_local_calls))]
     pub(crate) fn pump_with_app_libraries(&mut self, now_ms: u64) {
         for _ in 0..16 {
-            let fenced = self.engine.sync_auth_fence();
-            self.sync_app_libraries_account(fenced);
+            self.engine.sync_auth_fence();
             let mut progressed = self.drain_app_libraries(false);
             let _ = self.loader.pump(
                 crate::core_engine::core(&mut self.engine),
@@ -732,7 +742,7 @@ impl Session {
             let calls = self.engine.released_calls();
             for call in calls {
                 if self.engine.sync_auth_fence() {
-                    self.sync_app_libraries_account(true);
+                    self.sync_app_libraries_account(false);
                     progressed = true;
                     break;
                 }
@@ -753,7 +763,7 @@ impl Session {
                     if !self.engine.sync_auth_fence() {
                         let _ = self.engine.deliver(&call.capability, reply);
                     } else {
-                        self.sync_app_libraries_account(true);
+                        self.sync_app_libraries_account(false);
                     }
                     progressed = true;
                 }

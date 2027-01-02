@@ -48,7 +48,7 @@ pub fn test_sources_build(app: &Path, plan: &exact_plan::Plan, map: &contract::S
             // Local imports have already been checked against their generated interfaces.
             module.checked_by_bundler()
                 || matches!(
-                    app_data::types::check(&root, plan, map, &inputs, None, None),
+                    app_data::types::check(&root, plan, map, &inputs, None, None, None),
                     Ok(None)
                 )
         }
@@ -69,6 +69,7 @@ pub fn test_sources_build(app: &Path, plan: &exact_plan::Plan, map: &contract::S
                         &ts_inputs,
                         Some(&ts_sources),
                         direct.as_ref(),
+                        None,
                     ),
                     Ok(None)
                 )

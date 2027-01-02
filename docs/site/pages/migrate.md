@@ -98,7 +98,7 @@ Then check the app for each platform you ship. A check without a host covers onl
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 32 `@exact/*` packages: `age-range`, `app-icon`, `auth-session`, `background`, `barcode-scanner`, `bluetooth`, `calls`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `keyboard`, `language-model`, `local-auth`, `local-network`, `local-server`, `location`, `login-item`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `pencil`, `photos`, `sensors`, `shader`, `sign-in`, `translation`, `vision` and `webview`. For a Convex backend, import [`@exact/convex`](typescript.md#use-convex) in `app.ts`.
+Exact 3 has 33 `@exact/*` packages. They are `age-range`, `app-icon`, `auth-session`, `background`, `barcode-scanner`, `bluetooth`, `calls`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `ink`, `keyboard`, `language-model`, `local-auth`, `local-network`, `local-server`, `location`, `login-item`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `pencil`, `photos`, `sensors`, `shader`, `sign-in`, `translation`, `vision` and `webview`. For a Convex backend, import [`@exact/convex`](typescript.md#use-convex) in `app.ts`.
 
 Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. Adding a grant cannot enable a missing operation. On a web page with account sign-in, `writeText` and `writeHtml` are the only package operations you can call.
 
@@ -243,7 +243,7 @@ action follow(url: string):
 
 ## Move app logic and data
 
-On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` only if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Each window keeps its own actor under the shared login. Keep private records in the account collection.
+On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` only if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Only the sources listed in `dataActor.sources` share state within a window. Keep private records in the account collection.
 
 In a standalone iOS or macOS app with a local or account collection, a [compiled stream](rust.md#stream-values-to-a-screen) can update a transcript beside the room list. In an account app, use the [sign-in state](sign-in.md#keep-records-per-account) to start reading when the person signs in. In a local app, omit `when signedIn`.
 
@@ -277,7 +277,7 @@ impl Rooms {
 
 Use `EveryStream<T>` if the reader needs every update in order. The [Mac collection example](../../@main/host/macos/tests/app_code_combine.rs) pairs this Rust source with an ordered counter in `app.swift`.
 
-In an iOS or Mac account app, export compiled sources and call them from Contract instead of importing `exact:app` or `exact:table` in `app.ts`. On macOS, the check and build refuse either import. On iOS, `exact check ios` accepts them, but calls through `app.ts` fail in the built app.
+In an iOS or Mac account app, [call compiled functions from `app.ts`](rust.md#call-rust-from-typescript) with `exact:app` and build tables with `exact:table`. To import `exact:table`, export at least one direct function from a compiled file, such as `exact_app::export!(direct: score);` in `app.rs`. For sources in `dataActor.sources`, each window starts a fresh actor when the login changes. On iOS you can omit `dataActor` to run each call independently.
 
 The same library can also answer a request once. For example, to request a caption only while the draft has text, export a compiled `caption` function that returns a string and bind it in the room view.
 

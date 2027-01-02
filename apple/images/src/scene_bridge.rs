@@ -29,18 +29,12 @@ impl ImageProducer {
     }
 }
 
-/// Each pair maps an image publication to the core revision that produced it.
-#[derive(Clone, Copy)]
-struct ShownFrames {
-    current: (u64, u64),
-    previous: (u64, u64),
-}
-
 /// Companion image/vector publisher synchronized with [`CoreEngine`].
 pub struct CoreImageScene {
     pub producer: ImageProducer,
     inner_flight: Option<u64>,
-    inner_shown: Option<ShownFrames>,
+    /// The image frame that the host shows, and the core revision that produced it.
+    inner_shown: Option<(u64, u64)>,
     accessible: bool,
     applied_sizes: BTreeMap<u32, (f32, f32)>,
     /// The revisions that the host refused, in order.
@@ -83,7 +77,6 @@ impl CoreImageScene {
 
     pub(super) fn inner_revision(&self, outer: u64) -> Option<u64> {
         self.inner_shown
-            .map(|frames| frames.current)
             .filter(|&(shown_outer, _)| shown_outer == outer)
             .map(|(_, inner)| inner)
             .or_else(|| {
@@ -92,24 +85,16 @@ impl CoreImageScene {
             })
     }
 
-    // A callback can cross the next publication. Commands and placement reports still
-    // require the frame the host shows or is applying.
+    // A callback can cross the next publication, and a drag names the frame of its press until the
+    // finger lifts. The engine judges them by the generation of their control, as it does without
+    // images. Commands and placement reports still require the frame the host shows or is applying.
     #[cfg(exact_native)]
     pub(super) fn input_revision(&self, outer: u64, event: &Event) -> Option<u64> {
         self.inner_revision(outer).or_else(|| {
-            let (prior, inner) = self.inner_shown?.previous;
-            (prior == outer && matches!(event, Event::Native { .. })).then_some(inner)
+            let (shown, inner) = self.inner_shown?;
+            let accepted = (1..shown).contains(&outer) && !self.refused.contains(&outer);
+            (accepted && matches!(event, Event::Native { .. })).then_some(inner)
         })
-    }
-
-    fn shown(&mut self, outer: u64, inner: u64) {
-        let current = (outer, inner);
-        let previous = match self.inner_shown {
-            Some(frames) if frames.current.0 == outer => frames.previous,
-            Some(frames) => frames.current,
-            None => current,
-        };
-        self.inner_shown = Some(ShownFrames { current, previous });
     }
 
     pub fn take(&mut self, engine: &mut CoreEngine) -> Result<Option<scene::Revision>, String> {
@@ -190,7 +175,8 @@ impl CoreImageScene {
             None => {
                 if let Some(ack) = inner {
                     let _ = engine.acknowledge(ack);
-                    self.shown(self.producer.snapshot().header.revision, ack.revision);
+                    self.inner_shown =
+                        Some((self.producer.snapshot().header.revision, ack.revision));
                 }
                 return Ok(None);
             }
@@ -230,8 +216,7 @@ impl CoreImageScene {
             || delta.header.tables == 0
             || delta.header.tables & !(nodes | text) != 0
             || !delta.removals.is_empty()
-            || self.inner_shown.map(|frames| frames.current)
-                != Some((producer.snapshot().header.revision, delta.header.base))
+            || self.inner_shown != Some((producer.snapshot().header.revision, delta.header.base))
             || delta.children.get(..delta.header.roots as usize) != Some(held.roots.as_slice())
         {
             return Ok(None);
@@ -309,7 +294,7 @@ impl CoreImageScene {
             .map_err(|_| Verdict::OutOfOrder)?;
         let value = if let Some(revision) = self.inner_flight {
             let value = apply(Acknowledgement { revision, ..a })?;
-            self.shown(a.revision, revision);
+            self.inner_shown = Some((a.revision, revision));
             self.inner_flight = None;
             value
         } else {

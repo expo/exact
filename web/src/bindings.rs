@@ -996,6 +996,8 @@ impl Reads<'_> {
             return;
         }
         for (id, node) in plan.nodes_at(parent, arm) {
+            #[cfg(test)]
+            crate::census::record_visit(&plan.facts.publication_work.row_visits);
             let site = NodesId(id as u32);
             if view {
                 inputs.node(plan, site);
@@ -1005,6 +1007,8 @@ impl Reads<'_> {
             self.visit(plan, Some(site), arm, inputs);
         }
         for (_, region) in plan.regions_at(parent, arm) {
+            #[cfg(test)]
+            crate::census::record_visit(&plan.facts.publication_work.row_visits);
             if view {
                 inputs.read(plan, arm, region.subject);
                 inputs.codes.push(region.key);

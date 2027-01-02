@@ -1359,3 +1359,36 @@ fn removing_the_only_axis_value_names_the_conditions_using_it() {
     let edited = apply_all(bare, &[add, remove], &v).unwrap();
     assert_eq!(edited.text, bare.replace("small", "normal"));
 }
+
+#[test]
+fn platform_accent_edit_rebuilds() {
+    let file = "app.forma";
+    let value = "-exact-platform-color(ios #e8833a, AccentColor)";
+    let src = format!("forma t\n\ntheme\n  AccentColor = {value}\n");
+    let folding = exact_forma::check(&src, &vocab()).unwrap();
+    assert!(!exact_forma::export::dtcg(&folding, &vocab())
+        .unwrap()
+        .contains("\"AccentColor\""));
+    let edit = Op::SetToken {
+        name: "AccentColor".into(),
+        when: vec![],
+        value: value.replace("e8833a", "abcdef"),
+        at: None,
+        comment: None,
+    };
+    let result = exact_forma::plan(
+        &[(file.into(), src)],
+        &[(file.into(), edit)],
+        &vocab(),
+        false,
+        exact_forma::Synthetic {
+            file,
+            exprs: &[],
+            retention: None,
+            params: &exact_forma::params::NONE,
+        },
+    )
+    .unwrap();
+    assert_eq!(result.class, exact_forma::Class::Rebuild);
+    assert_eq!(result.changed, [(file.into(), "AccentColor".into())]);
+}

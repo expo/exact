@@ -229,6 +229,7 @@ type Idle = (Arc<Scope>, mpsc::Receiver<Job>, mpsc::Sender<Vec<Event>>);
 
 /// The session's end of a worker. Dropping it ends the module.
 struct Worker {
+    login: u64,
     epoch: u64,
     scope: Arc<Scope>,
     jobs: mpsc::Sender<Job>,
@@ -300,12 +301,27 @@ impl Worker {
         }
     }
 
-    fn new(epoch: u64) -> Self {
+    /// The navigation epoch already counts a sign-out that the engine has not applied.
+    fn is_current(&self, engine: &CoreEngine) -> bool {
+        self.login == engine.seen_auth_epoch() && self.epoch == engine.navigation_epoch()
+    }
+
+    fn restart(&mut self, epoch: u64) -> bool {
+        self.epoch = epoch;
+        self.scope.end();
+        self.scope = Arc::default();
+        let (tx, rx) = mpsc::channel();
+        self.events = rx;
+        self.jobs.send(Job::Reset(self.scope.clone(), tx)).is_ok()
+    }
+
+    fn new(engine: &CoreEngine) -> Self {
         let (jobs, asked) = mpsc::channel();
         let (answers, events) = mpsc::channel();
         let scope = Arc::<Scope>::default();
         Self {
-            epoch,
+            login: engine.seen_auth_epoch(),
+            epoch: engine.navigation_epoch(),
             scope: scope.clone(),
             jobs,
             events,
@@ -401,7 +417,7 @@ impl Actor {
         }
         let progressed = self.reconcile(engine);
         if self.worker.is_none() {
-            self.worker = Some(Worker::new(engine.navigation_epoch()));
+            self.worker = Some(Worker::new(engine));
         }
         self.start(app);
         let worker = self.worker.as_mut().unwrap();
@@ -472,29 +488,22 @@ impl Actor {
 
     // Disconnect the old queue before retrying. A queued value cannot enter the new session.
     fn reset(&mut self, engine: &mut CoreEngine) -> bool {
-        let Some(worker) = self
-            .worker
-            .as_mut()
-            .filter(|w| w.epoch != engine.navigation_epoch())
-        else {
+        let Some(worker) = self.worker.as_mut() else {
             return false;
         };
-        worker.epoch = engine.navigation_epoch();
-        worker.scope.end();
-        worker.scope = Arc::default();
-        let (tx, rx) = mpsc::channel();
-        worker.events = rx;
+        if worker.is_current(engine) {
+            return false;
+        }
+        let login_changed = worker.login != engine.seen_auth_epoch();
         let pending = std::mem::take(&mut worker.pending);
         #[cfg(not(exact_no_actor_modules))]
         self.revoked
             .extend(std::mem::take(&mut worker.operations).into_keys());
-        if worker
-            .jobs
-            .send(Job::Reset(worker.scope.clone(), tx))
-            .is_err()
-        {
+        if login_changed || !worker.restart(engine.navigation_epoch()) {
             self.worker = None;
         }
+        // A sibling fence rotates reply authority. Only the initiating window
+        // can still have an admitted read that the route did not restart.
         for Pending { cap, .. } in pending.into_values() {
             if !engine.retry_actor_read(&cap) {
                 engine.deliver(&cap, failed("[js:retired]"));
@@ -642,7 +651,7 @@ impl Actor {
                         ActorRead::End => {
                             engine.finish_actor_read(cap);
                             worker.pending.remove(&id);
-                            if worker.epoch != engine.navigation_epoch() {
+                            if !worker.is_current(engine) {
                                 break;
                             }
                             continue;
@@ -655,7 +664,7 @@ impl Actor {
                     if cancel {
                         worker.pending.remove(&id);
                     }
-                    if worker.epoch == engine.navigation_epoch()
+                    if worker.is_current(engine)
                         && worker.jobs.send(Job::Pull(ticket, cancel)).is_err()
                     {
                         self.close(engine);
@@ -663,7 +672,7 @@ impl Actor {
                     }
                 }
             }
-            if worker.epoch != engine.navigation_epoch() {
+            if !worker.is_current(engine) {
                 break;
             }
         }
@@ -677,7 +686,7 @@ impl Actor {
     /// The worker can retire a realm before the window receives its Ended event.
     pub fn awaits(&self, engine: &CoreEngine, ticket: u64) -> bool {
         self.worker.as_ref().is_some_and(|w| {
-            w.epoch == engine.navigation_epoch()
+            w.is_current(engine)
                 && w.operations
                     .get(&ticket)
                     .is_some_and(|call| call.realm == w.realm.load(Ordering::Acquire))

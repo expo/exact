@@ -113,6 +113,11 @@ impl<P> Reader<P> {
         }
     }
 
+    /// Takes the app's drawings in place of those that it has.
+    pub fn set_vectors(&mut self, vectors: Vectors) {
+        self.vectors = vectors;
+    }
+
     pub fn has(&self, source: &str) -> bool {
         self.pictures.size(source).is_some()
     }

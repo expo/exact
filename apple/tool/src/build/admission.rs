@@ -198,6 +198,7 @@ pub(super) fn admit(
         if let Some(account) = origin.as_mut().filter(|o| o.account_sources) {
             account.actor_http =
                 !account.account_actor.is_empty() && super::app_http(app_bytecode.as_deref());
+            account.account_direct = super::app_direct(app_bytecode.as_deref());
             account.account_secrets = super::app_secrets(app_bytecode.as_deref());
         }
         if !compile_only {
@@ -293,7 +294,10 @@ pub(super) fn admit(
         )?;
         let manifest = &*activities::for_plan(manifest, &compiled.0, origin.is_some());
         own.config.script_streams = compiled.1.imports_module_stream() && app_bytecode.is_some();
-        own.packages.script_streams = own.config.script_streams;
+        own.packages.use_stream_pulls(
+            own.config.script_streams,
+            session == Some(Unlinked::AccountCollection),
+        );
         own.activity_presses = activities::pressed(manifest);
         widgets::check_shortcuts(manifest, &compiled.0, &own.packages).map_err(Failure::check)?;
         own.packages

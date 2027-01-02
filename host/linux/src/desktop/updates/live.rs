@@ -1,6 +1,9 @@
 //! One worker owns the pinned session and both sides of an in-window handoff.
 use super::*;
-use crate::{host::Request, Host};
+use crate::{
+    host::{media_for, Art, Request},
+    Host,
+};
 use exact_delivery::{host::STABILITY_MS, Error, Generation};
 use exact_engine_api::{Engine, Verdict};
 use std::collections::BTreeMap;
@@ -80,6 +83,17 @@ impl Installation {
     }
 }
 
+impl Content {
+    /// The drawings and the pictures with which a window opens on a display of this scale.
+    fn opening(&mut self, scale: i32) -> (vector::Catalogue, raster::Opening) {
+        let images = self.app.images.clone();
+        (
+            std::mem::take(&mut self.catalogue),
+            raster::Opening::prepare(images, &self.plan, scale),
+        )
+    }
+}
+
 struct Retired<A, H> {
     host: H,
     app: A,
@@ -114,6 +128,8 @@ fn set_facts(host: &mut Host, facts: &DeliveryFacts) -> Result<(), String> {
 
 fn prepare(
     host: &Host,
+    images: &api::Images,
+    drawings: vector::Catalogue,
     plan: exact_plan::Plan,
     facts: &DeliveryFacts,
     turns: &mut Option<turn::Door>,
@@ -140,7 +156,15 @@ fn prepare(
     if let Some(door) = turns.take_if(|_| reads) {
         crate::host::turn(&mut engine, door.follow());
     }
+    let mut media = media_for(engine.plan());
+    if let Some(media) = &mut media {
+        media.art = Some(Box::new(Art {
+            images: images.clone(),
+            drawings,
+        }));
+    }
     let mut next = Host::mounted(engine, ((), ()), host.size());
+    next.media = media;
     set_facts(&mut next, facts)?;
     if next.delivery.is_some()
         || next.unanswered() != 0
@@ -374,8 +398,15 @@ impl Handoff<Host> for Owner {
                 self.fonts
                     .show(&content.plan)
                     .map_err(|_| Error::Schema("Cannot load the fonts of the GTK release"))?;
-                let next = prepare(current, content.plan, &content.facts, &mut self.turns)
-                    .map_err(|_| Error::Schema("Cannot prepare the replacement GTK view"))?;
+                let next = prepare(
+                    current,
+                    &content.app.images,
+                    content.catalogue,
+                    content.plan,
+                    &content.facts,
+                    &mut self.turns,
+                )
+                .map_err(|_| Error::Schema("Cannot prepare the replacement GTK view"))?;
                 prepared = Some((content.app, content.facts));
                 Ok(next)
             });
@@ -414,7 +445,8 @@ impl Handoff<Host> for Owner {
         self.check_pending = false;
         self.fonts.show(retired.host.engine.plan())?;
         let plan = retired.host.engine.plan().clone();
-        *host = prepare(host, plan, &self.facts, &mut self.turns)?;
+        let (images, drawings) = (&self.app.images, vector::decode(&self.app)?);
+        *host = prepare(host, images, drawings, plan, &self.facts, &mut self.turns)?;
         self.first = None;
         self.stable = false;
         Ok(true)
@@ -612,8 +644,7 @@ impl Installation {
                 });
                 let mut content = health::started(content, &mut session)?;
                 let routed = content.plan.router.is_some();
-                let catalogue = std::mem::take(&mut content.catalogue);
-                let images = content.app.images.clone();
+                let (catalogue, images) = content.opening(channels.scale);
                 let measure = font
                     .prepare(&content.plan)
                     .unwrap_or_else(|| font.measurer());

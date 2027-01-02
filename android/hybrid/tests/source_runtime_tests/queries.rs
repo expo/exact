@@ -233,3 +233,61 @@ fn a_source_streams_to_the_view_from_a_thread_of_its_own() {
             .expect("an answer or a wake");
     }
 }
+
+#[cfg(not(exact_query_files))]
+#[test]
+fn a_worker_answer_arrives_while_the_previous_screen_is_in_flight() {
+    use exact_android::{query_worker, window::AndroidApp, BootInputs};
+    use exact_engine_api::Reply;
+    use exact_plan::Value;
+    use std::sync::{mpsc, Arc};
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  room "/room":
+    when signedIn else redirect login
+  login "/login"
+component App:
+  state signedIn = true
+  resource title = banner() when top(nav).name == "login" as shape string else empty()
+  view:
+    text title
+"#,
+    )
+    .unwrap();
+    let (notify, wakes) = mpsc::channel();
+    let inputs = BootInputs::default().with_linked_sources(
+        (&["banner"], |wake| {
+            Box::new(query_worker(wake, |_| {
+                |_, _, _| Reply::Called(Ok(Value::from("Welcome").to_bytes()))
+            }))
+        }),
+        Arc::new(move || notify.send(()).unwrap()),
+    );
+    let app = AndroidApp::from_bytes(&plan.encode()).unwrap();
+    let mut session = Session::new_in_app_with_hook(
+        &app,
+        1,
+        true,
+        false,
+        "/",
+        None,
+        inputs,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        || {},
+        |_| Ok(()),
+    )
+    .unwrap();
+    session.take_delta().unwrap();
+    app.app.broadcast_fence(2, "/login".into());
+    assert!(session.owner_wake(1));
+    wakes
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert!(session.owner_wake(2));
+    assert!(session.acknowledge_in_flight());
+    session.take_and_acknowledge_delta().unwrap();
+    assert_eq!(scene_texts(session.snapshot()), ["Welcome"]);
+}

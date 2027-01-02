@@ -22,6 +22,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some((site.declaration, paint))
     }
 
+    /// Can a host use the motion styles taken with this display revision?
+    /// The reader epoch covers mounted styles. Viewport calculations and
+    /// positions projected independently of the scene need a live read.
+    pub fn staging_motion(&self, revision: u64) -> bool {
+        // In a product the companion omits transform lists, including matrices.
+        if !self.view.moves || cfg!(all(exact_core_product, exact_box_transforms)) {
+            return false;
+        }
+        #[cfg(exact_translate_math)]
+        if self.view.sites.has_offsets() {
+            return false;
+        }
+        self.session.as_ref().is_some_and(|session| {
+            self.view.status.presenting_head(session.core(), revision)
+                && session.presentation_offsets().is_none()
+        })
+    }
+
     /// Exchange the transforms of the displayed frame with those of a queued press.
     #[cfg(not(exact_core_product))]
     pub fn swap_target_poses(
