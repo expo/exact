@@ -1338,7 +1338,7 @@ always "p":
 ```
 
 ```text
-2:17 [syntax-property-name] a property names a state or a derive by its bare name; fields are stage 2
+2:17 [syntax-property-name] Name a state or derive, such as `count` or `desk.count`. To check a field or list item, give it a derive.
 ```
 
 ### `syntax-property-old`
@@ -7277,6 +7277,7 @@ serve `…` from a named GraphQL root member, as in `pointer "/data/items"`
 
 ```text
 this target cannot open the origin collection `…`
+this target cannot open the origin collection `…` with an account or source. On the web use local collections without a partition or source.
 ```
 
 ### `lower-collection-refresh`
@@ -7354,6 +7355,7 @@ component App:
 ### `lower-collection-window`
 
 ```text
+Place one direct repeat over collection `…` under a virtualized list with literal estimated-item-height.
 place one direct collection repeat under a virtualized list with literal estimated-item-height
 ```
 
@@ -7590,6 +7592,12 @@ The `border-radius` of `decoration …` takes one nonnegative length in points. 
 `decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
 `…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android, Linux or Windows.
 `…` cannot style a decoration. Use `color`, `background-color`, `border-radius`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
+```
+
+### `lower-decoration-unseen`
+
+```text
+`…` has no `decoration`, so this field draws none of its spans. `…` declares `…`. Import each one that the spans name, as in `use { … } from` the path of that file, or declare it in `…`
 ```
 
 ### `lower-default-surface`
@@ -12019,7 +12027,8 @@ app.json auth.kind `password` is not yet supported on `…`. It signs in on iOS,
 Android cannot fill `…` here. Remove the header or use exactAccount() and one Authorization header with `Bearer {secret:…}` on an HTTP source without streaming. Set auth.secret to that name and auth.resource to an HTTPS URL on the source's origin. Use an ASCII DNS name (Punycode for international names) or a canonical IP address on both.
 The `…` host cannot fill the kept secret `…` for this app. Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json.
 The web host cannot fill this app's source secret header with the kept secret `…`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.
-To send `…` from a local Mac collection, set app.id, declare `secret.keep …` without user presence in app.ts, choose a name other than auth.secret and use a non-streaming HTTPS source with a fixed origin.
+To send `…` from a local Mac collection, set app.id, declare `secret.keep …` without user presence in app.ts and use a non-streaming HTTPS source with a fixed origin.
+`…` is the token of this app's account. To send it from a local Mac collection, add `partition account keep-sealed` to the collection.
 ```
 
 ### `unbounded-render-rows`

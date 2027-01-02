@@ -27,7 +27,7 @@ const windowedCases = {
     [['Tab', '0'], ['z', '0'], ['End', '198']]],
 };
 
-export function registerWindowedChoices(published) {
+export function registerWindowedListbox(published) {
   for (const engine of ['chromium', 'firefox', 'webkit']) for (const [name, [source, steps]] of Object.entries(windowedCases)) {
     published(`${engine} virtual listbox keys, ${name}`, `windowed-${name}-${engine}`.replaceAll(' ', '-'), source, '/', async page => {
       // Two frames let the new rows be measured. The list then shows the option and has a row under its middle.
@@ -46,6 +46,18 @@ export function registerWindowedChoices(published) {
         expect(await shown(), key).toEqual([value, true, true]);
       }
       expect(await page.locator('[role=option]').count()).toBeLessThan(100);
+      await page.keyboard.press('Tab');
+      expect(await page.locator(':focus').getAttribute('aria-label')).toBe('After');
+    }, [], {}, engine);
+  }
+  // Only the page can tell that no option shows, so the list mounts its rows to find one. It looks
+  // once, and the next Tab leaves it.
+  for (const engine of ['chromium', 'firefox', 'webkit']) {
+    const row = `text ${windowedLabel} height=24 role="option" visibility="hidden" press=pick(i)`;
+    published(`${engine} virtual listbox without an option to show`, 'windowed-none-' + engine, windowedChoices(row), '/', async page => {
+      await page.locator('input').first().focus();
+      await page.keyboard.press('Tab');
+      expect(await page.locator(':focus').getAttribute('aria-label')).toBe('Options');
       await page.keyboard.press('Tab');
       expect(await page.locator(':focus').getAttribute('aria-label')).toBe('After');
     }, [], {}, engine);
