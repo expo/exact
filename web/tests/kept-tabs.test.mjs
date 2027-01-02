@@ -86,7 +86,7 @@ function model(seed, text = adapter) {
       }
       // An input or end without a stored record survives only in its tab, whose turn waits for its visible owner.
       const memory = p.memory ?? p.tab;
-      const eligible = visible && !p.abandoned && !answered(p) && (p.durable || !memory.dead && !memory.paused && memory.visible && memory.owner === p.owner);
+      const eligible = visible && !p.abandoned && !answered(p) && (p.durable || p.carried || !memory.dead && !memory.paused && memory.visible && memory.owner === p.owner);
       // D4 cannot finish a saved or carried operation while its store is silent or blocked by a frozen connection or transaction.
       const target = w.presses.get(p.joined) ?? p;
       const storage = !target.durable && !target.carried || !w.full && !w.silent && w.available;
@@ -290,7 +290,7 @@ const faults = {
   hiddenSteal: text => replace(text, "const visible = document.visibilityState === 'visible';", 'const visible = true;'),
   retiredAbort: text => replace(text, 'retire() {', 'retire() {for(const c of this.calls.values())c.abort();'),
   noCarry: text => replace(text, 'localStorage.setItem(entry, ', 'void (0, '),
-  failedInput: text => replace(text, 'this.inputs = this.inputs.filter(i => !failed.includes(i));', 'void failed;'),
+  failedInput: text => replace(text, 'this.drop(i => failed.includes(i));', 'void failed;'),
 };
 async function exercise(name, text) {
 
@@ -340,9 +340,45 @@ for (const [name, fault] of Object.entries(faults)) test(`source fault: ${name}`
 
 test('source fault: a page that lost the lock still sends its own copy of a carried press', async () => {
   const fault = replace(adapter, 'this.inputs = this.inputs.filter(i => !i.entry);', '');
-  const told = w => [...w.failures.keys()].filter(s => s.startsWith(statements[3]));
-  expect(told(await randomRun(393))).toEqual([]);
-  expect(told(await randomRun(393, fault))).not.toEqual([]);
+  const requests = async text => {
+    const w = model(701, text); w.network = 'good'; w.settling = true;
+    const a = w.open('a'), b = w.open('a'); await w.pump(50);
+    press(w, a); w.revokeDelay = 1; cancel(w, b); await w.pump(30);
+    // The first page stays open. The other tab ends and removes the operation before the first one tries again.
+    a.document.dispatch('beforeunload'); await w.pump(100); cancel(w, b); await w.pump(5000);
+    expect(w.heard.size).toBe(1);
+    return w.calls.length;
+  };
+  expect(await requests(adapter)).toBe(1);
+  expect(await requests(fault)).toBe(2);
+}, 10000);
+
+test('source fault: a copied press that failed is sent by the next keeper', async () => {
+  const run = async text => {
+    const w = model(701, text); w.network = 'good'; w.settling = true;
+    const told = w.told;
+    // The reply handler is still at work when another tab takes the lock.
+    w.told = (tab, record, outcome) => { const ran = told(tab, record, outcome); return outcome.type === 'Failed' ? new Promise(() => {}) : ran; };
+    const a = w.open('a'), b = w.open('a'); await w.pump(50);
+    press(w, a); w.revokeDelay = 1; cancel(w, b); await w.pump(30);
+    w.full = true; w.end(a, true); await w.pump(3000);
+    expect([...w.heard.values()].map(o => o.failure?.code)).toEqual(['storage']);
+    w.full = false; press(w, w.open('a')); await w.pump(5000);
+    return [...w.failures.keys()].filter(s => s.startsWith(statements[3]));
+  };
+  expect(await run(adapter)).toEqual([]);
+  expect(await run(replace(adapter, 'if (input.entry) { this.uncopy(input); this.leave(); }', ''))).not.toEqual([]);
+}, 10000);
+
+test('a page listens for beforeunload only while a press is unsaved', async () => {
+  for (const silent of [false, 'open']) {
+    const w = model(701); w.network = 'good'; w.silent = silent;
+    const a = w.open('a');
+    press(w, a);
+    expect(a.window.count('beforeunload')).toBe(1);
+    await w.pump(12000);
+    expect(a.window.count('beforeunload')).toBe(0);
+  }
 }, 10000);
 
 test('server fault: one claim creates two orders', async () => {

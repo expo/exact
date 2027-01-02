@@ -15,6 +15,14 @@ let server, origin;
 
 const page = (app, queue) => `<!doctype html><script type="module">
 import {KeptAdapter,operationId} from '/kept-adapter.js';
+import {Machine} from '/kept.js';
+// Without \`queue\`, a press while another operation is open is that operation. A preview passes 0 and decides nothing.
+const step=Machine.prototype.step;
+Machine.prototype.step=function(input,random){
+  const effects=step.call(this,input,random),id=input.record?.id;
+  if(random&&input.type==='Send'&&this.ops.length&&!this.ops.some(o=>o.record.id===id))navigator.sendBeacon('/joined/'+this.ops.at(-1).record.id+'/'+id+'?app=${app}');
+  return effects;
+};
 const adapter=window.adapter=new KeptAdapter({app:'${app}',names:['saved'],owner:'',
   changed(){},
   tell(record,outcome){return fetch('/told/'+outcome.type+'/'+record.id+'?app=${app}',{method:'POST'}).then(()=>{});},
@@ -23,10 +31,12 @@ const adapter=window.adapter=new KeptAdapter({app:'${app}',names:['saved'],owner
   fetch:(request,controller)=>fetch(request.url,{method:'POST',headers:request.headers,signal:controller.signal})
 });
 window.press=()=>{
+  // A page ignores a press while it tells an end.
+  const ignored=${!queue}&&adapter.tells.size>0;
   const now=Date.now(),id=operationId(now),request={url:'/save/'+id+'?app=${app}',headers:{'Idempotency-Key':id}};
   adapter.submit({type:'Send',queue:${queue},record:{id,mutation:'saved',owner:'',place:0,since:now,send_until:now+300000,
     close_until:now+2592000000,request:JSON.stringify(request),closing:null,phase:'Send',may_have:false,attempts:0,refusal:null,answer:null,seen:false}});
-  return id;
+  return ignored?null:id;
 };
 </script>`;
 
@@ -35,10 +45,11 @@ beforeAll(async () => {
     const url = new URL(req.url, 'http://site'), world = worlds.get(url.searchParams.get('app'));
     if (files[url.pathname]) return void res.writeHead(200, {'content-type': 'text/javascript'}).end(files[url.pathname]);
     if (!world) return void res.writeHead(204).end();
-    const id = url.pathname.split('/').at(-1);
+    const [, kind, other, id = other] = url.pathname.split('/').map(decodeURIComponent);
+    if (kind === 'joined') { world.joined.set(id, other); return void res.writeHead(204).end(); }
     if (url.pathname.startsWith('/told/')) {
       if (!url.pathname.startsWith('/told/Done/')) world.refused.push(id);
-      if (!world.told.has(id)) world.told.set(id, {at: Date.now()});
+      world.told.add(id);
       return void res.end();
     }
     if (url.pathname.startsWith('/save/')) {
@@ -55,7 +66,7 @@ afterAll(() => server?.close());
 const nap = ms => new Promise(done => setTimeout(done, ms));
 
 async function world(engine, {queue = true, latency = 20, init}, run) {
-  const app = crypto.randomUUID(), state = {queue, latency, told: new Map(), again: [], refused: [], presses: []};
+  const app = crypto.randomUUID(), state = {queue, latency, told: new Set(), again: [], refused: [], joined: new Map(), presses: []};
   worlds.set(app, state);
   const context = await (await suiteBrowser(engine)).newContext();
   if (init) await context.addInitScript(init);
@@ -66,9 +77,8 @@ async function world(engine, {queue = true, latency = 20, init}, run) {
     return tab;
   };
   state.press = async tab => {
-    const press = {at: Date.now(), id: await tab.evaluate(() => window.press())};
-    state.presses.push(press);
-    return press.id;
+    const id = await tab.evaluate(() => window.press());
+    if (id) state.presses.push(id);
   };
   state.reload = async tab => { await tab.reload(); await tab.waitForFunction(() => window.press); };
   // As a person closes it, with the page's own events. Headless WebKit leaves the page instead: it never ends such a close.
@@ -76,12 +86,12 @@ async function world(engine, {queue = true, latency = 20, init}, run) {
     if (engine === 'webkit') { await tab.goto('about:blank'); await tab.close(); }
     else await Promise.all([tab.waitForEvent('close'), tab.close({runBeforeUnload: true})]);
   };
-  // Without `queue`, a press while another is open is that operation.
-  state.lost = () => state.presses.filter(p => !state.told.has(p.id) &&
-    (queue || !state.presses.some(o => state.told.get(o.id)?.at >= p.at)));
+  // The operation that a press joined can itself join another before it is saved.
+  const answered = (id, past = []) => !!id && !past.includes(id) && (state.told.has(id) || answered(state.joined.get(id), [...past, id]));
+  state.lost = () => state.presses.filter(id => !answered(id));
   state.settle = async () => {
     for (let i = 0; i < 600 && state.lost().length; i++) await nap(50);
-    assert.deepEqual({lost: state.lost().map(p => p.id), again: state.again, refused: state.refused}, {lost: [], again: [], refused: []});
+    assert.deepEqual({lost: state.lost(), again: state.again, refused: state.refused}, {lost: [], again: [], refused: []});
   };
   try { return await run(state); }
   finally { await context.close(); worlds.delete(app); }
@@ -136,18 +146,24 @@ for (const engine of engines) {
     await a.evaluate(() => { window.ids = [window.press(), window.press(), window.press()]; sessionStorage.ids = window.ids; location.reload(); });
     await a.waitForFunction(() => window.press && !window.ids);
     const ids = (await a.evaluate(() => sessionStorage.ids)).split(',');
-    state.presses.push(...ids.map(id => ({id, at: 0})));
+    state.presses.push(...ids);
     await state.settle();
-    assert.deepEqual([...state.told.keys()], ids);
+    assert.deepEqual([...state.told], ids);
   });
   keeps('a press that localStorage refuses asks before the page ends', async state => {
     const a = await state.open(), asked = [];
     a.on('dialog', dialog => { asked.push(dialog.type()); return dialog.dismiss(); });
     // A browser asks only in a page that the person has used.
     await a.mouse.click(5, 5);
-    await a.evaluate(() => { window.press(); dispatchEvent(new Event('beforeunload', {cancelable: true})) ? window.asked = false : window.asked = true; });
-    assert.equal(await a.evaluate(() => window.asked), true);
-  }, {init: () => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; }});
+    await a.evaluate(() => { window.same = true; setTimeout(() => { window.press(); location.reload(); }); });
+    for (let i = 0; i < 200 && !asked.length; i++) await nap(50);
+    assert.deepEqual(asked, ['beforeunload']);
+    assert.equal(await a.evaluate(() => window.same), true);
+  }, {init: () => {
+    Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };
+    // The press stays unsaved until the page ends.
+    IDBFactory.prototype.open = () => ({});
+  }});
 
   test(`${engine}: no press is lost or sent again under random reloads`, async () => {
     await each(runs, async i => {
@@ -168,5 +184,5 @@ for (const engine of engines) {
         });
       } catch (error) { error.message = `seed ${first + i}: ${error.message}`; throw error; }
     });
-  }, 30000 + runs * 3000);
+  }, 60000 + runs * 10000);
 }

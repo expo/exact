@@ -7,6 +7,7 @@ const target = () => {
   return {
     addEventListener(type, fn) { const list = listeners.get(type) ?? new Set(); list.add(fn); listeners.set(type, list); },
     removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+    count: type => listeners.get(type)?.size ?? 0,
     dispatch(type, fields) { for (const fn of listeners.get(type) ?? []) fn({type, ...fields}); },
   };
 };

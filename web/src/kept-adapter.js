@@ -231,10 +231,12 @@ class Keeper {
     if (this.ready) this.batch();
   }
   drop(test) {
-    this.inputs = this.inputs.filter(i => {
-      if (!test(i)) return true;
-      if (i.entry) try { localStorage.removeItem(i.entry); } catch {}
-    });
+    this.inputs = this.inputs.filter(i => !test(i) || this.uncopy(i));
+    if (![...this.page.keepers].some(k => k.inputs.length)) removeEventListener('beforeunload', this.page.unload);
+  }
+  uncopy(input) {
+    if (input.entry) try { localStorage.removeItem(input.entry); } catch {}
+    input.entry = null;
   }
   retire() {
     if (this.ready) this.batch();
@@ -386,7 +388,7 @@ class Keeper {
     this.readFailed = true;
     this.preview();
     const failed = this.inputs.filter(i => i.type === 'Send' && !i.taken && !this.disk.has(i.record.id));
-    this.inputs = this.inputs.filter(i => !failed.includes(i));
+    this.drop(i => failed.includes(i));
     for (const input of failed) this.submit(input);
     if (!this.closed && !this.page.paused) this.retry = setTimeout(() => this.wake(), 500 + Math.floor(Math.random()*500));
   }
@@ -430,12 +432,15 @@ class Keeper {
       }/*}else{*//*}servers*/
       if (input.type === 'Send') {
         const op = this.machine.ops.find(o => o.record.id === input.record.id);
-        if (op && op.record.phase !== 'Send') input.record = {...op.record};
+        if (op && op.record.phase !== input.record.phase) {
+          input.record = {...op.record};
+          // From a copy of the send, the next keeper would make the request that has failed here.
+          if (input.entry) { this.uncopy(input); this.leave(); }
+        }
         return this.disk.has(input.record.id) || !op;
       }
       return input.epoch === this.epoch && !this.machine.ops.some(o => o.work !== undefined || this.machine.canStore(o));
     });
-    if (![...this.page.keepers].some(k => k.inputs.length)) removeEventListener('beforeunload', this.page.unload);
     this.finish();
   }
   batch(first) {
