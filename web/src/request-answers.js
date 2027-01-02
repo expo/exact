@@ -3,7 +3,6 @@
 const arrived=document.querySelector('script[data-exact-answers]');
 /*shell*/
 function readAnswers(/*asked*/){
-arrived?.remove();
 const sent=arrived?.dataset;
 if(/*plan*/||sent.exactUrl!==routeTop()[2])return;
 /*answered*/

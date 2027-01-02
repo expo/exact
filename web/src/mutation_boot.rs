@@ -166,7 +166,8 @@ pub(super) fn activate(
             page.cold.picks.is_some_and(|p| p.request),
         );
         let read = crate::request_answers::READ;
-        opening = format!("{read}{opening}{}", pick(guards, read));
+        // A split shell first asks which views to load. Only activation consumes the block.
+        opening = format!("arrived?.remove();{read}{opening}{}", pick(guards, read));
         // The published view needs the reader's state outside activate().
         if views || startup && isolated && edited {
             js.push_str(&reader);
