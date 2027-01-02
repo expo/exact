@@ -3,7 +3,7 @@ else if(r._routeLanded&&!r._routeLanded.fields&&!r._routeLanded.node.isConnected
   routeArrive(top);
 }
 /*}else{*//*}late-field*/
-if(published&&moved&&/*tabs{*//*tab-focus{*/!tabChanged&&traversing!==true&&/*}else{*/traversing!==true&&(tabChanged||/*}tab-focus*//*}else{*/traversing!==true&&/*}tabs*/now.length>=old.length/*tabs{*//*tab-focus{*//*}else{*/)/*}tab-focus*//*}else{*//*}tabs*/)routeArrive(top/*split-editor{*/,field/*}else{*//*}split-editor*/);
+if(published&&moved&&traversing!==true&&/*tabs{*/(/*reset{*/routeResets.has(now)||/*}else{*//*}reset*//*tab-focus{*/!tabChanged&&/*}else{*/tabChanged||/*}tab-focus*//*}else{*//*}tabs*/now.length>=old.length/*tabs{*/)/*}else{*//*}tabs*/)routeArrive(top/*split-editor{*/,field/*}else{*//*}split-editor*/);
 /*stack-hash{*/routeJump(changed,(moved||prev[5]!==top[5])&&(!published||traversing!==true&&now.length>=old.length)&&top[5]);/*}else{*//*}stack-hash*/
 /*shell-travel{*/routeKeepControl(moved||prev[5]!==top[5]);/*}else{*//*}shell-travel*/
 /*focus-claim{*/if(changed||traversing)r._claim=false;/*}else{*//*}focus-claim*/
