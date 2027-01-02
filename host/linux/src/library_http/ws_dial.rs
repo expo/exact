@@ -1,7 +1,7 @@
 //! Off-loop cancellable DNS/SSRF validation, RFC 8305 Happy Eyeballs dialing, and system/env HTTP
 //! `CONNECT` proxy tunneling for desktop WebSockets (LLP 1279 step 5b).
 
-use exact_service_http::b64_encode;
+use exact_service_http::{b64_encode, is_disallowed_metadata_ip, is_globally_routable_ip};
 use exact_service_sockets::{WsErrorKind, WsFailure};
 use std::{
     io::{self, ErrorKind, Read, Write},
@@ -101,7 +101,7 @@ fn check_dial_ips(host: &str, addrs: &[SocketAddr]) -> Result<(), WsFailure> {
         lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local");
     for addr in addrs {
         let ip = addr.ip();
-        if is_cloud_metadata_ip(ip) {
+        if is_disallowed_metadata_ip(ip) {
             return Err(WsFailure::new(
                 WsErrorKind::RefusedByGrant,
                 format!("WebSocket target {host} resolved to blocked metadata address {ip}"),
@@ -115,50 +115,6 @@ fn check_dial_ips(host: &str, addrs: &[SocketAddr]) -> Result<(), WsFailure> {
         }
     }
     Ok(())
-}
-
-fn is_cloud_metadata_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, c, d] = v4.octets();
-            (a == 169 && b == 254 && ((c == 169 && d == 254) || (c == 170 && d == 2)))
-                || (a == 100 && b == 100 && c == 100 && d == 200)
-        }
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_cloud_metadata_ip(IpAddr::V4(v4));
-            }
-            let s = v6.segments();
-            s == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254]
-        }
-    }
-}
-
-fn is_globally_routable_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, _, _] = v4.octets();
-            !(a == 0
-                || a == 10
-                || a == 127
-                || (a == 100 && (64..=127).contains(&b))
-                || (a == 169 && b == 254)
-                || (a == 172 && (16..=31).contains(&b))
-                || (a == 192 && b == 168)
-                || a >= 224)
-        }
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_globally_routable_ip(IpAddr::V4(v4));
-            }
-            let s0 = v6.segments()[0];
-            !(v6.is_unspecified()
-                || v6.is_loopback()
-                || v6.is_multicast()
-                || (s0 & 0xfe00) == 0xfc00
-                || (s0 & 0xffc0) == 0xfe80)
-        }
-    }
 }
 
 pub(super) fn interleave_happy_eyeballs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
@@ -495,4 +451,34 @@ fn write_all_retry(stream: &mut TcpStream, mut data: &[u8]) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+
+    fn dials(host: &str, ip: &str) -> bool {
+        check_dial_ips(host, &[SocketAddr::new(ip.parse().unwrap(), 443)]).is_ok()
+    }
+
+    #[test]
+    fn a_name_does_not_lead_to_metadata_or_a_non_public_address() {
+        for ip in ["169.254.170.23", "fd00:ec2::23", "fd20:ce::254"] {
+            assert!(!dials("printer.local", ip), "{ip}");
+        }
+        for ip in [
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b::7f00:1",
+            "2002:a9fe:a9fe::1",
+            "::7f00:1",
+            "fec0::1",
+            "192.0.0.1",
+            "198.18.0.1",
+        ] {
+            assert!(!dials("feed.example.com", ip), "{ip}");
+        }
+        assert!(dials("feed.example.com", "1.1.1.1"));
+        assert!(dials("feed.example.com", "2606:4700:4700::1111"));
+        assert!(dials("printer.local", "192.168.1.5"));
+    }
 }
