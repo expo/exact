@@ -24,9 +24,10 @@ impl Hooks {
     /// answer or the address later.
     pub(super) fn follow_defaults(&self, script: String) -> String {
         const REPAIR: &str = "function controlRepair(";
-        if !self.defaults || !script.contains(REPAIR) {
+        if self.defaults.is_empty() || !script.contains(REPAIR) {
             return script;
         }
+        let sites: Vec<_> = self.defaults.iter().map(usize::to_string).collect();
         let follow = select(
             include_str!("default.js"),
             &[
@@ -35,6 +36,7 @@ impl Hooks {
                 ("range", self.range),
             ],
         );
-        script.replace(REPAIR, "function controlPaint(") + &compact_script(&follow)
+        script.replace(REPAIR, "function controlPaint(")
+            + &compact_script(&follow).replace("/*sites*/", &sites.join("|"))
     }
 }

@@ -148,6 +148,13 @@ pub(super) fn activate(
     let part = crate::routes::codec::keeps_part(plan);
     let opening = guards.then(|| crate::routes::requests::guard_opening(foreign, waits, part));
     let mut opening = opening.unwrap_or_default();
+    let mut projection = adoption_inputs.projection(plan, published);
+    let isolated = !cold_patch
+        && (!projection.is_empty() || adoption_inputs.initialize || adoption_inputs.restore_window);
+    let edited = !cold_patch
+        && !controls.ordinary
+        && (page.cold.reader || page.cold.choice_reader || page.cold.actions())
+        && !pending_placement(plan, false).is_empty();
     let answers = crate::request_answers::enabled(plan, census);
     let asks = js.len();
     let views = guards && data_module && plan.facts.route_options.client_shell;
@@ -160,7 +167,8 @@ pub(super) fn activate(
         );
         let read = crate::request_answers::READ;
         opening = format!("{read}{opening}{}", pick(guards, read));
-        if views {
+        // `publishedView` asks outside the start whether answers arrived.
+        if views || startup && isolated && edited {
             js.push_str(&reader);
         } else {
             opening.insert_str(0, &reader);
@@ -177,17 +185,10 @@ pub(super) fn activate(
         js.push_str(crate::region_tx::TX_BOOT_MARK);
     }
     let adopt = js.len();
-    let mut projection = adoption_inputs.projection(plan, published);
-    let isolated = !cold_patch
-        && (!projection.is_empty() || adoption_inputs.initialize || adoption_inputs.restore_window);
-    let edited = !cold_patch
-        && !controls.ordinary
-        && (page.cold.reader || page.cold.choice_reader || page.cold.actions())
-        && !pending_placement(plan, false).is_empty();
     // Inspection matches every row, so a waiting label counts there too.
     let inspected = development && !cold_patch && !pending_placement(plan, true).is_empty();
     if inspected || isolated && edited {
-        projection.push_str(&pending_reads(plan));
+        projection.push_str(&pending_reads(plan, answers));
     }
     let defer = isolated
         && platform
@@ -413,8 +414,9 @@ fn pending_inputs(plan: &Plan, inputs: Vec<exact_plan::Code>) -> BTreeSet<u32> {
     pending
 }
 
-/// Mark the reads that the document shows as pending. One with a server's answer is enabled.
-fn pending_reads(plan: &Plan) -> String {
+/// Mark the reads that the document shows as pending. Reading a server's `answers` has run the
+/// gates, so the reads then stand as that document shows them.
+fn pending_reads(plan: &Plan, answers: bool) -> String {
     let mut marks = String::new();
     for id in pending_placement(plan, true) {
         let row = &plan.resources[id as usize];
@@ -427,10 +429,10 @@ fn pending_reads(plan: &Plan) -> String {
                 exact_core_engine::style_snapshot::opens_alike(plan, plan.arg(gate).expr)
             });
         let pending = choose(closes, &format!("resources[{id}].gate()"), "true").to_owned();
-        let _ = write!(
-            marks,
-            "if(!resources[{id}].enabled)resources[{id}].pending={pending};"
-        );
+        let _ = write!(marks, "resources[{id}].pending={pending};");
+    }
+    if answers && !marks.is_empty() {
+        return format!("if(!arrived){{{marks}}}");
     }
     marks
 }

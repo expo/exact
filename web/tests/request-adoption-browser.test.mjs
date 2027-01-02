@@ -9,7 +9,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..'), same = html => html;
 const TEXT = 'a</script><!--<script>\u2028b & "c" \\ d', LONG = 'long '.repeat(110000);
-const paused = kind => ['shell-forms', 'controls', 'lazy-controls', 'shared-edits', 'stored', 'pending', 'disabled'].includes(kind);
+const paused = kind => ['shell-forms', 'controls', 'lazy-controls', 'shared-edits', 'stored', 'waiting', 'waiting-large', 'waiting-rows', 'pending', 'disabled'].includes(kind);
 let pause, stream, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
 const listen = async handler => {
   const server = createServer(handler);
@@ -306,6 +306,16 @@ test('a reload ignores text restored without an edit in an answer-added field', 
   assert.equal(await field.inputValue(), 'saved');
 }, {session: 'stored'}));
 
+for (const [session, read] of [['waiting', 'a read that is off'], ['waiting-large', 'a read that is off in a large page'], ['waiting-rows', 'a list of reads']])
+  test(`a saved state and ${read} keep an early draft on an answered page`, () => visit(async (page, reads, resume) => {
+    const field = page.getByLabel('Draft');
+    await field.fill('written');
+    resume();
+    await page.waitForLoadState('networkidle');
+    assert.equal(await page.getByText('Ready').count(), 1);
+    assert.equal(await field.inputValue(), 'written');
+  }, {session}), 30000);
+
 test('a field has the same default on a page drawn at build, on request and in the browser', async () => {
   const pages = {build: {address: '/'}, browser: {page: 'fallback'}, request: {}};
   for (const [drawn, options] of Object.entries(pages)) await visit(async page => {
@@ -315,6 +325,13 @@ test('a field has the same default on a page drawn at build, on request and in t
       return [field('Text').defaultValue, field('Area').defaultValue, field('Check').defaultChecked,
         field('Range').defaultValue, [...field('Choice').options].filter(option => option.defaultSelected).map(option => option.value)];
     }), ['Lamp 7', 'Lamp 7', true, '40', ['Lamp 7']], drawn);
+    // The default follows a value with an answer in it until the reader edits the field.
+    await page.getByLabel('Edited').press('x');
+    await page.getByRole('button', {name: 'More'}).click();
+    assert.deepEqual(await page.evaluate(() => ['Kept', 'Edited', 'Own'].map(name => {
+      const {value, defaultValue} = document.querySelector(`[aria-label=${name}]`);
+      return [value, defaultValue];
+    })), [['Lamp 7!', 'Lamp 7!'], ['Lamp 7!', 'Lamp 7'], ['!', '']], drawn);
   }, {session: 'defaults', ...options});
 }, 30000);
 

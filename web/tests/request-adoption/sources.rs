@@ -53,12 +53,16 @@ pub(super) fn guarded_list() -> String {
 
 /// Enough view for a script that loads by itself.
 pub(super) fn lazy() -> String {
-    let part = |i| {
-        format!("        column gap=4:\n          text \"Part {i}\" font-size={}\n          text item.name\n", 12 + i % 5)
-    };
-    let parts: String = (0..360).map(part).collect();
     let back = "        link href=\"/\" testId=\"back\"";
+    let parts = parts("        ");
     replace(&root_state(), &[(back, &format!("{parts}{back}"))])
+}
+
+pub(super) fn parts(indent: &str) -> String {
+    let part = |i| {
+        format!("{indent}column gap=4:\n{indent}  text \"Part {i}\" font-size={}\n{indent}  text item.name\n", 12 + i % 5)
+    };
+    (0..360).map(part).collect()
 }
 
 pub(super) const ADD: &str = r#"source add(id: string) -> Cart:
@@ -346,7 +350,33 @@ pub(super) fn drafts(source: &str, persist: &str) -> String {
     )
 }
 
-/// Every document of the site shows the same fields, whose values come from one answer.
+/// A field beside a branch that a saved state and `more` decide.
+pub(super) fn waiting(more: &str) -> String {
+    format!(
+        r#"routes nav:
+  shop "/" render=build:
+    product "/products/:id" render=request
+type Product = {{ name: string, price: number }}
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{{id}}"
+component App:
+  derive route = top(nav)
+  state show = true persist
+  state draft = ""
+  resource item = product(route.params.id) as shape Product else empty()
+  resource more = {more}
+  view:
+    main:
+      text item.name testId="name"
+      input aria-label="Draft" bind=draft
+      if show && !pending(more):
+        text "Ready"
+"#
+    )
+}
+
+/// Every document of the site shows the same fields, whose values come from one answer. `more`
+/// changes them, apart from `Own`, which starts from a state.
 pub(super) fn defaults() -> String {
     replace(
         FIXTURE,
@@ -354,6 +384,15 @@ pub(super) fn defaults() -> String {
             (
                 "product(route.params.id) when open",
                 "product(open ? route.params.id : \"7\")",
+            ),
+            (
+                "  action follow",
+                r#"  state extra = ""
+  action more:
+    extra = "!"
+  action refuse(value: string):
+    extra = extra
+  action follow"#,
             ),
             (
                 "      if open:",
@@ -364,6 +403,10 @@ pub(super) fn defaults() -> String {
       select aria-label="Choice" value=item.name:
         option "Other" value="Other"
         option "Lamp" value="Lamp 7"
+      input aria-label="Kept" value=`${item.name}${extra}`
+      input aria-label="Edited" value=`${item.name}${extra}` input=refuse
+      input aria-label="Own" value=extra
+      button "More" press=more
       if open:"#,
             ),
         ],

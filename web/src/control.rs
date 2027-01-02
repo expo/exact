@@ -437,8 +437,8 @@ pub(crate) struct Hooks {
     completion: bool,
     starts: bool,
     selected: bool,
-    /// An answer or the address gives a field its first value.
-    defaults: bool,
+    /// The fields that an answer or the address gives their first value.
+    defaults: Vec<usize>,
     retired_events: bool,
     unread: bool,
     range: bool,
@@ -637,7 +637,9 @@ impl Hooks {
                 continue;
             }
             hooks.removable |= !facts::unconditional(plan, &node);
-            hooks.defaults |= hooks.routed && default::late(plan, site);
+            if hooks.routed && default::late(plan, site) {
+                hooks.defaults.push(site);
+            }
             hooks.many |= hooks.text_rows || hooks.other_rows;
             hooks.unread_row |= !facts::listened(lowered, &node);
             let events = || plan.events(&node);

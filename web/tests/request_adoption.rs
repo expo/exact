@@ -184,6 +184,22 @@ fn publish_request_adoption() {
         ("root", root_state()),
         ("controls", controls()),
         ("defaults", defaults()),
+        (
+            "waiting",
+            waiting(r#"product("9") when route.name == "shop" as shape Product else empty()"#),
+        ),
+        (
+            // Its script waits for the first paint.
+            "waiting-large",
+            waiting(r#"product("9") when route.name == "shop" as shape Product else empty()"#)
+                + &parts("      "),
+        ),
+        (
+            "waiting-rows",
+            waiting(
+                r#"product(id) for id in (route.name == "product" ? ["1", "2"] : []) as shape Product"#,
+            ),
+        ),
         ("pending", submitted(&pending)),
         (
             "disabled",
@@ -348,7 +364,14 @@ fn publish_request_adoption() {
             if words && !matches!(page, "answered" | "bare")
                 || matches!(
                     name,
-                    "scroll" | "commands" | "stateless" | "shell-forms" | "drawing"
+                    "scroll"
+                        | "commands"
+                        | "stateless"
+                        | "shell-forms"
+                        | "drawing"
+                        | "waiting"
+                        | "waiting-large"
+                        | "waiting-rows"
                 ) && page != "answered"
             {
                 continue;
