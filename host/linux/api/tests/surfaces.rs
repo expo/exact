@@ -241,8 +241,17 @@ fn seeded_an_app_brings_its_own_games() {
     let root = tempfile::tempdir().unwrap();
     let canvas = |name: &str| format!("canvas surface={name}() width=100 height=40");
     let own = r#","worlds":{"world":"my-game"},"surfaces":{"meter":"meter::Meter"}"#;
-    let app = check(root.path(), own, &canvas("world")).unwrap();
+    // A canvas that Rust draws needs nothing of a game that the page leaves out.
+    let app = check(root.path(), own, &canvas("meter").replace("()", "")).unwrap();
+    assert_eq!(surfaces::part(&app).unwrap().0, surfaces::PART);
+    let app = check(root.path(), own, &canvas("world"));
+    if cfg!(not(feature = "surface-games")) {
+        assert_eq!(app.unwrap_err(), surfaces::GAMES_REPAIR);
+        return;
+    }
+    let app = app.unwrap();
     assert!(app.world.is_none());
+    assert_eq!(surfaces::part(&app).unwrap().0, surfaces::GAMES);
     let names = app.surfaces.unwrap().names;
     assert_eq!(names.iter().collect::<Vec<_>>(), ["meter", "world"]);
     check(
@@ -267,7 +276,7 @@ fn seeded_an_app_brings_its_own_games() {
 }
 
 /// A page that changes the models of its game needs more of the presenter than one that does not.
-#[cfg(feature = "surfaces")]
+#[cfg(feature = "surface-games")]
 #[test]
 fn seeded_a_page_with_models_needs_the_presenter_for_them() {
     let root = tempfile::tempdir().unwrap();
@@ -323,6 +332,7 @@ fn seeded_the_library_of_another_build_is_refused() {
     let mut surfaces = surfaces::Surfaces {
         names: Default::default(),
         sha256: String::new(),
+        games: false,
         models: false,
     };
     surfaces.seal(&file).unwrap();

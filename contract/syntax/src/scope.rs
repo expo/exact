@@ -267,6 +267,12 @@ pub fn source_sites(file: &mut File) -> HashMap<String, Span> {
     collect(file).sources
 }
 
+/// Each source that a resource, a send or a route names. The names of commands and actions, which a
+/// statement runs, are not among them.
+pub fn requested_sources(file: &mut File) -> HashSet<String> {
+    collect(file).requested
+}
+
 /// Visit commands and retain the first use of each source in this component.
 pub fn component_source_sites(
     component: &mut Component,
@@ -295,6 +301,8 @@ struct Seen {
     typed: HashSet<String>,
     reads: reads::Reads,
     sources: HashMap<String, Span>,
+    /// The sources that something other than a command names.
+    requested: HashSet<String>,
 }
 
 fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
@@ -1026,6 +1034,13 @@ impl<'a> Rewriter<'a> {
 
     fn source(&mut self, name: &str, span: Span) {
         if let Some(seen) = &mut self.seen {
+            seen.requested.insert(name.to_owned());
+        }
+        self.site(name, span);
+    }
+
+    fn site(&mut self, name: &str, span: Span) {
+        if let Some(seen) = &mut self.seen {
             seen.sources.entry(name.to_owned()).or_insert(span);
         }
     }
@@ -1052,7 +1067,7 @@ impl<'a> Rewriter<'a> {
                     if self.stores.is_some() {
                         self.store_command(name, *span)?;
                     }
-                    self.source(name, *span);
+                    self.site(name, *span);
                     self.scope.rename_source(name, &[], *span);
                     if self.targets.is_some()
                         && name == "focus"

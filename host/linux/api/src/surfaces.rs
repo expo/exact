@@ -15,6 +15,11 @@ pub const PART: &str = "+surface";
 pub const REPAIR: &str =
     "This presenter was built without app surfaces. Install it again with the `surfaces` Cargo feature.";
 
+/// Ends the protocol of a presenter that plays the games of an app.
+pub const GAMES: &str = "+games";
+pub const GAMES_REPAIR: &str =
+    "This presenter was built without an app's own games. Install it again with the `surface-games` Cargo feature.";
+
 /// Ends the protocol of a presenter that loads models into the games of an app.
 pub const MODELS: &str = "+models";
 pub const MODELS_REPAIR: &str =
@@ -28,6 +33,9 @@ pub struct Surfaces {
     pub names: BTreeSet<String>,
     /// The digest of [`FILE`], which the build fills in.
     pub sha256: String,
+    /// Whether a game draws one of the canvases.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub games: bool,
     /// Whether the page loads or unloads a model of a game on Linux.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub models: bool,
@@ -47,8 +55,14 @@ impl Surfaces {
         let tables = tables.into_iter().flatten();
         let rows = tables.filter_map(|table| manifest.get(table)?.as_object());
         let names: BTreeSet<_> = rows.flat_map(|rows| rows.keys().cloned()).collect();
+        let games = manifest.get("worlds").and_then(|rows| rows.as_object());
+        let games = games.filter(|_| own).is_some_and(|games| {
+            let mut mounted = plan.surfaces.iter().map(|row| plan.str(row.name));
+            mounted.any(|name| games.contains_key(name))
+        });
         (!names.is_empty() && !plan.surfaces.is_empty()).then(|| Self {
             names,
+            games,
             sha256: String::new(),
             models: calls(plan),
         })
@@ -95,6 +109,17 @@ fn calls(plan: &Plan) -> bool {
 #[cfg(not(feature = "surfaces"))]
 fn calls(_: &Plan) -> bool {
     false
+}
+
+/// The part of a presenter that the canvases of the app need, and how to get it. Each part brings
+/// the ones before it.
+pub fn part(app: &App) -> Option<(&'static str, &'static str)> {
+    let surfaces = app.surfaces.as_ref()?;
+    Some(match (surfaces.models, surfaces.games) {
+        (true, _) => (MODELS, MODELS_REPAIR),
+        (_, true) => (GAMES, GAMES_REPAIR),
+        _ => (PART, REPAIR),
+    })
 }
 
 /// Whether the page loads or unloads the models of a game that the app brings.
@@ -147,11 +172,14 @@ pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
     if !window || app.world.is_some() || app.regions.is_some() {
         return Err(REFUSAL.into());
     }
-    if cfg!(not(feature = "surfaces")) {
-        return Err(REPAIR.into());
-    }
     if cfg!(not(feature = "surface-models")) && surfaces.models {
         return Err(MODELS_REPAIR.into());
+    }
+    if cfg!(not(feature = "surface-games")) && surfaces.games {
+        return Err(GAMES_REPAIR.into());
+    }
+    if cfg!(not(feature = "surfaces")) {
+        return Err(REPAIR.into());
     }
     for node in p
         .nodes

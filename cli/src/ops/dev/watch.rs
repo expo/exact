@@ -698,6 +698,18 @@ impl InputWatch {
         self.observe_since(target, paths, complete, self.captured);
     }
 
+    /// The running check can read scripts that the build did not, so until it ends a change to any
+    /// script counts.
+    pub(super) fn expect_more_scripts(&mut self) {
+        self.web_scripts = None;
+    }
+
+    /// Follow what the build of the page and the check that `started` after it have read.
+    pub(super) fn observe_checked(&mut self, paths: Vec<PathBuf>, started: SystemTime) {
+        self.web_scripts = WebScripts::new(&self.root, &paths);
+        self.observe_since(SourceTarget::Web, paths, true, started);
+    }
+
     #[cfg(test)]
     pub(super) fn scan_after_timestamp_margin(&mut self) {
         self.captured = SystemTime::now() + 2 * TIME_STEP;

@@ -79,6 +79,8 @@ struct ActiveState {
     views: Option<Views>,
     /// The first generation whose open pages can take this site without a reload.
     since: u64,
+    /// The errors in what this site leaves out. A new site starts without them.
+    findings: Option<omitted::Findings>,
 }
 
 /// The origin that serves the frames of a gallery with `web_previews.paths`.
@@ -108,6 +110,11 @@ impl ActiveState {
             &self.revision
         }
     }
+
+    /// The check whose errors an open page shows, or 0.
+    fn check_id(&self) -> u64 {
+        self.findings.as_ref().map_or(0, |findings| findings.id)
+    }
 }
 
 struct Publication {
@@ -128,6 +135,8 @@ pub struct BuildOutcome {
     pub repeated: bool,
     /// A newer save replaced this build before it was published.
     pub superseded: bool,
+    /// What the page leaves out is still being checked.
+    pub checking: bool,
 }
 
 pub struct DevServer {
@@ -149,6 +158,7 @@ pub struct DevServer {
     last_unpublished_error: Option<String>,
     /// The last build that passed, if it was not published.
     unshown: Option<PathBuf>,
+    omitted: omitted::Checker,
     workers: Vec<(Wake, JoinHandle<()>)>,
     /// The port of the preview origin, which stays the same once a page has needed it.
     preview_port: Option<u16>,
@@ -245,6 +255,7 @@ impl DevServer {
             warnings: Vec::new(),
             last_unpublished_error: None,
             unshown: None,
+            omitted: Default::default(),
             workers: vec![worker],
             preview_port: None,
             preview_origin,
@@ -396,6 +407,8 @@ impl DevServer {
         let out = self.run_root.join(format!("gen-{gen}"));
         let policies;
         let mut views;
+        let mut omitted = None;
+        let mut findings = None;
         let active = Arc::clone(&self.state.active.lock().unwrap());
         let edit = changed
             .filter(|_| {
@@ -418,20 +431,24 @@ impl DevServer {
                 Some((paths, translation, summary))
             });
         let (translation, source_paths, mut passed, mut keep_page, mut warnings, mut summary) =
-            if let Some((paths, translation, summary)) = edit {
+            if let Some((mut paths, translation, summary)) = edit {
+                paths.extend(self.omitted.keep_for(gen));
+                findings.clone_from(&active.findings);
                 // A page that has shown the new words can still take a view that is saved later.
                 policies = active.policies.clone();
                 views = active.views.as_ref().map(|views| views.at(&revision));
                 let warnings = self.warnings.clone();
                 (translation, paths, true, false, warnings, summary)
             } else {
-                let (mut envelope, source_paths) =
-                    self.session.build_observed(&exact_static_web::Build {
+                self.omitted.stop();
+                let (mut envelope, source_paths, check) =
+                    self.session.build_page(&exact_static_web::Build {
                         app: self.app.clone(),
                         out: out.clone(),
                         development: !self.release,
                         fragment: None,
                     });
+                omitted = Some(check);
                 if self.release {
                     // This worker would keep a stored copy of the site at this address after the server stops.
                     let _ = fs::remove_file(out.join("exact-offline.js"));
@@ -483,12 +500,14 @@ impl DevServer {
                 warnings,
                 repeated: true,
                 superseded: true,
+                checking: false,
             };
         }
         let mut next = ActiveState {
             release: self.release,
             policies: policies.clone(),
             translation,
+            findings: findings.clone(),
             retained: active.retained.clone(),
             ios_revisions: active.ios_revisions.clone(),
             // A person asked for a reload, or the open pages show an error.
@@ -536,6 +555,8 @@ impl DevServer {
             let repeated =
                 !force && self.last_unpublished_error.as_deref() == Some(summary.as_str());
             self.last_unpublished_error = Some(summary.clone());
+            // The save can have repaired them, and no check follows.
+            self.show_findings(None);
             return BuildOutcome {
                 source_paths,
                 passed: false,
@@ -544,6 +565,7 @@ impl DevServer {
                 warnings,
                 repeated,
                 superseded: false,
+                checking: false,
             };
         }
         let publish_web = if passed {
@@ -590,6 +612,11 @@ impl DevServer {
             if let Some(dir) = expired {
                 let _ = fs::remove_dir_all(dir);
             }
+        } else if findings.is_none() {
+            self.show_findings(None);
+        }
+        if let Some(check) = omitted.filter(|_| passed) {
+            self.check_omitted(check, &source_paths, started);
         }
         self.ios_enabled = passed;
         self.force_ios = force;
@@ -612,6 +639,7 @@ impl DevServer {
             warnings,
             repeated,
             superseded: false,
+            checking: self.omitted.is_running(),
         }
     }
 
@@ -622,6 +650,7 @@ impl DevServer {
     }
 
     pub fn shutdown(&mut self) {
+        self.omitted.end();
         self.stop_ios();
         for (wake, worker) in self.workers.drain(..) {
             // Closing the write end wakes poll.
@@ -1074,6 +1103,10 @@ fn respond(
     let previous = previous.strip_suffix("&hidden").unwrap_or(previous);
     let updates = previous.strip_suffix("&texts");
     let previous = updates.unwrap_or(previous);
+    let (previous, told) = match previous.split_once("&check=") {
+        Some((previous, told)) => (previous, Some(told.parse().unwrap_or(0))),
+        None => (previous, None),
+    };
     let ios = path == "/__exact_dev/ios/version";
     if ios && !head && !previews {
         if let Some(requested) = &state.ios_requested {
@@ -1088,26 +1121,23 @@ fn respond(
             (active, _) = state
                 .changed
                 .wait_timeout_while(active, Duration::from_millis(400), |s| {
-                    s.version(ios) == previous
+                    s.version(ios) == previous && told.is_none_or(|told| s.check_id() == told)
                 })
                 .unwrap();
         }
         active.clone()
     };
     if version {
-        if !ios && updates.is_some() {
-            if let Some(edit) = &state.translation {
-                if edit.0 == previous {
-                    return write_text(
-                        stream,
-                        200,
-                        &format!("{} {}", state.revision, edit.1),
-                        head,
-                    );
-                }
-            }
+        let edit = state.translation.as_ref().filter(|edit| edit.0 == previous);
+        let mut answer = match edit {
+            Some(edit) if !ios && updates.is_some() => format!("{} {}", state.revision, edit.1),
+            _ => state.version(ios).to_owned(),
+        };
+        if told.is_some_and(|told| told != state.check_id()) {
+            let text = state.findings.as_ref().map_or("", |f| &f.text);
+            answer += &format!("\n{}\n{text}", state.check_id());
         }
-        return write_text(stream, 200, state.version(ios), head);
+        return write_text(stream, 200, &answer, head);
     }
     if path == "/__exact_dev/reload" {
         if let Some(why) = page::reason(previous) {
@@ -1178,6 +1208,8 @@ impl Resolved {
 
 #[path = "ios_preview.rs"]
 mod ios_preview;
+#[path = "omitted.rs"]
+mod omitted;
 #[cfg(test)]
 use ios_preview::compile_ios_revision;
 

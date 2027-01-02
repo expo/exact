@@ -1250,6 +1250,9 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     if app.surfaces.is_some() {
         features.push_str(r#"", "surfaces"#);
     }
+    if app.surfaces.as_ref().is_some_and(|surfaces| surfaces.games) {
+        features.push_str(r#"", "surface-games"#);
+    }
     if api::surfaces::models(app) {
         features.push_str(r#"", "surface-models"#);
         lock = format!("models-{lock}");

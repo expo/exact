@@ -337,6 +337,8 @@ fn run_with(
             if let Some(server) = &mut server {
                 server.collect_ios(&mut inputs);
             }
+            // A save after the end of the check has to be seen before its errors are shown.
+            let checked = server.as_ref().and_then(DevServer::checked);
             let admitted = inputs.rebuild(manual, |inputs| {
                 // A save during the build that a person asked for starts another, which is a save's.
                 let manual = inputs.changed().is_none();
@@ -378,6 +380,7 @@ fn run_with(
                 scan = Instant::now();
             });
             if let Some(server) = &mut server {
+                server.tell_checked(checked.filter(|_| admitted), &mut inputs);
                 server.advance_ios(admitted);
             }
             interval = poll_interval(
@@ -1454,6 +1457,9 @@ fn open_browser(url: &str) {
 
 fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
     inputs.observe(SourceTarget::Web, outcome.source_paths, outcome.passed);
+    if outcome.checking {
+        inputs.expect_more_scripts();
+    }
     if outcome.repeated {
         return;
     }

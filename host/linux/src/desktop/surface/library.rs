@@ -134,6 +134,9 @@ pub(super) enum Told {
     Report = 5,
     #[cfg(feature = "surface-models")]
     Model = 6,
+    /// Whether a game looks around with the pointer.
+    #[cfg(feature = "surface-games")]
+    Looks = 7,
 }
 
 /// When to ask for the next frame.
@@ -164,7 +167,8 @@ impl Key {
     }
 }
 
-/// A pointer (0), a turn of the wheel (1) or a pinch (2), in the numbers of the interface.
+/// A pointer (0), a turn of the wheel (1), a pinch (2) or the way of a held pointer (3), in the numbers
+/// of the interface.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point {
     pub kind: u8,
@@ -258,6 +262,10 @@ impl Session {
     }
     pub fn show(&mut self, at: u64, shown: bool) {
         unsafe { (self.library.state)(self.handle, at, 2 + u8::from(shown)) }
+    }
+    #[cfg(feature = "surface-games")]
+    pub fn hold(&mut self, at: u64, held: bool) {
+        unsafe { (self.library.state)(self.handle, at, 4 + u8::from(held)) }
     }
     /// The rows of a new picture in RGBA8, or none while the last one stays.
     pub fn frame(

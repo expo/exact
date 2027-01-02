@@ -330,6 +330,7 @@ fn diagnostic<'a>(
                 file: req.app_dir.join(req.entry_file),
                 line,
                 col,
+                len: 0,
             }
         } else {
             let col = fs::read_to_string(&resolved)
@@ -341,7 +342,12 @@ fn diagnostic<'a>(
                 })
                 .unwrap_or(col);
             let file = source_file(file, req.app_dir, req.dep_root, roots, &work.mounts);
-            Location { file, line, col }
+            Location {
+                file,
+                line,
+                col,
+                len: 0,
+            }
         };
         messages.push(format!(
             "{}({},{}) TS{message}",

@@ -170,6 +170,8 @@ fn nodes(
         document_root,
     };
     for (id, node) in plan.nodes_at(parent, arm) {
+        // One script of a large app can take half a minute.
+        census.findings.go_on().map_err(|stopped| stopped.message)?;
         let part = grouped::part(plan, id);
         if keep_static(plan, id) && !grouped::needs_rows(plan, id) {
             plan.facts.live_rows.borrow_mut().kept = true;

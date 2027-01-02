@@ -183,6 +183,8 @@ mod webmcp;
 mod window_mode;
 pub mod witness;
 pub use world::{Compile as CompileSurfaces, Module as SurfaceModule};
+mod whole_check;
+pub use whole_check::{WholeCache, WholeCheck};
 mod woff2;
 pub(crate) mod world;
 
@@ -728,44 +730,12 @@ fn prepare_inner(
         || json!({"nodes":plan.nodes.len(),"asset_reads":collected.reads,"asset_bytes_hashed":collected.hashed}),
     );
     if let Some(paint) = &mut census.paint {
-        let mut environment = Sha256::new();
-        for (name, bytes) in &inputs {
-            if !editable_inputs.contains(Path::new(name)) {
-                environment.update((name.len() as u64).to_le_bytes());
-                environment.update(name);
-                environment.update((bytes.len() as u64).to_le_bytes());
-                environment.update(bytes);
-            }
-        }
-        assets::fingerprint(&mut environment, &collected.fingerprints, &inputs);
-        environment.update(app_data_wasm_sha256.as_deref().unwrap_or("").as_bytes());
-        let environment = format!("{:x}", environment.finalize());
+        let wasm = app_data_wasm_sha256.as_deref();
+        let assets = &collected.fingerprints;
+        let environment = paint_edit::environment(&inputs, &editable_inputs, assets, wasm);
         census.edit_environment.clone_from(&environment);
-        let delta = (|| {
-            let current = paint.current.as_ref().ok_or("no retained paint baseline")?;
-            let shift = paint
-                .shift
-                .take()
-                .ok_or("edit does not replace one fixed literal")?;
-            if snapshot.is_some() {
-                return Err("snapshot inputs need settlement");
-            }
-            current.delta(
-                &plan,
-                (&environment, &census.pointer.css),
-                paint.token,
-                paint.author_color.as_deref(),
-                shift,
-                #[cfg(test)]
-                paint.seed,
-            )
-        })();
-        #[cfg(test)]
-        {
-            paint.fallback = delta.as_ref().err().copied();
-        }
-        paint.delta = delta.ok();
-        paint.draft = Some((compiled.clone(), environment, census.pointer.css.clone()));
+        let (css, snapshot) = (&census.pointer.css, snapshot.is_some());
+        paint.prepare(&plan, &compiled, environment, css, snapshot);
         if paint.delta.is_some() {
             preparing.end(|| [("paint_edits", 1)]);
             return Ok(Prepared {

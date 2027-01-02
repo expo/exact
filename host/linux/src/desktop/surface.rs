@@ -1,5 +1,7 @@
 //! The canvases that an app's own types draw, from the `surface.so` beside the app
 //! (LLP 1009, LLP 1231.000 D11).
+#[cfg(feature = "surface-games")]
+mod hold;
 mod input;
 #[cfg(feature = "surface-models")]
 mod models;
@@ -69,6 +71,10 @@ impl Output for Out {
     }
     fn caret(&self, place: [f32; 3]) {
         let _ = self.window.unbounded_send(Shown::Caret(place));
+    }
+    #[cfg(feature = "surface-games")]
+    fn looks(&self, looks: bool) {
+        let _ = self.window.unbounded_send(Shown::Looks(looks));
     }
 }
 
@@ -317,6 +323,8 @@ enum Shown {
     Picture(gdk::Texture),
     Description(String),
     Caret([f32; 3]),
+    #[cfg(feature = "surface-games")]
+    Looks(bool),
 }
 
 /// A surface as its window keeps it. The state itself is on the surface's thread.
@@ -338,6 +346,8 @@ struct Live {
     typing: RefCell<Option<Rc<input::Typing>>>,
     /// The left edge, the top and the height of the text cursor in points.
     caret: Cell<Option<[f32; 3]>>,
+    #[cfg(feature = "surface-games")]
+    pointer: hold::Pointer,
 }
 impl Live {
     async fn follow(live: Rc<Self>, mut shown: UnboundedReceiver<Shown>) {
@@ -361,8 +371,12 @@ impl Live {
                     live.caret.set(Some(place));
                     live.place_caret();
                 }
+                #[cfg(feature = "surface-games")]
+                Shown::Looks(looks) => live.looks(looks),
             }
         }
+        #[cfg(feature = "surface-games")]
+        live.looks(false);
     }
 }
 /// Disconnects when the thread of a surface has ended, and with it the save of a game.
@@ -530,6 +544,8 @@ impl App {
             composer: Default::default(),
             typing: RefCell::default(),
             caret: Cell::default(),
+            #[cfg(feature = "surface-games")]
+            pointer: Default::default(),
         });
         if runs {
             glib::MainContext::default().spawn_local(Live::follow(live.clone(), shown));

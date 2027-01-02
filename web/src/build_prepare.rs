@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::diagnostic;
-use crate::provisional::Findings;
+use crate::{provisional::Findings, whole_check};
 
 #[derive(Clone, Debug)]
 pub struct Build {
@@ -177,6 +177,8 @@ pub(crate) fn prepare_for(
         original = source.1.take_unpruned();
         (&*local.insert(source), &mut local_map, warnings)
     };
+    // The caller checks these arms once the page is up.
+    let later = census.check_later.then(|| original.take()).flatten();
     let check_only = census.check_only;
     let mut lookup = |path: &Path| {
         if let Some(session) = &mut session {
@@ -194,7 +196,10 @@ pub(crate) fn prepare_for(
     };
     let publishes = !options.development && !census.check_only;
     let full = original.as_deref().or_else(|| source.1.unpruned());
-    let large = !census.unpublished && census.large_plan(full.unwrap_or(source).0.nodes.len());
+    let large = !census.unpublished && {
+        let held = full.or(later.as_deref()).unwrap_or(source);
+        census.large_plan(held.0.nodes.len())
+    };
     #[cfg(test)]
     let record = |step| {
         let work = &census.publication_work;
@@ -211,86 +216,19 @@ pub(crate) fn prepare_for(
     if let Some(unpruned) = full.or_else(|| publishes.then(settles)?) {
         // Checking the omitted arms can itself project the entire site.
         release();
-        let outer_fit = census.embed.is_some();
-        let jobs = census.jobs.clone();
-        let assets = census.asset_cache.clone();
-        // Each pass resolves its own imports. The checked bundle key includes the browser
-        // condition, declarations and exports, so equal requirements need only one build.
-        let (site, bundle) = (&mut census.dev_site, &mut census.app_bundle);
-        let mut check = |unpruned, findings: Option<Findings>| {
-            let mut census = census::Census::default();
-            census.dev_site = site.take();
-            if census.dev_site.is_some() {
-                census.app_bundle = bundle.take();
-            }
-            census.check_only = true;
-            census.unpublished = true;
-            census.dev_previews = true;
-            census.jobs = jobs.clone();
-            // Files that the last build published need no new check.
-            census.asset_cache.clone_from(&assets);
-            census.outer_fit = outer_fit;
-            if let Some(findings) = findings {
-                census.findings = std::sync::Arc::new(findings);
-            }
-            let checked = prepare_for(
-                options,
-                &mut census,
-                None,
-                cold_entries,
-                drawing_transport,
-                Some((unpruned, &mut *installed)),
-                None,
-                &mut lookup,
-            );
-            *site = census.dev_site.take();
-            if site.is_some() {
-                *bundle = census.app_bundle.take();
-            }
-            (checked.map(drop), census)
-        };
-        // Only slots and derives owned by an arm can move on a second check.
-        let plan = &unpruned.0;
-        let may_retry = full.is_some()
-            && (plan.slots.iter().any(|s| s.owner.is_some())
-                || plan.derives.iter().any(|d| d.owner.is_some()));
-        let findings = (may_retry || jobs.progress || jobs.listen.is_some())
-            .then(|| Findings::new(&jobs, may_retry));
         #[cfg(test)]
         record("check");
-        let (checked, first) = check(unpruned, findings);
-        if let Err(errors) = checked {
-            if !may_retry {
-                return Err(errors);
-            }
-            // The page can depend on state that its emitted plan has outside the condition.
-            let mut lifted = unpruned.clone();
-            if !bindings::lift_constant_arms(&mut lifted.0) {
-                return Err(errors);
-            }
-            if let Some(listen) = &jobs.listen {
-                listen(Provisional::Again(errors.len()));
-            }
-            let (documents, whole, passed) = first.findings.recheck();
-            drop(first);
-            let rechecking =
-                contract_syntax::progress::phase_for(jobs.progress, "web_recheck", || {
-                    [
-                        ("findings", errors.len()),
-                        ("documents", documents.len()),
-                        ("whole", usize::from(whole)),
-                    ]
-                });
-            let again = Findings::again(jobs.progress, documents, whole, passed);
-            let cleared = check(&lifted, Some(again)).0.is_ok();
-            rechecking.end(|| [("cleared", usize::from(cleared))]);
-            if !cleared {
-                return Err(errors);
-            }
-            if let Some(listen) = &jobs.listen {
-                listen(Provisional::Cleared);
-            }
-        }
+        let check = whole_check::Check {
+            jobs: &census.jobs,
+            // Files that the last build published need no new check.
+            assets: census.asset_cache.clone(),
+            outer_fit: census.embed.is_some(),
+            may_retry: full.is_some(),
+            cold_entries,
+            drawing_transport,
+        };
+        let kept = (&mut census.dev_site, &mut census.app_bundle);
+        check.run(options, unpruned, kept, installed, &mut lookup)?;
         *installed = None;
     }
     drop(original);
@@ -316,6 +254,7 @@ pub(crate) fn prepare_for(
     )
     .inspect_err(|errors| census.findings.complete(errors))?;
     prepared.layout_warnings = layout_warnings;
+    census.later = later;
     if census.edit_only && !prepared.assets.is_empty() {
         census.asset_cache = Some(std::sync::Arc::new(prepared.assets.clone()));
     }

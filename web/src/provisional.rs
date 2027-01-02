@@ -26,6 +26,7 @@ pub type Listen = Arc<dyn Fn(Provisional<'_>) + Send + Sync>;
 pub(crate) struct Findings {
     listen: Option<Listen>,
     progress: bool,
+    stop: Option<Arc<AtomicBool>>,
     pub(crate) may_retry: bool,
     again: Option<Again>,
     seen: Mutex<Seen>,
@@ -129,19 +130,33 @@ impl Findings {
         Self {
             listen: jobs.listen.clone(),
             progress: jobs.progress,
+            stop: jobs.stop.clone(),
             may_retry,
             ..Self::default()
         }
     }
 
+    /// An error once the caller no longer wants the check.
+    pub(crate) fn go_on(&self) -> Result<(), Box<Diagnostic>> {
+        match &self.stop {
+            Some(stop) if stop.load(Relaxed) => Err(Box::new(crate::diagnostic::refusal(
+                crate::diagnostic::INPUT,
+                "The check was stopped",
+                "Run `exact check web`",
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn again(
-        progress: bool,
+        jobs: &crate::CheckJobs,
         files: Vec<String>,
         whole: bool,
         passed: Accounted,
     ) -> Self {
         Self {
-            progress,
+            progress: jobs.progress,
+            stop: jobs.stop.clone(),
             again: Some(Again {
                 files,
                 whole,
@@ -427,7 +442,7 @@ component App:
             census.unpublished = true;
             if again {
                 census.findings = Arc::new(Findings::again(
-                    false,
+                    &Default::default(),
                     vec!["index.html".into()],
                     false,
                     Accounted::default(),
@@ -453,7 +468,11 @@ component App:
     #[test]
     fn a_recheck_that_another_worker_ended_counts_no_page() {
         let (_dir, options) = fixture("component App:\n  view:\n    text \"x\"\n");
-        let findings = Findings::again(true, Vec::new(), true, Accounted::default());
+        let jobs = crate::CheckJobs {
+            progress: true,
+            ..Default::default()
+        };
+        let findings = Findings::again(&jobs, Vec::new(), true, Accounted::default());
         findings
             .again
             .as_ref()
@@ -476,7 +495,7 @@ component App:
         let source = options.app.join("app.contract");
         let (raw, map) = contract::compile_path_mapped(&source).unwrap();
         let plan = Plan::new(&raw);
-        let findings = Findings::again(false, Vec::new(), true, Accounted::default());
+        let findings = Findings::again(&Default::default(), Vec::new(), true, Accounted::default());
         let doc = ("/".into(), "index.html".into());
         let end = |census: &Census| findings.document(census, &plan, &map, &options.app, &doc);
         let mut census = Census::default();
@@ -496,7 +515,7 @@ component App:
         first.record("refused".into(), "script");
         let mut census = Census::default();
         census.record("shared".into(), "script");
-        let findings = Findings::again(false, Vec::new(), false, passed);
+        let findings = Findings::again(&Default::default(), Vec::new(), false, passed);
         let mut sites = vec![false, true];
         findings.account(&mut census, &mut sites);
         assert_eq!(

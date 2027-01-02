@@ -9,7 +9,7 @@
                                      presenters have `surface-models` too.
     surface_test.py --pace exact     the pictures a second of 200 by 60 changing cells
 
-`exact` is the CLI beside presenters that have the `script-http`, `app-code` and `surfaces` features. The surfaces
+`exact` is the CLI beside presenters that have the `script-http`, `app-code` and `surface-games` features. The surfaces
 draw with the Vulkan device of the machine, and their builds need `spirv-val` of SPIRV-Tools 2025.1. The screen has
 at least 1100 by 900 pixels.
 """

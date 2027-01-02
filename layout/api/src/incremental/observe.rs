@@ -1051,7 +1051,12 @@ impl crate::job::JobState {
             let Some(obs) = self.caches.observation(&child) else {
                 continue;
             };
-            if obs.held.below() && !self.renew_within(tree, child, left) {
+            // Most children stand as they were placed.
+            let below = obs.held.below();
+            if !below && obs.accepted() == Some(placed.fragment) {
+                continue;
+            }
+            if below && !self.renew_within(tree, child, left) {
                 return None;
             }
             let cache = self.caches.get(&child)?;

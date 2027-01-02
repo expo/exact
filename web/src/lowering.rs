@@ -280,6 +280,11 @@ impl Expr {
             Self::Temporary(pc, _) => format!("c{pc}"),
             Self::List(args) => format!("[{}]", args.iter().map(js).collect::<Vec<_>>().join(",")),
             Self::Parameter(..) => "p0".into(),
+            Self::Op(Opcode::Concat, args) => expr::join(
+                &js(&args[0]),
+                &js(&args[1]),
+                matches!(&*args[0], Self::Op(Opcode::Concat, _)),
+            ),
             Self::Op(op, args) => {
                 let mut operands = args.iter().map(js).collect::<Vec<_>>();
                 if matches!(op, Opcode::Neg | Opcode::Sub)

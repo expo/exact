@@ -305,7 +305,7 @@ pub(crate) fn prepare_with_direct(
             Ok(format!("./m{index}.mjs"))
         };
         if !type_only {
-            admit::check_imports(root, client.is_some(), &parsed.program, &name, source)?;
+            admit::check_imports(root, client.is_some(), &semantic, &declarations, &name)?;
             let mut positions = maps.as_ref().map(|_| MapWriter::default());
             let module = transpile_and_admit(
                 &semantic,

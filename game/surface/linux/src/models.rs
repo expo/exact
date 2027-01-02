@@ -103,6 +103,6 @@ impl Models {
     }
 }
 
-fn failed(request: u64, why: &str) -> String {
+pub(crate) fn failed(request: u64, why: &str) -> String {
     format!("{request} failed {why}")
 }

@@ -11,10 +11,10 @@ use std::{
     sync::Arc,
 };
 
-const DOWN: u8 = 0;
+pub(super) const DOWN: u8 = 0;
 const MOVE: u8 = 1;
-const UP: u8 = 2;
-const CANCEL: u8 = 3;
+pub(super) const UP: u8 = 2;
+pub(super) const CANCEL: u8 = 3;
 const LEAVE: u8 = 5;
 /// A wheel with steps has no phase.
 const STEP: u8 = 255;
@@ -37,6 +37,14 @@ pub(super) struct Held {
     /// Whether the surface takes the scroll that goes on. None until its first step.
     scrolls: Option<bool>,
     pinched: f64,
+}
+
+#[cfg(feature = "surface-games")]
+impl Held {
+    /// Where the pointer was last, in the points of the canvas.
+    pub(super) fn at(&self) -> [f32; 2] {
+        self.at
+    }
 }
 
 fn flags(state: gdk::ModifierType) -> u8 {
@@ -283,6 +291,13 @@ impl Live {
         });
     }
 
+    #[cfg(feature = "surface-games")]
+    /// Passes on a button while the pointer is held, which has no place of its own then.
+    pub(super) fn press_held(&self, phase: u8, button: u32) {
+        let at = self.held.borrow().at;
+        self.point(phase, 0, number(button), 0, at);
+    }
+
     /// Cancels each contact.
     fn cancel(&self) {
         let (button, tool, fingers, at) = {
@@ -350,11 +365,13 @@ impl Live {
     }
 
     pub(super) fn let_go(&self) {
+        #[cfg(feature = "surface-games")]
+        self.let_pointer_go();
         self.cancel();
         self.release_keys();
     }
 
-    fn mouse(&self, view: &View, event: &gdk::Event) -> glib::Propagation {
+    fn mouse(self: &Rc<Self>, view: &View, event: &gdk::Event) -> glib::Propagation {
         use gdk::EventType::{ButtonPress, ButtonRelease, GrabBroken, MotionNotify};
         use glib::Propagation::{Proceed, Stop};
         let kind = event.event_type();
@@ -402,6 +419,9 @@ impl Live {
                 if !view.contains(at[0].into(), at[1].into()) {
                     self.held.borrow_mut().hovers = true;
                     self.leave();
+                } else if down == gdk::BUTTON_PRIMARY && !pen {
+                    #[cfg(feature = "surface-games")]
+                    self.take_pointer();
                 }
             }
             _ => {}
@@ -541,6 +561,10 @@ impl Live {
         event: Option<&gdk::Event>,
     ) -> glib::Propagation {
         use gdk::ModifierType as M;
+        #[cfg(feature = "surface-games")]
+        if self.released_by(keycode) {
+            return glib::Propagation::Stop;
+        }
         let typing = self.typing();
         let heard = match (&typing, event) {
             (Some(typing), Some(event)) => typing.hear(event),
@@ -592,6 +616,8 @@ impl Live {
     }
 
     fn release_key(&self, keycode: u32, state: gdk::ModifierType, event: Option<&gdk::Event>) {
+        #[cfg(feature = "surface-games")]
+        self.ends_release(keycode);
         if let (Some(typing), Some(event)) = (self.typing(), event) {
             typing.context.filter_keypress(event);
         }
@@ -705,7 +731,11 @@ pub(super) fn listen(view: &View, live: &Rc<Live>) {
     });
     let focus = gtk4::EventControllerFocus::new();
     let to = live.clone();
-    focus.connect_leave(move |_| to.release_keys());
+    focus.connect_leave(move |_| {
+        #[cfg(feature = "surface-games")]
+        to.let_pointer_go();
+        to.release_keys();
+    });
     let (weak, to) = (view.downgrade(), live.clone());
     focus.connect_enter(move |_| {
         if let Some(view) = weak.upgrade() {
