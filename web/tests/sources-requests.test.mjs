@@ -713,7 +713,8 @@ component App:
 `);
     browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
     const page = await publishedPage(dir, resolve(dir, 'site'), browser), sent = [], errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    // WebKit logs a request that it refuses, and Playwright reports that log as an error.
+    page.on('pageerror', error => error.message === 'due to access control checks.' || errors.push(error.message));
     await page.route('https://shop.example/**', route => {
       const headers = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*'};
       if (route.request().method() !== 'OPTIONS') sent.push(route.request().method() + ' ' + new URL(route.request().url()).pathname.split('/', 3).join('/'));
