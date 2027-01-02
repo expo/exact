@@ -65,7 +65,12 @@ impl Facts {
         let selected = |c: &&Control| recovery::selected(c);
         let selected = match owners.is_empty() {
             true => HashSet::new(),
-            false => controls.iter().filter(selected).map(|c| c.target).collect(),
+            false => {
+                let words = controls.iter().flat_map(inline::words);
+                let words = words.filter(|(_, word)| word.selected()).map(|(t, _)| t);
+                let own = controls.iter().filter(selected).map(|c| c.target);
+                own.chain(words).collect()
+            }
         };
         let items = controls.iter();
         let items = items.filter_map(|c| Some((c.target, c.items.clone()?)));
@@ -74,7 +79,10 @@ impl Facts {
             for c in controls {
                 let around = c.parent.and_then(|p| sides.get(&p));
                 let left = around.map_or(0, |&(_, inside)| inside) + c.rect.x;
-                sides.insert(c.target, ((left, left + c.rect.w), c.content_left(left)));
+                let own = ((left, left + c.rect.w), c.content_left(left));
+                // A word has no place before the lines of its text are laid out.
+                sides.extend(inline::words(c).map(|(word, _)| (word, own)));
+                sides.insert(c.target, own);
             }
         }
         Self {
@@ -170,8 +178,7 @@ impl Groups {
         if shown.is_empty() {
             return;
         }
-        let live = controls.iter().filter(|c| !recovery::passed(c));
-        let mut live: HashSet<_> = live.map(|c| node(c.target)).collect();
+        let mut live: HashSet<_> = recovery::reached(controls).map(node).collect();
         for off in recovery::passed_items(controls) {
             live.remove(&off);
         }
@@ -222,7 +229,10 @@ impl Groups {
             if let Some(items) = &items {
                 group.choose(items, |&t| node(t));
             }
-            let widget = |t: &Target| native::front(&widgets[t].widget).clone();
+            let widget = |t: &Target| match widgets.get(t) {
+                Some(n) => native::front(&n.widget).clone(),
+                None => native::aim::shown_word(widgets, *t).expect("the tree has this word"),
+            };
             let before = old.iter().position(|g| node(g.owner) == node(owner));
             let before = before.map(|at| old.swap_remove(at));
             let last = before.as_ref().and_then(|g| g.last);

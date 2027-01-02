@@ -23,14 +23,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         node: u32,
         request: &exact_engine_api::MenuRequest,
     ) -> Option<Value> {
-        let (session, _) = self.mounted_node(node)?;
+        let (session, id) = self.mounted_node(node)?;
         let at = request.at;
         let offset = Self::release_offset(&self.view, session, node, at);
         let edge = Self::padding_edge(&self.view, session, node);
         let aim = || [0, 1].map(|i| (offset[i] + edge[i]) as f32);
         let target = || match request.focus {
             Some(focus) => self.view.numbers.resolve(&session.reader(), focus),
-            None => self.under(node, aim()),
+            None => {
+                // The layout has no box for a word of a text, and finds the text around it.
+                let inside = |found: &SlotId| {
+                    let reader = session.reader();
+                    reader.ancestor(*found, |slot| slot == id).is_some()
+                };
+                Some(self.under(node, aim()).filter(inside).unwrap_or(id))
+            }
         };
         Some(self.menu_event(request, offset, target))
     }

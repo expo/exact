@@ -664,9 +664,9 @@ impl Shown {
                 return before;
             }
             let opener = self.stack.target(self.stack.bindings[i].opener);
-            let widget = &widgets.get(&opener)?.widget;
-            let takes = widget.is_sensitive() && !native::concealed(widget);
-            takes.then(|| widget.clone())
+            let widget = native::aim::shown(widgets, opener)?;
+            let takes = widget.is_sensitive() && !native::concealed(&widget);
+            takes.then_some(widget)
         })
     }
 
@@ -993,7 +993,7 @@ impl Display {
             return None;
         }
         let mut layers = Vec::new();
-        let lookup = |o| widgets.get(&stack.target(o)).map(|n| n.widget.clone());
+        let lookup = |o| native::aim::shown(widgets, stack.target(o));
         #[cfg(feature = "popover-commands")]
         let focused = self.root.root().and_then(|w| w.focus());
         for (i, (b, anchor)) in stack.bindings.iter().zip(&stack.anchors).enumerate() {
@@ -1041,11 +1041,11 @@ impl Display {
                     button.widget.update_state(&[expanded]);
                 }
             }
-            let anchor = anchor.as_ref().and_then(|t| widgets.get(t));
+            let anchor = anchor.and_then(|t| native::aim::shown(widgets, t));
             layers.push(Layer {
                 root,
                 opener,
-                anchor: anchor.map(|n| n.widget.clone()),
+                anchor,
                 items,
                 at: Cell::default(),
                 keeps: {
@@ -1093,7 +1093,7 @@ impl Display {
                     (None, Some(_)) => back.as_ref()?.upgrade(),
                     (None, None) => previous.before(i, widgets).unwrap_or_else(|| {
                         let trigger = previous.stack.target(old[i].opener);
-                        widgets.get(&trigger).map(|n| n.widget.clone())
+                        native::aim::shown(widgets, trigger)
                     }),
                 });
                 focus.filter(|_| opened.is_none() || !autofocus)

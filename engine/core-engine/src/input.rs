@@ -444,8 +444,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 })
                 .is_some();
         }
+        // The scene marks no text or box with only an address as a control. A press follows the address.
+        #[cfg(all(exact_dynamic_host, not(exact_native)))]
+        if matches!(input, Event::Press { .. } | Event::MousePress { .. })
+            && self.has_address(target.node)
+        {
+            return self
+                .displayed(target, |scene, t| {
+                    t.revision <= scene.header.revision
+                        && scene.item(t.node).is_some_and(|item| {
+                            item.node.generation == t.generation
+                                && item.node.flags & exact_scene::flag::DISABLED == 0
+                                && !self.scene_inert(scene, t.node)
+                        })
+                })
+                .is_some();
+        }
         let _ = input;
         self.displayed(target, accepts).is_some()
+    }
+
+    /// Whether an element has an `href` with something in it.
+    #[cfg(all(exact_dynamic_host, not(exact_native)))]
+    fn has_address(&self, node: u32) -> bool {
+        self.mounted_node(node).is_some_and(|(session, id)| {
+            let reader = session.reader();
+            let row = reader.get(id);
+            row.is_some_and(|row| {
+                let href = row.properties.string(StringProperty::Href);
+                href.is_some_and(|href| !href.with_str(str::is_empty))
+            })
+        })
     }
 
     pub(super) fn displayed(

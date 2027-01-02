@@ -228,7 +228,10 @@ impl Groups {
         let places = &self.places;
         let order = places.order.borrow().clone();
         let known = |at: &Node| order.iter().any(|spot| spot.at == *at);
-        let stays = |at| controls.iter().any(|c| node(c.target) == at);
+        let stays = |at| {
+            let mut words = controls.iter().flat_map(inline::words);
+            controls.iter().any(|c| node(c.target) == at) || words.any(|(t, _)| node(t) == at)
+        };
         let follow = |place: Place| match place.at {
             Some(at) if !stays(at) => place.follow(&nodes(&order), stays),
             _ => place,
