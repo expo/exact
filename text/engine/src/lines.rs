@@ -18,7 +18,7 @@ mod prepared;
 mod start;
 pub(crate) use prepared::PreparedRef;
 pub use prepared::{BreakFilter, BreakPoint, EditState, LineOffer, Prepared, PreparedCore};
-pub use start::LineStart;
+pub use start::{FloatPlace, LineStart};
 mod prepare;
 pub use prepare::Preparation;
 mod hyphen;
@@ -970,7 +970,10 @@ pub struct LineJob {
     pub continuation: bool,
     break_cursor: usize,
     filtering_band: bool,
+    /// The line takes the first gap at its block offset, whatever fits there, and no break
+    /// from this one on.
     stays: Option<usize>,
+    keeps_places: bool,
     /// Regular choices first, then emergency choices, as in `Scan::seen`.
     choices: [Vec<BreakPoint>; 2],
     paint_scratch: paint::PaintScratch,
@@ -996,6 +999,7 @@ struct Scan {
     leading: usize,
     /// While measuring a candidate, the end still to check for bidi controls.
     measuring: Option<usize>,
+    until: usize,
     seen: [bool; 2],
 }
 impl Scan {
@@ -1115,6 +1119,9 @@ impl Scan {
                 return Poll::Pending;
             }
             let i = self.next;
+            if i >= self.until && self.seen != [false; 2] {
+                return Poll::Ready(());
+            }
             if self.seen[0] && p.divides_fitting_word(p.breaks[i], &self.measure, self.width) {
                 self.next += 1;
                 continue;
@@ -1240,7 +1247,7 @@ impl LineJob {
         self.start = end;
         self.block = self.block.add(height);
         self.continuation = true;
-        self.stays = None;
+        (self.stays, self.keeps_places) = (None, false);
     }
 
     fn scan_line(
@@ -1296,8 +1303,13 @@ impl LineJob {
                 self.probe_height = h;
                 let available = bands(self.block, self.block.add(h));
                 let end = p.flow.index(first_b.byte());
-                let holds = |(left, right): (LayoutUnit, LayoutUnit), end| {
-                    let width = right.to_f64() - left.to_f64();
+                // What has no width fits beside floats that leave no room, unless it could end
+                // the line with a hyphen.
+                let cells = &p.flow.cells[self.start..end];
+                let hyphen = cells.iter().any(|c| c.is_soft_hyphen());
+                let least = if hyphen { f64::NEG_INFINITY } else { 0. };
+                let holds = |&&(left, right): &&(LayoutUnit, LayoutUnit)| {
+                    let width = (right.to_f64() - left.to_f64()).max(least);
                     width >= p.settings.width.to_f64()
                         || fits(
                             Measure::new(p, self.start, tab_origin(left, right))
@@ -1307,38 +1319,22 @@ impl LineJob {
                             width,
                         )
                 };
-                let beside = |gap: &&_| self.stays.is_some_and(|float| holds(**gap, float));
-                if let Some(b) = available.iter().copied().find(|&gap| holds(gap, end)) {
+                // A paragraph that does not wrap has no word to move below a float.
+                let wraps = whitespace::wraps(whitespace::wrapping_mode(&p.styles[0]));
+                let fitting = available.iter().find(holds).filter(|_| wraps);
+                let stays = !wraps || self.stays.is_some_and(|until| until > next);
+                if let Some(&b) = fitting.or(available.first().filter(|_| stays)) {
                     segment = b
-                } else if let Some(&first) = available.first().filter(beside) {
-                    segment = first
                 } else {
-                    // Empty inline positions can stand beside the exclusion
-                    // even when the first word must move below it.
-                    let prefix = p.flow.cells[self.start..end]
-                        .iter()
-                        .take_while(|c| c.is_empty_inline())
-                        .count();
-                    let boundary = self.start + prefix;
-                    let closed = prefix > 0 && {
-                        let mut owner = p.itemization.context(boundary - 1);
-                        while let Some(index) = owner {
-                            let bx = &p.itemization.boxes[index];
-                            if bx.cells.end > boundary {
-                                break;
-                            }
-                            owner = bx.parent;
-                        }
-                        owner.is_none()
-                    };
-                    if let Some(&(left, right)) = available.first().filter(|_| closed) {
+                    let positions = self.leading_positions(p, end);
+                    if let Some((&(left, right), last)) = available.first().zip(positions) {
                         let width = (right - left).to_f64().max(0.) - indent;
                         let origin = left.to_f64() + indent;
                         let mut b = first_b;
                         if whitespace::wraps(p.styles[p.flow.style(self.start)].white_space)
-                            && self.start + prefix < end
+                            && last < end
                         {
-                            b = BreakPoint::new(p.flow.byte(self.start + prefix), BreakKind::Soft);
+                            b = BreakPoint::new(p.flow.byte(last), BreakKind::Soft);
                         }
                         self.choices[0].push(b);
                         self.render = Some(Render {
@@ -1363,6 +1359,7 @@ impl LineJob {
                 next,
                 leading: p.leading(self.start),
                 measuring: None,
+                until: self.stays.unwrap_or(usize::MAX),
                 seen: [false; 2],
             });
         }

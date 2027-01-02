@@ -290,6 +290,33 @@ async fn restore_breaks(
                 }
             }
         }
+        // The paragraph's last spaces are removed, and a place before them ends it too.
+        if both && b.kind == BreakKind::End && both_sides.is_none() {
+            let mut word = at;
+            while word > 0
+                && visible.cells[word - 1].ch() == ' '
+                && crate::whitespace::collapses(styles[visible.style(word - 1)].white_space)
+            {
+                charge!(work);
+                word -= 1;
+            }
+            if 0 < word && word < at {
+                let byte = original[word - 1] + visible.cells[word - 1].ch().len_utf8();
+                let config = CssLineBreakConfig::at(visible, word - 1, styles);
+                let place = flow
+                    .cells
+                    .get(flow.index(byte))
+                    .is_some_and(|c| c.is_place());
+                if place && !visible.cells[word - 1].is_forced_break() && wraps(config.white_space)
+                {
+                    both_sides = Some(CssBreak {
+                        byte,
+                        kind: BreakKind::Soft,
+                        ..b
+                    });
+                }
+            }
+        }
         // A closing edge can split a group between two emergency breaks.
         let inner = before_last.filter(|split| split.byte < b.byte);
         for mut next in [both_sides, inner, Some(b)].into_iter().flatten() {

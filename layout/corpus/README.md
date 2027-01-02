@@ -35,14 +35,14 @@ The compressed development capture holds the inputs and browser readings.
 `--replay layout/corpus/data/drawn-paragraphs.jsonl.gz` uses it offline.
 `--floor layout/corpus/data/drawn-paragraphs.floor` requires each recorded
 match, one bit per paragraph in draw order, low bit first. The confirmation
-capture and floor use the suffix `-confirmation`. The two draws retain 5,788
-and 5,683 matches. Together their compressed inputs and observations occupy
+capture and floor use the suffix `-confirmation`. The two draws retain 7,178
+and 7,150 matches. Together their compressed inputs and observations occupy
 758,495 bytes. `--live-every 32` replays the entire floor and checks every
 thirty-second observation in the pinned browser.
 
 The reductions have 12,547 variations in width, direction, text
 and inline ownership, plus 194 minimal witnesses outside those variations and the draws. Their capture uses the suffix `-reductions`, occupies
-99,225 compressed bytes and retains 9,598 matches. Pass the capture to
+99,225 compressed bytes and retains 10,013 matches. Pass the capture to
 `--cases` and `--replay` to read its recorded inputs and observations.
 
 The flex draw uses 4,096 containers per seed. A container declares its

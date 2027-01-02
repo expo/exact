@@ -193,6 +193,8 @@ pub(crate) async fn collapsed(
     let mut last_prev: Option<char> = None;
     let wraps_at = |i: usize| wraps(wrapping_mode(&styles[i]));
     let mut leading = true;
+    // A space that leads the line is removed, and with it all up to the next content.
+    let mut led = false;
     // Where the spaces that begin a line segment stand: an edge, an empty box or a place
     // ends their first text item.
     let mut first_item = FirstItem::Ahead;
@@ -275,6 +277,10 @@ pub(crate) async fn collapsed(
                 }
                 c.ch = ' ';
                 c.kind = &ItemKind::Text;
+                // No line can show a space that leads it. What precedes it takes its order from
+                // the text that follows.
+                led |= leading && flow.cells.last().is_none_or(|c| !c.is_place());
+                emit &= !led;
                 // A collapsible space after a collapsible space is removed
                 // even across an empty inline's paint position, a bidi
                 // control or an out-of-flow box's place, which are not
@@ -303,6 +309,7 @@ pub(crate) async fn collapsed(
                 adjacent_space = Some(flow.cells.len());
             } else if !skipped(c.kind) {
                 last_prev = Some(c.ch);
+                led = false;
                 if c.ch != ' ' {
                     leading = matches!(c.kind, ItemKind::ForcedBreak);
                 }

@@ -6,7 +6,7 @@ use crate::{
     engine::{face_metrics, read_seeded_for, Reading, Seeds},
     property::{Border, Extent, Property as P, Size},
 };
-use exact_layout::{Direction, Display, FloatSide, Position, WhiteSpace};
+use exact_layout::{ClearSide, Direction, Display, FloatSide, Position, WhiteSpace};
 use serde_json::{json, Value};
 use std::io::BufRead;
 
@@ -502,34 +502,6 @@ fn a_word_moves_below_a_float_that_only_removed_space_precedes() {
     }
 }
 
-/// Chromium puts the later float of each below the line. Until ours does, the line moves below
-/// it, and the text must not leave the paragraph.
-#[test]
-fn text_does_not_overflow_beside_a_float_that_leaves_it_no_room() {
-    for (code, width) in [
-        ("[a%b]", 32),
-        ("[a %b]", 16),
-        ("[cd %ab]", 48),
-        ("[%a%b]", 64),
-    ] {
-        for rtl in [false, true] {
-            let reading = observe(&document(code, width, 0, rtl)).unwrap();
-            let boxes = reading["boxes"].as_array().unwrap();
-            let lines = boxes
-                .iter()
-                .filter_map(|b| b["lines"].as_array())
-                .flatten()
-                .map(|r| [0, 2].map(|i| r[i].as_f64().unwrap() / 64.));
-            for [x, used] in lines {
-                assert!(
-                    x >= 0. && x + used <= f64::from(width),
-                    "{code:?}, right to left: {rtl}: {x} + {used}"
-                );
-            }
-        }
-    }
-}
-
 #[test]
 fn an_empty_inline_after_a_last_space_stands_before_the_closing_edge() {
     assert_drawn(
@@ -549,4 +521,460 @@ fn an_empty_inline_after_a_last_space_stands_before_the_closing_edge() {
             ]),
         ],
     );
+}
+
+/// Its room is what the line has left after the text and the edges before it.
+#[test]
+fn a_float_that_does_not_fit_beside_the_text_before_it_stands_below_the_line() {
+    assert_drawn(
+        "[a%bb]",
+        30,
+        0,
+        [
+            json!([
+                [[[0, 0, 30, 16]], []],
+                [[[0, 0, 16, 16], [16, 0, 32, 16]], [[0, 0, 16, 16]]],
+                [[[0, 16, 19, 16]], []],
+                [[], [[16, 0, 32, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 30, 16]], []],
+                [[[-18, 0, 16, 16], [-2, 0, 32, 16]], [[-18, 0, 16, 16]]],
+                [[[0, 16, 19, 16]], []],
+                [[], [[-2, 0, 32, 16]]]
+            ]),
+        ],
+    );
+    assert_drawn(
+        "ab(%)",
+        48,
+        0,
+        [
+            json!([
+                [[[0, 0, 48, 16]], [[0, 0, 32, 16]]],
+                [[[32, 0, 8, 16]], []],
+                [[[0, 16, 19, 16]], []]
+            ]),
+            json!([
+                [[[0, 0, 48, 16]], [[16, 0, 32, 16]]],
+                [[[8, 0, 8, 16]], []],
+                [[[0, 16, 19, 16]], []]
+            ]),
+        ],
+    );
+    assert_drawn(
+        "xx%a b",
+        40,
+        0,
+        [
+            json!([
+                [[[0, 0, 40, 32]], [[0, 0, 32, 16]]],
+                [[[0, 16, 19, 16]], []],
+                [[], [[32, 0, 16, 16], [19, 16, 16, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 40, 32]], [[-8, 0, 32, 16]]],
+                [[[0, 16, 19, 16]], []],
+                [[], [[24, 0, 16, 16], [24, 16, 16, 16]]]
+            ]),
+        ],
+    );
+}
+
+#[test]
+fn a_float_outside_inline_boxes_parts_no_line() {
+    assert_drawn(
+        "xa%bx",
+        64,
+        0,
+        [
+            json!([
+                [[[0, 0, 64, 16]], [[19, 0, 32, 16]]],
+                [[[0, 0, 19, 16]], []],
+                [[], [[51, 0, 32, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 64, 16]], [[0, 0, 32, 16]]],
+                [[[0, 0, 19, 16]], []],
+                [[], [[32, 0, 32, 16]]]
+            ]),
+        ],
+    );
+    assert_drawn(
+        "a%b%x",
+        60,
+        0,
+        [
+            json!([
+                [[[0, 0, 60, 16]], [[19, 0, 16, 16]]],
+                [[[0, 0, 19, 16]], []],
+                [[], [[35, 0, 16, 16]]],
+                [[[0, 16, 19, 16]], []],
+                [[], [[51, 0, 16, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 60, 16]], [[12, 0, 16, 16]]],
+                [[[0, 0, 19, 16]], []],
+                [[], [[28, 0, 16, 16]]],
+                [[[0, 16, 19, 16]], []],
+                [[], [[44, 0, 16, 16]]]
+            ]),
+        ],
+    );
+}
+
+#[test]
+fn a_line_that_cannot_wrap_overflows_beside_a_float() {
+    assert_drawn(
+        "%xx",
+        30,
+        3,
+        [
+            json!([
+                [[[0, 0, 30, 16]], []],
+                [[[0, 0, 19, 16]], []],
+                [[], [[19, 0, 32, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 30, 16]], []],
+                [[[0, 0, 19, 16]], []],
+                [[], [[-2, 0, 32, 16]]]
+            ]),
+        ],
+    );
+    assert_drawn(
+        "%xx",
+        30,
+        5,
+        [
+            json!([
+                [[[0, 0, 30, 16]], []],
+                [[[0, 0, 19, 16]], []],
+                [[], [[19, 0, 32, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 30, 16]], []],
+                [[[0, 0, 19, 16]], []],
+                [[], [[-2, 0, 32, 16]]]
+            ]),
+        ],
+    );
+}
+
+/// A line can end at the float, and the box after it belongs to the next one.
+#[test]
+fn a_place_beside_a_float_follows_the_float_or_the_word_after_it() {
+    assert_drawn(
+        "中%@W",
+        40,
+        0,
+        [
+            json!([
+                [[[0, 0, 40, 32]], [[19, 0, 16, 16]]],
+                [[[0, 0, 19, 16]], []],
+                [[[0, 16, 7, 5]], []],
+                [[], [[0, 16, 16, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 40, 32]], [[24, 0, 16, 16]]],
+                [[[0, 0, 19, 16]], []],
+                [[[24, 16, 7, 5]], []],
+                [[], [[24, 16, 16, 16]]]
+            ]),
+        ],
+    );
+    assert_drawn(
+        "[]@%x",
+        9,
+        0,
+        [
+            json!([
+                [[[0, 0, 9, 32]], []],
+                [[[19, 0, 0, 0]], []],
+                [[[19, 0, 7, 5]], []],
+                [[[0, 0, 19, 16]], []],
+                [[], [[0, 16, 16, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 9, 32]], []],
+                [[[9, 0, 0, 0]], []],
+                [[[2, 0, 7, 5]], []],
+                [[[0, 0, 19, 16]], []],
+                [[], [[-7, 16, 16, 16]]]
+            ]),
+        ],
+    );
+}
+
+#[test]
+fn a_last_place_moves_below_a_word_that_overflows() {
+    assert_drawn(
+        "x@ ",
+        12,
+        0,
+        [
+            json!([
+                [[[0, 0, 12, 16]], [[0, 0, 16, 16]]],
+                [[[0, 16, 7, 5]], []],
+                [[], []]
+            ]),
+            json!([
+                [[[0, 0, 12, 16]], [[-4, 0, 16, 16]]],
+                [[[5, 16, 7, 5]], []],
+                [[], []]
+            ]),
+        ],
+    );
+    assert_drawn(
+        "[x@]",
+        12,
+        0,
+        [
+            json!([
+                [[[0, 0, 12, 16]], []],
+                [[[0, 0, 16, 16]], [[0, 0, 16, 16]]],
+                [[[0, 16, 7, 5]], []]
+            ]),
+            json!([
+                [[[0, 0, 12, 16]], []],
+                [[[-4, 0, 16, 16]], [[-4, 0, 16, 16]]],
+                [[[5, 16, 7, 5]], []]
+            ]),
+        ],
+    );
+}
+
+#[test]
+fn a_line_with_a_kept_tab_and_a_place_has_height() {
+    assert_drawn(
+        "xx {}@\t",
+        40,
+        4,
+        [
+            json!([
+                [[[0, 0, 40, 32]], [[0, 0, 48, 16]]],
+                [[[48, -1, 2, 18]], []],
+                [[[0, 16, 7, 5]], []],
+                [[], [[0, 16, 128, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 40, 32]], [[-8, 0, 48, 16]]],
+                [[[-10, -1, 2, 18]], []],
+                [[[33, 16, 7, 5]], []],
+                [[], [[-88, 16, 128, 16]]]
+            ]),
+        ],
+    );
+}
+
+#[test]
+fn white_space_between_inline_boxes_parts_them() {
+    assert_drawn(
+        "{x} {y}",
+        96,
+        0,
+        [
+            json!([
+                [[[0, 0, 96, 16]], []],
+                [[[0, -1, 18, 18]], [[1, 0, 16, 16]]],
+                [[], [[18, 0, 16, 16]]],
+                [[[34, -1, 18, 18]], [[35, 0, 16, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 96, 16]], []],
+                [[[44, -1, 18, 18]], [[45, 0, 16, 16]]],
+                [[], [[62, 0, 16, 16]]],
+                [[[78, -1, 18, 18]], [[79, 0, 16, 16]]]
+            ]),
+        ],
+    );
+}
+
+/// The empty box stands where the text after it puts it, as if the space were not there.
+#[test]
+fn a_space_that_leads_a_line_is_removed_after_an_empty_box() {
+    assert_drawn(
+        "() x",
+        96,
+        0,
+        [
+            json!([
+                [[[0, 0, 96, 16]], []],
+                [[[0, 0, 8, 16]], []],
+                [[], [[8, 0, 16, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 96, 16]], []],
+                [[[72, 0, 8, 16]], []],
+                [[], [[80, 0, 16, 16]]]
+            ]),
+        ],
+    );
+    assert_drawn(
+        "[x! ]",
+        96,
+        0,
+        [
+            json!([
+                [[[0, 0, 96, 16]], []],
+                [[[0, 0, 16, 16], [16, 0, 0, 16]], [[0, 0, 16, 16]]],
+                [[], [[16, 0, 0, 16]]],
+                [[], []]
+            ]),
+            json!([
+                [[[0, 0, 96, 16]], []],
+                [[[80, 0, 16, 16], [80, 0, 0, 16]], [[80, 0, 16, 16]]],
+                [[], [[80, 0, 0, 16]]],
+                [[], []]
+            ]),
+        ],
+    );
+}
+
+#[test]
+fn a_nested_box_has_a_rectangle_for_its_closing_edge_beside_a_break() {
+    assert_drawn(
+        "({y!})",
+        96,
+        0,
+        [
+            json!([
+                [[[0, 0, 96, 16]], []],
+                [[[0, 0, 26, 16]], []],
+                [[[5, -1, 18, 18]], [[6, 0, 16, 16]]],
+                [[], [[22, 0, 0, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 96, 16]], []],
+                [[[70, 0, 26, 16]], []],
+                [[[75, -1, 1, 18], [76, -1, 17, 18]], [[76, 0, 16, 16]]],
+                [[], [[76, 0, 0, 16]]]
+            ]),
+        ],
+    );
+    assert_drawn(
+        "({xא!})",
+        96,
+        0,
+        [
+            json!([
+                [[[0, 0, 96, 16]], []],
+                [[[0, 0, 42, 16]], []],
+                [[[5, -1, 34, 18]], [[6, 0, 32, 16]]],
+                [[], [[38, 0, 0, 16]]]
+            ]),
+            json!([
+                [[[0, 0, 96, 16]], []],
+                [[[54, 0, 42, 16]], []],
+                [[[59, -1, 17, 18], [76, -1, 17, 18]], [[60, 0, 32, 16]]],
+                [[], [[60, 0, 0, 16]]]
+            ]),
+        ],
+    );
+}
+
+/// The line cannot end before the box that follows the first float. Its breaking must still end.
+#[test]
+fn a_line_with_places_on_both_sides_of_its_floats_is_finished() {
+    observe(&document("x@%(%)@", 13, 0, false)).unwrap();
+}
+
+/// Each row has the text and the floats of a paragraph 100 px wide, with the rectangles that
+/// Chromium gives them: x, y and width.
+#[test]
+fn floats_on_either_side_of_their_text_stand_where_chromium_puts_them() {
+    use FloatSide::{Left, Right};
+    let text = |s: &str| span(s).with(P::Display(Display::Contents));
+    let float = |side, width, height| {
+        span("")
+            .with(P::Float(side))
+            .with(P::Width(Size::Px(width)))
+            .with(P::Height(Size::Px(height)))
+    };
+    let cleared = float(Left, 20, 10).with(P::Clear(ClearSide::Left));
+    for (children, expected) in [
+        (
+            vec![
+                text("aa"),
+                float(Right, 20, 40),
+                text("a"),
+                float(Left, 30, 10),
+                text("a"),
+                float(Left, 10, 10),
+                text("a"),
+            ],
+            json!([
+                [30, 0, 32],
+                [80, 0, 20],
+                [62, 0, 16],
+                [0, 0, 30],
+                [78, 0, 16],
+                [0, 16, 10],
+                [94, 0, 16]
+            ]),
+        ),
+        (
+            vec![
+                float(Left, 40, 20),
+                text("aa"),
+                float(Left, 30, 10),
+                text("aa"),
+            ],
+            json!([[0, 0, 40], [30, 20, 32], [0, 20, 30], [62, 20, 32]]),
+        ),
+        (
+            vec![
+                float(Right, 40, 20),
+                text("aa"),
+                float(Right, 30, 10),
+                text("aa"),
+            ],
+            json!([[60, 0, 40], [0, 20, 32], [70, 20, 30], [32, 20, 32]]),
+        ),
+        (
+            vec![float(Left, 40, 20), text("aa"), cleared, text("a b")],
+            json!([
+                [0, 0, 40],
+                [40, 0, 32],
+                [0, 20, 20],
+                [72, 0, 16],
+                [40, 16, 16]
+            ]),
+        ),
+        (
+            vec![
+                text("aa"),
+                float(Left, 90, 10),
+                text("a"),
+                float(Left, 10, 10),
+                text("a"),
+            ],
+            json!([
+                [0, 0, 32],
+                [0, 16, 90],
+                [32, 0, 16],
+                [90, 16, 10],
+                [48, 0, 16]
+            ]),
+        ),
+        (
+            vec![text("aa"), float(Left, 30, 0), text("aaaa")],
+            json!([[0, 0, 32], [0, 0, 30], [32, 0, 64]]),
+        ),
+    ] {
+        let mut node = document("", 100, 0, false);
+        node.children = children;
+        let reading = observe(&node).unwrap();
+        let boxes = &reading["boxes"].as_array().unwrap()[1..];
+        let rects: Vec<Vec<f64>> = boxes
+            .iter()
+            .flat_map(|b| match b.get("frame") {
+                Some(frame) => vec![frame],
+                None => b["lines"].as_array().into_iter().flatten().collect(),
+            })
+            .map(|r| [0, 1, 2].map(|i| r[i].as_f64().unwrap() / 64.).to_vec())
+            .collect();
+        let expected: Vec<Vec<f64>> = serde_json::from_value(expected).unwrap();
+        assert_eq!(rects, expected);
+    }
 }

@@ -577,7 +577,7 @@ impl PaintJob {
                 self.pieces
                     .place(*index, *cell..*cell + 1, piece_baseline, interval);
                 let held = if c.is_forced_break() {
-                    self.pieces.ends_with(*index, *cell)
+                    self.pieces.is_outer(*index, *cell)
                 } else {
                     !c.is_bidi_control() && (!trimmed || c.is_empty_inline() || c.is_place())
                 };
