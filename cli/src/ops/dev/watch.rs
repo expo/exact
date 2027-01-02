@@ -980,8 +980,6 @@ pub(super) struct WebInputs {
     reported: BTreeSet<PathBuf>,
     /// The folders that the build lists, and a file that it always looks for.
     folders: Vec<PathBuf>,
-    /// A build script or macro can read files outside the compiler's lookup list.
-    compiles: bool,
 }
 
 impl WebInputs {
@@ -993,21 +991,23 @@ impl WebInputs {
         // A variant can replace any of these fields.
         let manifest = contract::Manifest::read(root).ok().filter(|m| m.declared)?;
         let manifest = manifest.json;
-        if manifest.get("before_build").is_some() {
+        // A command, build script or macro can read any file, even an unimported script.
+        // The Rust evaluator runs in another process, so its crate need not appear in paths.
+        if manifest.get("before_build").is_some()
+            || manifest.get("surfaces").is_some()
+            || manifest.pointer("/rust/module/package").is_some()
+        {
             return None;
         }
         let mut reported = BTreeSet::new();
-        // The Rust evaluator runs in another process, so its crate need not appear in paths.
-        let mut compiles = manifest.get("surfaces").is_some()
-            || manifest.pointer("/rust/module/package").is_some();
         for path in paths {
-            // The publisher could not find every script.
-            if path == root {
-                return None;
-            }
-            compiles |= path.file_name().is_some_and(|name| {
+            let compiles = path.file_name().is_some_and(|name| {
                 name == "Cargo.toml" || Language::ALL.iter().any(|lang| name == lang.file_name())
             });
+            // The publisher reports the root when it could not find every script.
+            if compiles || path == root {
+                return None;
+            }
             reported.extend(path.canonicalize());
             reported.insert(path.clone());
         }
@@ -1021,11 +1021,7 @@ impl WebInputs {
             let path = root.join(path);
             folders.push(path.canonicalize().unwrap_or(path));
         }
-        Some(Box::new(Self {
-            reported,
-            folders,
-            compiles,
-        }))
+        Some(Box::new(Self { reported, folders }))
     }
 
     pub(super) fn uses(&self, root: &Path, path: &Path) -> bool {
@@ -1040,7 +1036,6 @@ impl WebInputs {
             _ => !NAMED.contains(&kind),
         };
         known
-            || self.compiles && kind != "ts"
             || self.reported.contains(path)
             || self.folders.iter().any(|folder| path.starts_with(folder))
             || !path.starts_with(root)

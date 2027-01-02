@@ -402,6 +402,7 @@ fn web_keeps_inputs_that_no_build_reports() {
     let inputs = |lists: &str| {
         let manifest = r#"{"app":{"id":"com.example.warm","name":"Warm"}LISTS}"#;
         fs::write(root.join("app.json"), manifest.replace("LISTS", lists)).unwrap();
+        contract::Manifest::read(&root).unwrap();
         watch::WebInputs::new(&root, [])
     };
     let plain = inputs("").unwrap();
@@ -441,13 +442,10 @@ fn web_keeps_inputs_that_no_build_reports() {
         );
     }
     assert!(inputs(r#","before_build":["make"]"#).is_none());
-    let surfaces = inputs(r#","surfaces":{"meter":"meter_view::Meter"}"#).unwrap();
-    assert!(surfaces.uses(&root, &root.join("notes.md")));
+    assert!(inputs(r#","surfaces":{"meter":"meter_view::Meter"}"#).is_none());
     let inputs = inputs("").unwrap();
     let code = root.join("app.rs");
-    let compiled = watch::WebInputs::new(&root, [&code]).unwrap();
-    assert!(compiled.uses(&root, &root.join("notes.md")));
-    assert!(!compiled.uses(&root, &root.join("notes.ts")));
+    assert!(watch::WebInputs::new(&root, [&code]).is_none());
     let helper = root.join("helper.ts");
     fs::write(&helper, "export const n=1").unwrap();
     #[cfg(unix)]
@@ -482,21 +480,27 @@ fn web_keeps_inputs_read_by_a_rust_module_without_app_ts() {
         "app.json",
         r#"{"app":{"id":"com.example.warm","name":"Warm"},"rust":{"module":{"package":"letters"}}}"#,
     );
-    // Only the Rust evaluator sees the crate and the file its include_str! reads.
+    // Only the Rust evaluator sees the crate and the files its include_str! reads.
+    contract::Manifest::read(&root).unwrap();
     let paths = BTreeSet::from([root.join("app.contract")]);
     let key = || inputs(&root, false, &paths, None, std::iter::empty()).unwrap();
-    write_in(&root, "notes/data.md", "One");
-    let before = key();
+    let files = ["notes/data.md", "assets/data.ts"];
+    for file in files {
+        write_in(&root, file, "One");
+    }
     let mut watch = watch::InputWatch::new(&root);
     watch.observe(
         watch::SourceTarget::Web,
         paths.iter().cloned().collect(),
         true,
     );
-    write_in(&root, "notes/data.md", "Three");
-    let mut live = false;
-    watch.rebuild(false, |_| live = true);
-    assert_eq!((before != key(), live), (true, true));
+    for file in files {
+        let before = key();
+        write_in(&root, file, "Three");
+        let mut live = false;
+        watch.rebuild(false, |_| live = true);
+        assert_eq!((before != key(), live), (true, true), "{file}");
+    }
 }
 
 /// Runs `exact dev web` after each edit of `file`, a script that the page's bundle does not hold.

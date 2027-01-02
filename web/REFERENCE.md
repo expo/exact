@@ -486,9 +486,9 @@ after an edit to any of these files.
 - `app.ts`, TypeScript declarations, JSON files at the app root,
   `package.json`, `tsconfig*.json` and links
 
-A `before_build` command can read any file, so every watched file counts.
-For compiled app code, including a package named by `rust.module.package`,
-only unused TypeScript files can skip the build.
+A `before_build` command, a build script or a macro can read any file.
+With `before_build` or compiled app code, including `rust.module.package`,
+every watched file counts, even a script that nothing imports.
 
 ### Edit a translation while the page runs
 
