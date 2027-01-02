@@ -391,6 +391,12 @@ impl Report<'_> {
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
+            if binding.is_prop(PropId::NavigationPresentation)
+                && literal(self.plan, node, PropId::SemanticTag) == Some("dialog")
+                && matches!(binding.direct_text(self.plan), Some("sheet" | "overlay"))
+            {
+                continue;
+            }
             if kind == NodeType::TextInput && binding.is_prop(PropId::Markup) {
                 if literal(self.plan, node, PropId::SemanticTag) != Some("textarea")
                     || !matches!(binding.direct_text(self.plan), Some("markdown" | "none"))

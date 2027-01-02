@@ -852,11 +852,13 @@ extension SessionView: UINavigationControllerDelegate, UITextFieldDelegate {
   func installField(_ field: UITextField, inPrompt: Bool = false) {}
   func fieldFace(_ id: UInt32) {}
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
+  func listForTests(_ view: UIScrollView, _ id: UInt32) {}
   func testIdentifier(_ id: UInt32) -> String? { nil }
   func updateTestIdentifier(_ id: UInt32) {}
   func attachStack(_ nav: UINavigationController, to target: UIView, owner: UIViewController? = nil) {}
   @discardableResult func nativeInput(_ t: NativeTarget, _ k: SceneNativeEvent, request: UInt64 = 0, value: String = "", reportError: Bool = true) -> Bool { true }
 }
+func wouldCycle(_: CALayer, under: CALayer) -> Bool { false }
 func bindLinkDestination(_: SessionView, _: UIView) {}
 extension DialogHost {
   func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}

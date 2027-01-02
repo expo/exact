@@ -183,6 +183,18 @@ component App:
 }
 
 #[test]
+fn a_modal_keeps_the_linux_dialog_for_either_presentation() {
+    for mode in ["sheet", "overlay"] {
+        let source = format!(
+            r#"{PAGE}      dialog id="details" aria-label="Details" navigationPresentation="{mode}":
+        text "Details"
+"#
+        );
+        assert_eq!(check(&source), Ok(Provider::Commands));
+    }
+}
+
+#[test]
 fn every_dialog_command_must_be_supported() {
     let page = with(
         r#"button "Open" id="here" press=open("card")"#,

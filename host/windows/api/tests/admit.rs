@@ -360,7 +360,13 @@ fn a_dialog_backdrop_does_not_admit_other_data() {
 "##
         ))
     };
-    assert_eq!(refused(&dialog("")), "");
+    for mode in [
+        "",
+        r#" navigationPresentation="sheet""#,
+        r#" navigationPresentation="overlay""#,
+    ] {
+        assert_eq!(refused(&dialog(mode)), "", "{mode}");
+    }
     assert!(refused(&dialog(r#" data-kind="edit""#)).contains("`data-*`"));
 
     // A saved plan may supply a second dataset after a literal backdrop.

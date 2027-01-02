@@ -887,6 +887,15 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 continue;
             }
             match PropId::from_wire(prop.id) {
+                Some(PropId::NavigationPresentation)
+                    if literal(PropId::SemanticTag, "dialog")
+                        && matches!(
+                            text(PropId::NavigationPresentation),
+                            Some("sheet" | "overlay")
+                        ) =>
+                {
+                    checked_bindings.insert(id.0);
+                }
                 Some(PropId::TabIndex) => {
                     let presses = button
                         || matches!(kind, NodeType::View | NodeType::Text)
