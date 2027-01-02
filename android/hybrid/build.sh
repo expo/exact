@@ -851,7 +851,7 @@ fi
 has_ibex_http=0
 [ "${has_app_http:-0}${has_ibc:-0}" != 11 ] || has_ibex_http=1
 has_library_http=0
-[ "${app_code_http:-0}$dev_host" = 00 ] || has_library_http=1
+[ "${app_code_http:-0}${dev_host:-0}" = 00 ] || has_library_http=1
 has_library_sockets=0
 [ "${app_code_sockets:-0}${host_app_code:-0}" != 11 ] || has_library_sockets=1
 [ "${has_actor_sockets:-0}" = 0 ] || has_library_sockets=1
