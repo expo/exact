@@ -924,17 +924,13 @@ impl<'src> Parser<'src> {
                 span,
             });
         }
-        let by_platform = self.at_ident("by");
-        if by_platform {
-            self.bump();
-            self.expect_word("platform")?;
-            if !relative {
-                return Err(SyntaxError {
-                    id: "contract-use-path",
-                    message: format!("`by platform` chooses between files beside each other: name a `./` or `../` `.contract` file, not `{path}`"),
-                    span,
-                });
-            }
+        let by_platform = self.by_platform()?;
+        if by_platform && !relative {
+            return Err(SyntaxError {
+                id: "contract-use-path",
+                message: format!("`by platform` chooses between files beside each other: name a `./` or `../` `.contract` file, not `{path}`"),
+                span,
+            });
         }
         self.newline()?;
         Ok(UseDecl {
@@ -945,6 +941,16 @@ impl<'src> Parser<'src> {
             by_platform,
             span,
         })
+    }
+
+    /// The `by platform` that can end a `use` or a `members` line.
+    fn by_platform(&mut self) -> R<bool> {
+        let by = self.at_ident("by");
+        if by {
+            self.bump();
+            self.expect_word("platform")?;
+        }
+        Ok(by)
     }
 
     /// `fn name(param: type, …): type = expr` (LLP 1017 P5).

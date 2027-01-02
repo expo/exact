@@ -522,6 +522,20 @@ impl Server {
             let (mut findings, read) = self.findings(request, root, &self.hosts.clone());
             // The app does not use its tests, other entries or a component without a `use`.
             for file in files.keys().filter(|f| *f != root && !read.contains(f)) {
+                // Nor a file that a `by platform` line chooses for some targets only.
+                let in_app = contract::platform_readers(file).find_map(|target| {
+                    let (found, read) = self.findings(request, root, &[target]);
+                    read.contains(file).then_some(found)
+                });
+                if let Some(mut found) = in_app {
+                    found.retain(|d| {
+                        let at = d.range.as_ref();
+                        let at = at.and_then(|r| self.reported_file(root, &request.cwd, &r.file));
+                        at.as_deref() == Some(file) && !findings.contains(d)
+                    });
+                    findings.append(&mut found);
+                    continue;
+                }
                 for d in self.findings(request, file, &[]).0 {
                     if !needs_app(&d) && !findings.contains(&d) {
                         findings.push(d);

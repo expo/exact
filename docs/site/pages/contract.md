@@ -274,13 +274,51 @@ component App:
       Hint(name="Notes")
 ```
 
-A build for iOS reads `hint.ios.contract` if it exists beside `hint.contract`. A build for a platform without its own file reads `hint.contract`.
+A build reads the first of these files that exists beside `hint.contract`:
 
-- The name before `.contract` can end in `.ios`, `.macos`, `.android`, `.web`, `.linux`, `.windows` or `.tvos`. Use `exact check tvos` for an [Apple TV game](platforms/index.md).
+| Platform | Files, in order |
+| --- | --- |
+| iOS | `hint.ios.contract`, `hint.apple.contract`, `hint.native.contract`, `hint.contract` |
+| macOS | `hint.macos.contract`, `hint.apple.contract`, `hint.native.contract`, `hint.contract` |
+| Android, Linux, Windows and tvOS | the platform's own, such as `hint.android.contract`, then `hint.native.contract`, `hint.contract` |
+| Web | `hint.web.contract`, `hint.contract` |
+
+- `.apple` is for iOS and macOS, as `modules/<name>/apple/` is. An [Apple TV game](platforms/index.md) reads `.tvos` or `.native`.
 - `hint.contract` must exist. `exact check` without a host reads it, so run `exact check ios app.contract` to check the iOS file.
-- Declare the component with the same props, callbacks and slots in both files (`contract-use-interface`). A prop with a default in `hint.contract` needs a default in the platform's file too, and a `where` in the platform's file must accept every value that `hint.contract` accepts. The platform's file can add a prop that has a default.
+- Declare the component with the same props, callbacks and slots in both files (`contract-use-interface`). Every file is compared with `hint.contract`. A prop with a default there needs a default in the platform's file too, and a `where` in the platform's file must accept every value that `hint.contract` accepts. The platform's file can add a prop that has a default.
 - A `by platform` line loads only the chosen file and that file's own imports, so an iOS file can use a `local/` module that has no web version.
 - The line can also name styles, functions, types, enums, data and keyframes. See [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
+
+### Give a platform its own members
+
+A component can take some of its state, resources and actions from a [members file](contract-grammar.md). With `by platform` at the end of the `members` line, each platform reads its own file, chosen in the order above:
+
+```text
+component App:
+  members "./panes.contract" by platform
+  view:
+    column padding=16:
+      text (wide ? "Two panes" : "One pane")
+      button "Change" press=change
+```
+
+```text panes.contract
+members App:
+  state wide = false
+  action change:
+    wide = !wide
+```
+
+```text panes.apple.contract
+members App:
+  state wide = true
+  action change:
+    wide = !wide
+```
+
+- Each file holds one `members App` block. A platform that needs none of the members has the line `members App:` alone. The files can have different members, but a name that the rest of the component reads must be in the file of each platform that reads it. The error names the platform and the file that lacks it.
+- A name that a platform's file shares with `panes.contract` is an action in both, with the same parameter types, or a value in both (`contract-members-interface`).
+- If another file names a component or function of `panes.contract` in a `use` line, end that line with `by platform` too.
 
 ## Values and types
 

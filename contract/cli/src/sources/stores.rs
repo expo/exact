@@ -85,6 +85,7 @@ impl Loader<'_, '_> {
         sources.texts.truncate(1);
         sources.homes.clear();
         sources.endorsed.clear();
+        sources.platform_members.clear();
         sources.consulted.truncate(consulted);
         sources.packages.truncate(packages);
         self.edge_errors.truncate(edges);

@@ -535,3 +535,44 @@ component Child:
     assert_eq!(text_at(5), "count");
     assert_eq!(text_at(7), "x = count");
 }
+
+#[test]
+fn a_file_of_some_targets_is_checked_and_read_in_its_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let app = cwd.join("app.contract");
+    let part = cwd.join("part.apple.contract");
+    let source = r#"component App:
+  state count = 1
+  members "./part.contract" by platform
+  view:
+    text title
+"#;
+    std::fs::write(&app, source).unwrap();
+    std::fs::write(
+        cwd.join("part.contract"),
+        "members App:\n  state title = \"Web\"\n",
+    )
+    .unwrap();
+    let mut server = Server::default();
+    server.edit(&message("didOpen", &app, 1, source)).unwrap();
+    let good = "members App:\n  state title = \"Apple\"\n  derive next = count + 1\n";
+    server.edit(&message("didOpen", &part, 1, good)).unwrap();
+    let request = request(&cwd);
+    let files = server.check(&request, &app);
+    assert!(files.values().all(Vec::is_empty), "{files:?}");
+    let params = json!({"position":{"line":2,"character":17}});
+    let definition = server
+        .feature("textDocument/definition", &params, &part, &cwd)
+        .unwrap();
+    assert_eq!(definition["uri"], server.uri(&app).unwrap());
+
+    let wrong = good.replace("count + 1", "missing + 1");
+    server
+        .edit(&message("didChange", &part, 2, &wrong))
+        .unwrap();
+    let files = server.check(&request, &app);
+    assert!(files[&app].is_empty(), "{files:?}");
+    let message = files[&part][0]["message"].as_str().unwrap();
+    assert!(message.contains("`missing`"), "{message}");
+}
