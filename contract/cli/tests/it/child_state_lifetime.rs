@@ -1035,7 +1035,7 @@ component Feed(beat: action()):
         )
     };
     let one = "      text(name)\n";
-    let many = "        text(name)\n";
+    let row = format!("      row:\n{}", "        text(name)\n".repeat(100)).repeat(17);
     // The row's `let` and the loop's binder have one name, as the checker writes them.
     let named = "      row:
         let n = 1
@@ -1047,39 +1047,31 @@ component Feed(beat: action()):
     // For its default, the checker inlines `Row`, and five calls pass the limit. Lowering
     // shares them.
     let large = "      Row()\n".repeat(5);
-    for (rows, body, timers) in [
-        (named, one.to_owned(), 2),
-        (large.as_str(), one.to_owned(), 2),
-        (
-            large.as_str(),
-            format!("      row:\n{}", many.repeat(100)).repeat(17),
-            1,
-        ),
-    ] {
-        let plan = contract::compile(&page(rows, "100 + 50", &body)).unwrap();
+    for (rows, body, timers) in [(named, one, 2), (&large, one, 2), (&large, row.as_str(), 1)] {
+        let plan = contract::compile(&page(rows, "100 + 50", body)).unwrap();
         assert_eq!(plan.timers.len(), timers);
-        let zero = page(rows, "1 - 1", &body);
+        let zero = page(rows, "1 - 1", body);
         for refused in [contract::compile(&zero), contract::compile_inline(&zero)] {
             assert_eq!(refused.unwrap_err().id, "lower-timer-interval");
         }
     }
 
-    // `scrollIntoView` needs its target once for each place, so lowering inlines `Twice`,
-    // which the checker shares when the rows are large.
-    let row = format!("      row:\n{}", many.repeat(100)).repeat(17);
-    for rows in [0, 8] {
-        let rows = "      button(press=jump):\n        Row(name=\"row\")\n".repeat(rows);
+    // Past the size limit the checker shares `Twice`. A style around its children
+    // still makes lowering inline it, with a timer for each place.
+    for (rows, root, timers) in [
+        (0, "column", 4),
+        (8, "column", 2),
+        (8, "with style(font-size=16)", 4),
+    ] {
+        let rows = "      button(press=beat):\n        Row(name=\"row\")\n".repeat(rows);
         let src = |delay: &str| {
             format!(
                 "component App:
   state beats = 0
   action beat:
     beats = beats + 1
-  action jump:
-    scrollIntoView(\"box\")
   view:
     column:
-      button(\"jump\", press=jump)
 {rows}      Twice():
         First(beat=beat)
       Twice():
@@ -1090,7 +1082,7 @@ component Row(name: string):
 {row}component Twice():
   slot
   view:
-    column id=\"box\":
+    {root}:
       children
       children
 component First(beat: action()):
@@ -1110,7 +1102,8 @@ component Second(beat: action()):
 "
             )
         };
-        assert_eq!(contract::compile(&src("150 + 50")).unwrap().timers.len(), 4);
+        let plan = contract::compile(&src("150 + 50")).unwrap();
+        assert_eq!(plan.timers.len(), timers);
         let zero = src("1 - 1");
         let error = contract::compile(&zero).unwrap_err();
         assert_eq!(error.id, "lower-timer-interval");
