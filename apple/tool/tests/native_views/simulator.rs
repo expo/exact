@@ -921,7 +921,7 @@ fn ink_canvas_links_only_with_a_placed_current_schema() {
 fn ink_canvas_touch() -> exact_apple_tool::Result<()> {
     check_native_fixture(
         "package-ink",
-        "appearance/package-ink/app.contract",
+        "../../../modules/packages/ink/tests/guide/app.contract",
         "testPackageInk",
         &include_str!("../appearance/ink/Observe.swift").replace("testInk", "testPackageInk"),
     )
