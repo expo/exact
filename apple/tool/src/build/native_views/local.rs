@@ -1337,7 +1337,9 @@ impl Packages {
                 sdk.join("ExactSDK.swift"),
                 sdk.join("UnsafeInteger.swift"),
             ];
-            frame_health::sources(ctx.sdk_name, &mut runtime);
+            if self.reads_frame_health() {
+                frame_health::sources(ctx.sdk_name, &mut runtime);
+            }
             // The published SDK supports later grants. Each service checks the call and manifest.
             if self.has_module("ExactVision") {
                 runtime.push(sdk.join("ExactImageFiles.swift"));

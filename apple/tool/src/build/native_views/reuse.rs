@@ -124,11 +124,8 @@ fn host_command(
     for name in ["ExactModules", "ExactAppModules", "ExactRegistration"] {
         stage(&api, &format!("{name}.swiftinterface"))?;
     }
-    // The AppKit frame recorder is SDK SPI. Provider imports stay behind registration.
-    let spi = "ExactAppModules.private.swiftinterface";
-    if out.join(spi).is_file() {
-        stage(&api, spi)?;
-    }
+    // The Swift driver writes this beside the public interface. It declares the AppKit frame recorder.
+    stage(&api, "ExactAppModules.private.swiftinterface")?;
     let mut command = Vec::new();
     let mut it = args.iter().peekable();
     while let Some(arg) = it.next() {

@@ -41,6 +41,20 @@ fn mac_host(providers: &[PathBuf], registry: &mut String) -> crate::Result<()> {
 }
 
 impl super::Packages {
+    /// Swift keeps the report's conformance and the observer's class in the executable even when
+    /// nothing calls them. An installed SDK also serves providers written later.
+    pub(super) fn reads_frame_health(&self) -> bool {
+        self.installed_abi
+            || self
+                .providers
+                .iter()
+                .flat_map(|provider| &provider.sources)
+                .chain(&self.legacy)
+                .any(|path| {
+                    std::fs::read_to_string(path).map_or(true, |s| s.contains("ExactFrameHealth"))
+                })
+    }
+
     pub(super) fn mac_frame_health(
         &self,
         ctx: &super::Build<'_>,
