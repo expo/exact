@@ -1,10 +1,11 @@
 //! Pages in a real window. WebKit runs here without its own sandbox when the system has none.
 use super::*;
+use crate::desktop::mpsc;
 use gtk4::{gdk, Window};
 use std::{
     io::{Read as _, Write as _},
     process::{Command, Stdio},
-    sync::{mpsc, Mutex},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 

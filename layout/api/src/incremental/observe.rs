@@ -886,8 +886,7 @@ impl crate::job::JobState {
         {
             return false;
         }
-        let top = !self.deferred.resizes;
-        let renewed = self.renew_within(tree, node, &mut { RENEWED_CHILDREN }, top);
+        let renewed = self.renew_within(tree, node, &mut { RENEWED_CHILDREN });
         if !renewed && self.caches.observation(&node).unwrap().held == Held::Below {
             self.save_observed_for_txn(node);
             self.caches.observation_mut(&node).unwrap().held = Held::Forgotten;
@@ -913,15 +912,8 @@ impl crate::job::JobState {
         self.caches.observation(&node)
     }
 
-    /// `left` counts the children still to visit; a box or a child that changes takes 16. `top` says
-    /// that the parent is about to ask `node` itself, at the width it had.
-    fn renew_within(
-        &mut self,
-        tree: &dyn LayoutTree,
-        node: NodeKey,
-        left: &mut usize,
-        top: bool,
-    ) -> bool {
+    /// `left` counts the children still to visit; a box or a child that changes takes 16.
+    fn renew_within(&mut self, tree: &dyn LayoutTree, node: NodeKey, left: &mut usize) -> bool {
         let accepted = (self.caches.observation(&node))
             .filter(|obs| obs.held != Held::Forgotten)
             .and_then(ObservedNode::accepted);
@@ -929,7 +921,7 @@ impl crate::job::JobState {
         let Some((old, new)) = renewed else {
             return false;
         };
-        self.renew_answers(tree, node, (old, new), left, top);
+        self.renew_answers(tree, node, (old, new), left);
         true
     }
 
@@ -941,7 +933,6 @@ impl crate::job::JobState {
         node: NodeKey,
         (old, new): (FragmentId, FragmentId),
         left: &mut usize,
-        top: bool,
     ) {
         self.save_observed_for_txn(node);
         let arena = self.arena.clone();
@@ -963,39 +954,27 @@ impl crate::job::JobState {
                 }
                 ObservedEntry::Allows(..) => continue,
             };
+            // Nobody reads the boxes inside a measure.
             let measure = kind == CacheKind::Measure;
-            // Nobody reads the boxes inside a measure. It answers as one where they hold on to what it
-            // asked. Where only a layout run asked them, they lose that at the next one: then it is found
-            // as a layout. The parent asks for it again only if it asks this box now, and at the same
-            // width.
-            let stands = measure && self.holds_measured(node, asked);
-            debug_assert!(
-                !(measure && top)
-                    || (self.caches.observation(&node)).is_some_and(|o| o.covers(asked)),
-                "an edit ended in {node:?}, whose records lack a layout"
-            );
-            let renewed = if asked == old {
-                arena.retain(new);
-                Some(new)
-            } else if !measure || top {
-                self.renewed(tree, asked, left)
+            // Where only a layout run asked those for it, they lose that at the next run. From the
+            // cache, it would be taken for a measure of its own, which they hold on to.
+            if measure && !self.holds_measured(node, asked) {
+                continue;
+            }
+            let answer = if asked == old || measure {
+                let answer = if asked == old { new } else { asked };
+                arena.retain(answer);
+                answer
+            } else if let Some(answer) = self.renewed(tree, asked, left) {
+                answer
             } else {
-                None
-            };
-            let laid_out = renewed.filter(|&answer| answer != new);
-            let unchanged = || {
-                arena.retain(asked);
-                asked
-            };
-            let Some(answer) = renewed.or_else(|| stands.then(unchanged)) else {
                 continue;
             };
             let cache = self.caches.cache_for(&arena, node);
-            if stands {
-                cache.store(solver, kind, answer);
-            }
             // The last layout is stored below.
-            if let Some(answer) = laid_out {
+            if measure {
+                cache.store(solver, kind, answer);
+            } else if answer != new {
                 cache.store(solver, CacheKind::Layout, answer);
             }
             let asked = Asked::new(&arena, space, answer);
@@ -1063,7 +1042,7 @@ impl crate::job::JobState {
             let Some(obs) = self.caches.observation(&child) else {
                 continue;
             };
-            if obs.held.below() && !self.renew_within(tree, child, left, false) {
+            if obs.held.below() && !self.renew_within(tree, child, left) {
                 return None;
             }
             let cache = self.caches.get(&child)?;
@@ -1079,9 +1058,6 @@ impl crate::job::JobState {
                 cache.lookup(solver, CacheKind::Layout, key)?.0
             };
             if fragment != placed.fragment {
-                debug_assert!(
-                    arena.with_pair(fragment, placed.fragment, |new, old| new.size == old.size)
-                );
                 changed = true;
                 *left = left.checked_sub(16)?;
                 let placed = PlacedChild { fragment, ..placed };

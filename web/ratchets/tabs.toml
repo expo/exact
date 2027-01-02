@@ -16,9 +16,13 @@
 # A toolbar that is shown again gets its Tab stop back, and a pen tap keeps its button: +19 Brotli bytes (LLP 1172.011).
 # The page records a press before the modules of its views arrive, from its first control on
 # (LLP 1153.004 §8): +116 raw and +35 Brotli bytes of the document, +31 Brotli bytes of the runtime.
+# An address that arrives by Back returns to its recorded visit, and a dialog left open on a
+# covered page opens again with it: +91 Brotli bytes of the runtime.
+# The loader hands the modules of the opening view to the runtime, which asks for none of them
+# again: +1 raw and +4 Brotli bytes of the loader, +58 Brotli bytes of the runtime.
 [tabs]
-document = { raw = 3769, brotli = 885 }
-loader = { raw = 802, brotli = 357 }
-runtime = { raw = 32747, brotli = 9536 }
+document = { raw = 3770, brotli = 888 }
+loader = { raw = 803, brotli = 361 }
+runtime = { raw = 32747, brotli = 9685 }
 home = { raw = 14261, brotli = 4843 }
 deferred = { raw = 13655, brotli = 4492 }

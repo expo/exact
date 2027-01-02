@@ -39,27 +39,38 @@ for (const type of ['change', 'cancel']) r.addEventListener(type, ({target}) => 
       node.dispatchEvent(Object.assign(new Event('error'), {message: 'too-many-files'}));
       return;
     }
-    /*}else{*//*}folder*//*login{*/if (accountHold) return;
-    const gen = accountGen, host = await $modReady;
-    if (gen !== accountGen) return;
-    const app = await host.dataSources();/*}else{*/const app = pickerHost ??= /*client{*/await $pageSources()/*}else{*/await (await $modReady).dataSources()/*}client*/;/*}login*/
-    const gone = () => /*shown-embed{*/routeEmbedAc.signal.aborted || /*}else{*//*}shown-embed*//*login{*/gen !== accountGen || /*}else{*//*}login*/!node.isConnected || node._retired || !r.contains(node) || (node._k ?? node.dataset.k) !== key;
-    if (gone()) return;
-    if (!app.pickFiles) throw Error('Provide pickFiles on app-sources');
-    const picked = await app.pickFiles(data.files);
-    if (gone()) return;
-    if (!Array.isArray(picked)) throw Error('pickFiles must return an array');
-    /*shown{*/// An `app:` path means nothing to a browser. The page keeps an address for each stored file
-    // while it is open, as a native host keeps its copies.
-    for (const {path} of picked) {
-      const file = /^app:/.test(path) && await app.__exactStoredFile?.(path).catch(() => null);
+    /*}else{*//*}folder*/// A large file can take longer to store than the choice after it.
+    const earlier = node._picks;
+    let done;
+    const current = node._picks = new Promise(resolve => { done = resolve; });
+    current.then(() => { if (node._picks === current) delete node._picks; });
+    try {
+      /*login{*/if (accountHold) return;
+      const gen = accountGen, host = await $modReady;
+      if (gen !== accountGen) return;
+      const app = await host.dataSources();/*}else{*/const app = pickerHost ??= /*client{*/await $pageSources()/*}else{*/await (await $modReady).dataSources()/*}client*/;/*}login*/
+      const gone = () => /*shown-embed{*/routeEmbedAc.signal.aborted || /*}else{*//*}shown-embed*//*login{*/gen !== accountGen || /*}else{*//*}login*/!node.isConnected || node._retired || !r.contains(node) || (node._k ?? node.dataset.k) !== key;
       if (gone()) return;
-      if (!file) continue;
-      const shown = r._picked ??= new Map();
-      if (shown.has(path)) URL.revokeObjectURL(shown.get(path));
-      shown.set(path, URL.createObjectURL(file));
+      if (!app.pickFiles) throw Error('Provide pickFiles on app-sources');
+      const picked = await app.pickFiles(data.files);
+      await earlier;
+      if (gone()) return;
+      if (!Array.isArray(picked)) throw Error('pickFiles must return an array');
+      /*shown{*/// An `app:` path means nothing to a browser. The page keeps an address for each stored file
+      // while it is open, as a native host keeps its copies.
+      for (const {path} of picked) {
+        const file = /^app:/.test(path) && await app.__exactStoredFile?.(path).catch(() => null);
+        if (gone()) return;
+        if (!file) continue;
+        const shown = r._picked ??= new Map();
+        if (shown.has(path)) URL.revokeObjectURL(shown.get(path));
+        shown.set(path, URL.createObjectURL(file));
+      }
+      /*}else{*//*}shown*/return handler.call(this, {...data, picked, stopPropagation() {}});
+    } finally {
+      // Even a refused choice must keep the next one behind earlier choices.
+      done(earlier);
     }
-    /*}else{*//*}shown*/return handler.call(this, {...data, picked, stopPropagation() {}});
   };
 }
 /*shown-embed{*/routeEmbedAc.signal.addEventListener('abort', () => {

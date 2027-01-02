@@ -1066,3 +1066,62 @@ fn operands_keep_their_wire_order() {
     let decoded = exact_plan::bytecode::decode(&mut Reader::new(&body)).unwrap();
     assert_eq!(decoded.args, [7, 8, 9]);
 }
+
+#[test]
+fn a_callback_local_reads_its_field_before_the_next_step() {
+    use exact_core_eval::run_with_locals;
+    use exact_plan::asm::Asm;
+
+    let plan = plan();
+    let code = |inside: bool| {
+        let mut a = Asm::new();
+        let end = a.label();
+        a.load_local(0).each_item(Opcode::Map, end).load_local(1);
+        if !inside {
+            a.place(end);
+        }
+        a.field(1);
+        if inside {
+            a.number(1.).simple(Opcode::Add).place(end);
+        }
+        lower(&a.finish()).unwrap()
+    };
+    let run = |steps: &[Step], item| {
+        run_with_locals(steps, &plan, &mut Snapshot, &[Value::list(vec![item])])
+    };
+    let record = || Value::record(vec![Value::Unit, Value::Number(4.)]);
+    let mut steps = code(true);
+    let pc = steps[3].pc;
+    // Refuse the extra field dispatch. A projection still traps at the field.
+    steps[3].run = |_, s| Err(Trap::Malformed { pc: s.pc });
+    assert_eq!(
+        run(&steps, record()),
+        Ok(Value::list(vec![Value::Number(5.)]))
+    );
+    assert_eq!(
+        run(&steps, Value::record(vec![])),
+        Err(Trap::BadField { pc, index: 1 })
+    );
+    let mismatch = Err(Trap::TypeMismatch {
+        pc,
+        op: Opcode::Field,
+    });
+    assert_eq!(run(&steps, Value::Unit), mismatch);
+    // Here the field belongs to the list returned by Map.
+    assert_eq!(run(&code(false), record()), mismatch);
+
+    let mut a = Asm::new();
+    a.simple(Opcode::Unit).bind_local().load_local(0).field(0);
+    let wire = a.finish();
+    let outer = lower(&wire).unwrap();
+    let pc = outer[3].pc;
+    let result = exact_core_eval::run_marked(
+        &outer,
+        &wire,
+        &plan,
+        &mut Snapshot,
+        &[pc as u32],
+        |_, _, _, _| Err(Trap::Malformed { pc }),
+    );
+    assert_eq!(result, Err(Trap::Malformed { pc }));
+}

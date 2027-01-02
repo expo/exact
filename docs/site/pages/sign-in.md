@@ -77,6 +77,7 @@ component Note(id: string):
 - A link or a [tap on a push](../../@main/modules/PACKAGES.md#register-for-push) that arrives while nobody is signed in also reaches `next`. A `go` works before any `outlet` is drawn. A sign-in that ends in `reset(nav, "/")` loses the address.
 - A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens. In an app without `partition account`, `reset` also deletes every answer that `keep` stored, and public content is stored again when it next loads. On iOS, macOS and Android it does so from any window, also without a connection.
 - If a mutation of the root can be under way at the sign-out, set it to `none` in the same action. Otherwise [its answer arrives later](#drop-the-answer-to-a-write-at-sign-out), and `then` can put the last person's data back.
+- A search or autosave can still be waiting for a pause in typing. In every window, `reset` restores fields that feed automatic requests to their declared values, including text saved with `persist` and copies made by a task. A search runs again if its `when` condition still holds. In the window that calls `reset`, ordinary writes still waiting in a queue from earlier actions are dropped. A write queued by the sign-out action itself keeps its place. A write already on its way can still reach the server.
 - `reset` also sets every resource of the root back to its `else` value and asks again. The answers that the last person had loaded are gone at once, also when one person signs in directly after the other. `current(orders)` is false until the new answer arrives. If the mutation that signs out still runs at the `reset`, the server can answer the new request as for the last person, and that answer stays on the screen. To prevent this, call `reset` in the `then` action of that mutation. Going to another screen or asking with another search keeps the last answer on the screen.
 - Give a resource that is asked with the person's token or ID a `when` that is false while nobody is signed in, as in `resource orders = getOrders(token) when token != ""`. Otherwise the sign-out sends a request without a person.
 - Call `reset` only for a sign-in and a sign-out. [To move between screens](contract.md#move-between-screens), use `select`, `open` or `go`.
@@ -131,7 +132,7 @@ test "Bo never sees Ann's orders":
 
 ### Drop the answer to a write at sign-out
 
-In one window, a person can save something and sign out before the server answers. `reset` ends the screens, but a mutation of the root goes on. Its `then` action would run after the sign-out and write the last person's answer into states that the next person sees. Here `saved = none` prevents that:
+In one window, a person can save something and sign out before the server answers. `reset` ends the screens, but a request the root already sent goes on. Its `then` action would run after the sign-out and write the last person's answer into states that the next person sees. Here `saved = none` prevents that:
 
 ```contract
 type Saved = { text: string }
@@ -198,14 +199,14 @@ component Note:
 ```
 
 - Setting the mutation to `none` cancels the request and drops its answer, on every host. Neither `then` nor `on failed` runs. The server may have made the write already.
-- With `queue` or `parallel`, `none` clears only the value, and the answers still arrive. Declare such a mutation in the screen that sends it. `reset` ends the screen, so the writes go on and their answers are dropped.
+- With `queue` or `parallel`, `none` clears only the value, and the answers still arrive. Declare such a mutation in the screen that sends it. `reset` ends the screen, so the writes already sent go on and their answers are dropped.
 - A `parallel` mutation can also stay in the root. Send it with `key=token`, and let `action landed(reply: Saved, by: string)` write only `if by == token`.
-- Text that waits in a `persist` state is no request yet. Clear it in the sign-out too, or [keep it with the person's name](forms.md#keep-a-form-after-the-app-closes). Otherwise it is sent with the next person's token.
+- A field that waits for a button press can keep its text. Clear it at sign-out or [keep it with the person's name](forms.md#keep-a-form-after-the-app-closes).
 - On the web, a declared GET with a parameter in any header but `Accept-Language` bypasses the browser's HTTP cache, so the next person never gets an answer kept for the last one. This includes pictures and sends with `keep`. In TypeScript, pass [`cache: "no-store"`](https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#cache) to `fetch` yourself.
 - Let the server send `Cache-Control: private` with a person's answers, because a proxy can keep them too. Where the browser may keep an answer that depends on the language, send [`Vary: Accept-Language`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary).
 - To check this in a test, [hold the answer](testing.md#deliver-an-old-reply-late) with `defer fetch`, sign out, and release it.
 
-**When another window or tab calls `reset`** in an app with route guards, this one clears the answers of its root mutations. A mutation with [`keep`](contract-grammar.md#resources-and-mutations) follows its owner instead. An ordinary root state keeps its value, so show the mutation itself or copy its answer into state on the screen that sends it.
+**When another window or tab calls `reset`** in an app with route guards, this one clears the answers of its root mutations. A mutation with [`keep`](contract-grammar.md#resources-and-mutations) follows its owner instead. Other root states can keep their values, so show the mutation itself or copy its answer into state on the screen that sends it.
 
 Each ordinary call or HTTP write still waiting for an answer or a turn in the queue fails once. Its `on failed` handler sees the new login and can start a new send. The failure does not tell you whether the server made the write. A pending `share()` ends without running either handler.
 
@@ -526,7 +527,9 @@ If the token is missing, unavailable or not usable in a header, nothing is sent 
 
 To catch accidental echoes from the server, the host rejects replies, including errors, that repeat the token in a header, the raw body or a decoded JSON string.
 
-Use a fixed HTTPS origin and a non-streaming source. The carrier refuses redirects. Requests with these headers bypass the HTTP response cache. Ship a new Mac executable to add a secret name or change its permitted origin. Local iOS collections have no HTTP carrier.
+Use a fixed HTTPS origin and a non-streaming source. The carrier refuses redirects. Requests with these headers bypass the HTTP response cache. Ship a new Mac executable to add a secret name or change its permitted origin.
+
+An iOS app with a device-local collection can also use declared HTTP sources, but `exact check ios` refuses a `{secret:<name>}` header in them. To have the host fill that header on iOS, give the collection an [account partition](#keep-records-per-account), as shown next.
 
 With an account partition and a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
 
@@ -563,7 +566,8 @@ source addNote(text: string) -> Note:
 - At most four reads are sent at once. Writes go one at a time, in the order in which the app sends them: the next one leaves when the app has the answer to the one before, also if that needed a new token. When the person signs out, a request that still waits is not sent, and the answer to one that has left does not reach the next account. The server can still have applied it.
 - Closing the window waits for a write that has left, until its timeout. If the connection of a write with the token fails, `failure(…)` says that the server may have the request. The app shows no notice about it at the next launch, as an app without an account does.
 - The window does not check whose data an answer holds. If your service returns the account's identifier with a profile, show the profile only while `profile.subject == account.subject`, where `account` holds [`exactAccount()`](#read-the-account).
-- The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with the token, show images and icons from its package, open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), and play transitions and animations. It cannot use an `iframe`, `readImage` or a gesture, nor a transition beside native packages or compiled code such as `app.rs`.
+- The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with the token, show images and icons from its package, open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), and play [transitions and animations](motion.md#animate-a-change-with-transition) or use `visibility`. It cannot use an `iframe`, `readImage` or a gesture.
+- Beside `copyText` or native packages, the app can show no pictures from the network, with or without the token.
 
 ### Sign in to two APIs on Apple hosts
 

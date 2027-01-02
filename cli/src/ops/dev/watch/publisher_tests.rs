@@ -44,8 +44,8 @@ fn published_files_follow_edits_refusals_and_removed_edges() {
     fs::write(&asset, "image one").unwrap();
     assert_eq!(
         run(false),
-        [true, true],
-        "the repaired build discovers the snapshot"
+        [true],
+        "the refused build already found the snapshot"
     );
     fs::write(&snapshot, "[1,2]").unwrap();
     assert_eq!(run(false), [true]);

@@ -208,6 +208,22 @@ impl Hand {
         self.click_in(button, &widget, 0.5).await;
     }
 
+    /// Click the right button on `text` until the window shows `answer`. On X11, GTK can lose the
+    /// press that follows one of its menus.
+    async fn asks(&self, text: &str, answer: &str) {
+        for _ in 0..3 {
+            self.click("3", text).await;
+            let start = Instant::now();
+            let soon = || start.elapsed() > Duration::from_secs(2);
+            let shown = || labelled(self.0.upcast_ref(), answer).is_some();
+            until(|| shown() || soon()).await;
+            if shown() {
+                return;
+            }
+        }
+        panic!("the window does not show {answer}");
+    }
+
     /// Click `button`, and see `text` fade from its full opacity to none over about a second.
     pub async fn fades(&self, button: &str, text: &str) {
         gtk4::Settings::default()
@@ -483,8 +499,7 @@ async fn copy_selected_words() {
     hand.eventually(|_| shown("Copy").is_none()).await;
 
     select("Kept words", 4);
-    hand.click("3", "Kept words").await;
-    hand.shows("Asked kept").await;
+    hand.asks("Kept words", "Asked kept").await;
     glib::timeout_future(Duration::from_millis(200)).await;
     assert!(shown("Copy").is_none(), "the action prevents the menu");
 
@@ -499,8 +514,7 @@ async fn copy_selected_words() {
     assert_eq!(copied.as_deref(), Some("Free"));
 
     hand.eventually(|_| shown("Copy").is_none()).await;
-    hand.click("3", "Cover words").await;
-    hand.shows("Card words").await;
+    hand.asks("Cover words", "Card words").await;
     glib::timeout_future(Duration::from_millis(200)).await;
     assert!(shown("Copy").is_none(), "the dialog covers the text");
     hand.click("3", "Card words").await;

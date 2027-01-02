@@ -36,15 +36,18 @@ pub(crate) use tail::graph_base_from_compiled;
 mod unique_names;
 mod uses;
 pub use tail::GraphBase;
-pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, UseLine};
+pub(crate) use uses::{
+    apply as apply_use_lines, shown_path, use_fixes as collect_use_fixes, UseLine,
+};
 
-pub(crate) use refused::Refused;
+pub(crate) use refused::{caused, Refused};
 
 use crate::cx::CompileCx;
+use crate::platform_files::PlatformMembers;
 use crate::resolve::Origin;
 use crate::CompileError;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope, STATUS_CALLS};
-use contract_syntax::{File, NameSpans, Span, UseDecl};
+use contract_syntax::{File, NameSpans, Span};
 use load::digest;
 pub(crate) use load::{load_partial_in, load_partial_with_sources};
 use std::{
@@ -133,6 +136,8 @@ pub(crate) struct Sources {
     /// warning says them.
     pub(crate) var_fallbacks: Vec<(Span, String)>,
     pub(crate) store_lines: std::sync::Arc<crate::store_lines::StoreLines>,
+    /// The `members … by platform` lines.
+    platform_members: Vec<PlatformMembers>,
 }
 
 /// One name a `use` brought: where it is written, and the declaration it
@@ -209,6 +214,9 @@ impl Sources {
     }
     pub(crate) fn resolve(&self, mut error: CompileError) -> CompileError {
         self.store_lines.add_to(&mut error);
+        for line in &self.platform_members {
+            line.add_to(&mut error);
+        }
         // An error or a related location that already names its file is in no source of this
         // graph, such as a TypeScript module.
         error
@@ -396,6 +404,9 @@ impl Loader<'_, '_> {
                     .then(|| crate::previews::store_source(&file))
                     .flatten();
                 self.sources.store_lines = Arc::new(crate::store_lines::StoreLines::of(&file));
+                for line in &mut self.sources.platform_members {
+                    line.find_uses(&file, &self.sources.member_owners);
+                }
                 let vars = self.vars.as_ref();
                 let mut fallbacks =
                     stores::lift(&mut file, vars).map_err(|all| resolve(&self.sources, all))?;
@@ -901,6 +912,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 motion: Vec::new(),
                 var_fallbacks: Vec::new(),
                 store_lines: Default::default(),
+                platform_members: Vec::new(),
             },
             active: vec![root_key.to_path_buf()],
             units: Vec::new(),
@@ -1058,79 +1070,6 @@ impl Loader<'_, '_> {
             self.kept(depth, linked)?;
         }
         self.link_members(path, index)
-    }
-
-    /// Load the file unit `index`'s `use` line `u` names.
-    fn link_use(
-        &mut self,
-        u: &UseDecl,
-        dir: &Path,
-        from: &Origin,
-        index: usize,
-    ) -> Result<(), Vec<CompileError>> {
-        let platform::Selected {
-            resolved,
-            specifier,
-            interface,
-        } = self.select(u, dir, from)?;
-        if let Origin::Package { name, .. } = &resolved.origin {
-            if named_home(
-                &resolved.key,
-                &resolved.origin,
-                self.app_root,
-                self.declaration_files.boundary.is_some(),
-            )
-            .is_none()
-            {
-                let message = format!("{}: {}", described(u), unnamed(name));
-                return Err(vec![use_error(UNNAMED, message, u)]);
-            }
-        }
-        if let Origin::Package {
-            name,
-            version,
-            root,
-            manifest,
-        } = &resolved.origin
-        {
-            let package = Package {
-                name: name.clone(),
-                version: version.clone(),
-                root: root.clone(),
-                manifest: manifest.clone(),
-            };
-            if !self.sources.packages.contains(&package) {
-                self.sources.packages.push(package);
-            }
-        }
-        if self.active.contains(&resolved.key) {
-            let to = self.sources.paths.iter().position(|p| *p == resolved.key);
-            if let Some(to) = to.filter(|&to| self.declaration_shapes(index, to, u)) {
-                self.units[index].targets.push(to);
-                return Ok(());
-            }
-        }
-        let step = crate::module_targets::PackageStep::source(&specifier);
-        let used = self.load_resolved(resolved, step, &described(u), u.span)?;
-        if u.by_platform {
-            if let Some(edits) = &mut self.cx.signatures {
-                edits.interfaces.insert(used);
-            }
-        }
-        self.check_selected(u, index, used, interface)?;
-        if let Some(routes) = &self.units[used].file.routes {
-            // A table beside other declarations was refused when its file was read.
-            if !self.edge_errors.iter().any(|e| e.span == routes.span) {
-                self.import_routes(index, used, u)?;
-            }
-        }
-        if !self.declaration_shapes(index, used, u) {
-            for m in &mut self.units[used].file.modules {
-                m.view_only = false;
-            }
-        }
-        self.units[index].targets.push(used);
-        Ok(())
     }
 
     /// @ref LLP 1153 D6 — `file`'s style rows with each `var()` that names a

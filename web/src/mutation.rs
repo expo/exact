@@ -687,6 +687,7 @@ pub(crate) fn script(
                 ""
             },
         )?;
+        crate::live_page::turn(plan, census, &mut template)?;
         let template = crate::admission::auth::reply_fields(plan, &template)?;
         let template = reply_recovery(&template, reply_source, reply_cause)?;
         let template = crate::resource::request_mount(&template, plan)?;
@@ -1235,6 +1236,7 @@ pub(crate) fn script(
             routed,
             (&instance_slots, paths),
         )?;
+        crate::live_page::writes(plan, census, &mut head)?;
     }
     if cold_patch && plan.route_guards.is_empty() {
         js = crate::tx_opt::skip_cold_snapshot(plan, &js);
@@ -1264,7 +1266,20 @@ pub(crate) fn script(
     crate::routes::covered::wire(plan, &mut js)?;
     crate::routes::split::watch_asks(plan, &mut js);
     // Instance gates, keys and delays are read before the view commits (`clock-instances.js`).
-    js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
+    if !plan.component_def_timers.is_empty() {
+        // A blur that takes back a reset supplies the final visit's task keys.
+        let redirects = plan.facts.blur_redirects()
+            && crate::resource::sources::may_reset(plan)
+            && !plan.request_drafts().is_empty();
+        js.push_str(
+            "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();",
+        );
+        js.push_str(if redirects {
+            "if(!routeBlur.field)clockStaged=null;timedCommit(...args);clockStaged??=staged;};"
+        } else {
+            "timedCommit(...args);clockStaged=staged;};"
+        });
+    }
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");
     js.push_if(platform && (controls.ordinary || !remove_script), remove);
     let boot::Boot {
