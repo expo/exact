@@ -5618,6 +5618,16 @@ Its result, when it passes:
       ]
     },
     "host": {
+      "properties": {
+        "basis": {
+          "description": "Source of iOS host capabilities for stamping or module linking. The value 'explicit' means Exact checked the supplied host template.",
+          "enum": [
+            "default",
+            "toolchain",
+            "explicit"
+          ]
+        }
+      },
       "type": [
         "object",
         "null"

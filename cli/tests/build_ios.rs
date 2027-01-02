@@ -190,7 +190,9 @@ fn seeded_default_simulator_plan_asks_for_a_host_pack() {
     assert_eq!(env["verdict"], "pass", "{env}");
     let result = &env["result"];
     assert_eq!(result["stampable"], true, "{env}");
-    assert_eq!(result["host"]["host_id"], "dev-sim");
+    let plan: exact_apple_stamp::classify::PlanClassification =
+        serde_json::from_value(result.clone()).unwrap();
+    assert_eq!(plan.host.unwrap().host_id, "dev-sim");
     assert_eq!(result["host"]["basis"], "default", "{env}");
     assert!(
         text.contains("No host pack was checked") && text.contains("--host-pack"),
