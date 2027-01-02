@@ -22,7 +22,12 @@ mod sides;
 use exact_core::layout_seam::driver::PlacedRuns;
 
 /// Session-local slot populated once by [`attach_shaper`] before the first layout turn.
-pub(crate) type LateShaperSlot = Rc<RefCell<Option<Rc<RefCell<dyn Shaper>>>>>;
+pub(crate) type LateShaperSlot = Rc<RefCell<Option<Attached>>>;
+
+pub(crate) struct Attached {
+    shaper: Rc<RefCell<dyn Shaper>>,
+    line_feed: Option<fn(FontId) -> bool>,
+}
 
 /// The layout job and its block frames use the same session shaper.
 struct LateShaper(LateShaperSlot);
@@ -30,9 +35,10 @@ struct LateShaper(LateShaperSlot);
 impl LateShaper {
     fn with_shaper<R>(&self, f: impl FnOnce(&Rc<RefCell<dyn Shaper>>) -> R) -> R {
         let slot = self.0.borrow();
-        f(slot
+        f(&slot
             .as_ref()
-            .expect("Tier-2 layout driver invoked before attach_shaper"))
+            .expect("Tier-2 layout driver invoked before attach_shaper")
+            .shaper)
     }
 }
 
@@ -164,7 +170,8 @@ fn tier2_block_frame(kind: &QuestionKind, slot: &LateShaperSlot) -> Box<dyn Solv
             .with_paragraph_clamping()
             .with_block_alignment()
             .with_font_services(Box::new(LateShaper(slot.clone())))
-            .with_inline_policies(None, Some(default_balance_policy())),
+            .with_inline_policies(None, Some(default_balance_policy()))
+            .with_line_feed(slot.borrow().as_ref().and_then(|host| host.line_feed)),
     )
 }
 
@@ -204,6 +211,15 @@ pub fn attach_shaper_with_label_breaks(
     shaper: Rc<RefCell<dyn Shaper>>,
     label_breaks: Option<LabelBreaks>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
+    attach(driver, shaper, label_breaks, None)
+}
+
+fn attach(
+    driver: Box<dyn LayoutDriver>,
+    shaper: Rc<RefCell<dyn Shaper>>,
+    label_breaks: Option<LabelBreaks>,
+    line_feed: Option<fn(FontId) -> bool>,
+) -> Result<Box<dyn LayoutDriver>, String> {
     let mut driver = (driver as Box<dyn core::any::Any>)
         .downcast::<CoreLayoutDriver>()
         .map_err(|_| String::from("attach_shaper requires CoreLayoutDriver"))?;
@@ -212,7 +228,10 @@ pub fn attach_shaper_with_label_breaks(
             "attach_shaper requires a Tier-2 driver constructor (driver_*_tier2)",
         ));
     };
-    *slot.borrow_mut() = Some(shaper.clone());
+    *slot.borrow_mut() = Some(Attached {
+        shaper: shaper.clone(),
+        line_feed,
+    });
     driver
         .job
         .set_shaper(Some(Box::new(LateShaper(slot.clone()))));
@@ -236,7 +255,24 @@ pub fn with_run_fragments(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn Layou
 /// controls/images) wired to a session-local host `Shaper` (`LLP 1186.003` D4, `P12`). It answers
 /// `run_fragments`.
 pub fn driver_all_with_inline(shaper: Rc<RefCell<dyn Shaper>>) -> Box<dyn LayoutDriver> {
-    attach_shaper(driver_all_tier2(), shaper)
+    full_driver(shaper, None)
+}
+
+/// The same driver with a host guarantee. For each certified font, shaping an
+/// isolated left-to-right line feed always succeeds and keeps the requested face
+/// and size, regardless of its offset, language, script and font features.
+pub fn driver_all_with_line_feed(
+    shaper: Rc<RefCell<dyn Shaper>>,
+    certify: fn(FontId) -> bool,
+) -> Box<dyn LayoutDriver> {
+    full_driver(shaper, Some(certify))
+}
+
+fn full_driver(
+    shaper: Rc<RefCell<dyn Shaper>>,
+    line_feed: Option<fn(FontId) -> bool>,
+) -> Box<dyn LayoutDriver> {
+    attach(driver_all_tier2(), shaper, None, line_feed)
         .and_then(with_run_fragments)
         .expect("driver_all_tier2 accepts attach_shaper")
 }

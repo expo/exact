@@ -3790,7 +3790,7 @@ component App:
       text log
 ```
 
-A control or an element between them with a pointer handler of its own hears the press and its end instead. With `pointerdowncapture` on the container, a disabled button inside hears its `pointerdown` and `pointerup`, as in Chromium. On native hosts, a listener outside an open dialog or popover hears no press in it.
+A control or an element between them with a pointer handler of its own hears the press and its end instead. A disabled button gets no `press`. On the web, Linux and Windows the container hears the press on it, wherever `position` places the button. With `pointerdowncapture` on the container, a disabled button inside hears its `pointerdown` and `pointerup`, as in Chromium. On native hosts, a listener outside an open dialog or popover hears no press in it.
 
 An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On iOS, Android, Linux and Windows, the innermost `pointerdown` listener hears the down after capture, even if a child handles only movement or release. Without capture on these hosts, only the innermost element with a pointer handler hears the down.
 

@@ -188,7 +188,7 @@ export async function checkIn(): Promise<string> {
 
 On every host, call an operation that presents a screen, such as `pickMedia`, [from a Contract action](../../@main/modules/PACKAGES.md#call-a-package-from-typescript).
 
-On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On Android, iOS and macOS you can read the stream alongside a device collection. On iOS leave out `dataActor` when using a device collection. With an account collection on iOS or macOS, [read a Swift module stream in Contract](sign-in.md#keep-records-per-account). You cannot import it in `app.ts`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs), also [for each row of a list](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) and in each open screen. In an Android APK, a macOS app or an iOS app without collections, you can name the generator in `dataActor.sources` to share TypeScript state. Each reader owns its subscription. On Android, a successful `exactSignIn` or `exactSignOut` closes the client’s subscriptions in that window. If your app manages its own login, reset navigation on sign-out in each window.
+On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On Android, iOS and macOS you can read the stream alongside a device collection. On iOS leave out `dataActor` when using a device collection. With an account collection on iOS or macOS, [read a Swift module stream in Contract](sign-in.md#keep-records-per-account). You cannot import it in `app.ts`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs), also [for each row of a list](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) and in each open screen. In an Android APK, a macOS app or an iOS app without collections, you can name the generator in `dataActor.sources` to share TypeScript state. Each reader owns its subscription. On Android, a successful `exactSignIn` or `exactSignOut` closes the client’s subscriptions in that window. A [guarded reset](#keep-a-client-on-android) closes them in the other windows too. If your app manages its own login, reset navigation on sign-out in each window.
 
 Listing one source in `dataActor` leaves the other sources independent. This `app.json` puts only the preview in the actor.
 
@@ -279,7 +279,7 @@ An Android actor can keep a client and await `exact:http` for a resource. It can
 
 To let `getCurrentPosition()` ask for location permission, call it from a mutation started by a press, [before the first `await`](#wait-for-a-promise). For `@exact/clipboard`, call `readText()` directly from a press in a Contract action. Use `writeText(text=value)` as a Contract statement. Neither clipboard operation is available to TypeScript on Android.
 
-On Android, both the client and an independent page function can [read a module stream](#wait-for-a-promise). Each loop asks for one value at a time. A full lossless queue makes the Rust sender wait while the client can still answer other calls. In the workspace example, set `"sources": ["preview", "revision"]` to put both readers in the client. A navigation reset or a successful `exactSignIn` or `exactSignOut` closes the client’s subscriptions in that window. A late frame from a closed reader is discarded. With `dataActor`, keep `exact:app` and `exact:table` out of `app.ts` and its imports.
+On Android, both the client and an independent page function can [read a module stream](#wait-for-a-promise). Each loop asks for one value at a time. A full lossless queue makes the Rust sender wait while the client can still answer other calls. In the workspace example, set `"sources": ["preview", "revision"]` to put both readers in the client. A navigation reset or a successful `exactSignIn` or `exactSignOut` closes the client’s subscriptions in that window. A [guarded reset](#keep-a-client-on-android) closes them in the other windows too. A late frame from a closed reader is discarded. With `dataActor`, keep `exact:app` and `exact:table` out of `app.ts` and its imports.
 
 Add this field to `app.json` to keep one TypeScript client in memory between calls. List every Contract app source that uses the client. The list takes 1 to 256 distinct names. Export each one from `app.ts`.
 
@@ -409,7 +409,7 @@ In a function that `dataActor` does not name, `new WebSocket` throws a `Referenc
 
 **With a host login on iOS or macOS**, the host adds the bearer to the WebSocket handshake when the socket matches the issuer’s host, port and security scheme. For example, an issuer of `https://chat.example.com` matches `wss://chat.example.com`. Another granted origin gets no token. If a message echoes the bearer, the host disconnects before the script sees it. A refresh leaves open sockets alone. A new connection uses the current token. Signing in, signing out or switching accounts ends the actor and all its subscriptions.
 
-On Android, the host does not add a bearer to an actor’s WebSocket handshake, even at the issuer origin. A successful `exactSignIn()` or `exactSignOut()` ends the actor and its subscriptions. A cancelled sign-in or sign-out leaves them running.
+On Android, the host does not add a bearer to an actor’s WebSocket handshake, even at the issuer origin. A successful `exactSignIn()` or `exactSignOut()` ends the actor and its subscriptions in that window. A cancelled sign-in or sign-out leaves them running.
 
 To follow a conversation, add `"messages"` to `dataActor.sources` and add these two files. The source in `app.ts` sends the conversation name. The server sends the complete list as a JSON array of strings whenever it changes.
 
@@ -477,7 +477,7 @@ resource list = messages("general") when account.state == "signed-in" as shape s
 
 The store, pending writes and subscriptions live only in memory. Save any write that must survive an app restart before sending it. After a timeout, check whether the server committed it before retrying.
 
-Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
+Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset discards the client only in its own window. In an app with route guards, a reset discards the client in every window.
 
 A reset discards pending replies from the old client. Every resource that stays open shows its `else` value and asks the new client again, also one whose answer had arrived or whose iterator had ended. Pending mutations fail without a retry. Calls outside the actor still deliver their replies in the window that resets. In [another window or browser tab](sign-in.md#drop-the-answer-to-a-write-at-sign-out), a guarded reset also fails ordinary mutations, including queued sends.
 
@@ -738,9 +738,19 @@ exact dev android
 - Rotating the device, going to another app and coming back keep the client and its open sockets. The system can end the process in the background. The next launch then starts a new client.
 - Android can cut the network of an app in the background, for example in [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby). The host sends a ping on a socket after 60 seconds of silence. Without a sign of life in the next 60 seconds, the socket fires `error` and `close` with code 1006. Connect again in `onclose`, as the example does. The server may not hear that the old connection ended, so let it drop connections that stay silent.
 - A `WebSocket` uses no proxy.
-- [Compiled code](compiled-app-code.md) can answer its own sources alongside the actor. Give compiled code its grants in `app.json` and the actor its grants in `app.ts`. The two clients use separate sockets.
-- With host sign-in, a successful `exactSignIn()` or `exactSignOut()` ends the client in that window. A cancelled sign-in or a successful token refresh keeps it. The host owns the sign-in token. It does not remove secrets your code wrote. For an app-managed login, await `remove` before resetting navigation, as in the price example.
+- [Compiled code](compiled-app-code.md) can answer its own sources alongside the actor. Give compiled code its grants in `app.json` and the actor its grants in `app.ts`. The two clients use separate sockets. For example, put `"grants": ["net.fetch https://api.example.test"]` in `app.json` and `export const grants = "net.websocket wss://a.example.test";` in `app.ts`. The release APK includes the HTTP client for compiled code and the WebSocket client for the actor. It leaves out the HTTP client for `app.ts`.
+- With host sign-in, a successful `exactSignIn()` or `exactSignOut()`, or a refused token refresh, ends the client in that window. A cancelled sign-in or a successful token refresh keeps it. The host owns the sign-in token. It does not remove secrets your code wrote. For an app-managed login, await `remove` before resetting navigation, as in the price example.
 - An app with `rust.module` cannot grant the actor `net.websocket` or `secret.keep`. Use a separate compiled source such as `app.rs` for Rust code.
+
+If a room opens in a second window, guard its route and reset navigation after sign-out. For example, with a `login` route and a `signedIn` state, run this action when sign-out succeeds.
+
+```text
+action leave:
+  signedIn = false
+  nav = reset(nav, path("login"))
+```
+
+The window that resets navigation retries pending reads for resources that stay active. If the app has a route guard, every other window ends its client and discards late replies. Its next call to a source in `dataActor.sources` starts a fresh client. Without a route guard, the reset affects navigation and the client in that window only. The other windows stay on their screens with their clients. The next time one of them handles an input or a reply, it drops its kept answers and reads its resources again. Calling `exactSignOut()` alone leaves the other windows running.
 
 ### Keep a client on the web
 
@@ -1957,7 +1967,7 @@ In native builds, and in `exact test` with the TypeScript tools installed, the c
 
 Builds that also publish the JavaScript module need a number or fixed name the compiler can prove. For a numeric parameter write `rows[+i]`, including on typed arrays. For a text key use a `Map`.
 
-`exact check web`, `exact check macos`, `exact check linux` and `exact check windows` also compile `app.ts`. The preview check in `exact check --strict` validates the `grants` export and flags `sqlite.open` without compiling TypeScript.
+`exact check web`, `exact check macos`, `exact check linux` and `exact check windows` also compile `app.ts`. In an app that names no host in `app.json`, `exact check --strict` checks the preview. It validates the `grants` export and flags `sqlite.open` without compiling TypeScript.
 
 Before a release build, add `--release`, as in `exact check ios --release`. For iOS, Android and macOS, the check then compiles `app.ts` with `process.env.NODE_ENV` set to `"production"`. It finds errors in code that a plain check leaves out, such as a call to `eval` behind `process.env.NODE_ENV !== "development"`. For an iOS app with a collection, `exact check ios` does not compile `app.ts`, with or without `--release`.
 

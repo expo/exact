@@ -126,23 +126,36 @@ Use `when` to run a timer only while a condition holds or `key=` on the
 task to restart it when a value changes. Tasks due together run in mount
 order and share a presentation. One clock advance allows 4,096 fires.
 
-On iOS, Android, macOS, Linux and Windows, a screen shown by `outlet` can
-run a timer for each visit. Outside a tab panel, a child on that screen can do
-the same if it has its own state, no mutation or data resource and no
-scheduling option such as `wait=`.
+On the web, iOS, Android, macOS, Linux and Windows, a screen shown by `outlet`
+can run a timer for each visit. The screen needs no `state` and can
+use scheduling options such as `wait=` where the host supports them.
 
-On the web and tvOS, keep the timer and its state in the root. Pass values
-and actions to the screen with `provide` and `inject`.
+A child that supplies the screen's outer element, such as `Clock()` as the
+screen's whole view, follows the same rule, even if it also has a mutation or a
+data resource. A child inside the outer element needs its own state and no
+scheduling options, mutation, data resource or `provide`.
 
-On every host, keep the task at the root and pass values and actions as
-props in these cases.
+If a child on a screen cannot own the timer, keep the task on the screen. You
+can also keep the task and its state in the root and share them with `provide`
+and `inject`.
 
-- A row needs scheduling options, lacks local state or also owns a mutation
-  or a data resource.
+`exact check tvos` and `exact build tvos` refuse every task and route,
+including a task in the root. In an
+[Apple TV game](../../../../docs/site/pages/platforms/index.md), read the HUD
+values from the game record with `exactSurface` in the root and pass them to
+the child as props.
+
+On the web, iOS, Android, macOS, Linux and Windows, keep the task at the root
+and pass values and actions as props in these cases.
+
+- A row needs scheduling options, lacks local state or also owns a mutation,
+  a data resource or `provide`.
 - The child is in an optional `match` arm outside a row or route screen.
-- The child is in a tab panel on a route screen or inside another tab panel.
-- A `for`, `if` or `match` surrounds the panel or the child in it, or the
-  child in the panel or a component around it has a `key=`.
+- Outside a screen shown by `outlet`, the child is in a tab panel inside another
+  tab panel.
+- Outside a screen shown by `outlet`, a `for`, `if` or `match` surrounds the
+  panel or the child in it, or the child in the panel or a component around it
+  has a `key=`.
 
 ## Run an action in each row when a value changes
 

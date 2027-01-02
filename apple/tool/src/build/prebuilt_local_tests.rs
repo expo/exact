@@ -1,3 +1,13 @@
+#[test]
+fn only_the_interactive_host_records_launch_observation() {
+    let live = Recipe::LIVE.ordinary_swift_selection();
+    assert!(live.contains("-D LAUNCH_OBSERVATION -D OBSERVATION"));
+    for kind in [ResidentKind::Core, ResidentKind::Calls] {
+        let session = Recipe::new(kind).ordinary_swift_selection();
+        assert!(!session.contains("LAUNCH_OBSERVATION"));
+    }
+}
+
 fn workspace_failures(name: &str, create: impl Fn(&Path) -> Result<()>) -> Vec<&'static str> {
     let root =
         std::env::temp_dir().join(format!("exact-ios-workspace-{}-{name}", std::process::id()));

@@ -12,8 +12,8 @@ import java.io.FileDescriptor
 import java.util.Collections
 import java.util.WeakHashMap
 
-/** How many bytes the bitmaps have that wait for the next pictures: a few photographs of a phone's width. */
-private const val SPARE = 16 shl 20
+/** How many bytes the bitmaps have that wait for the next pictures, unless one alone has more. */
+private const val SPARE = 4 shl 20
 
 /** The types that [DecoderNative.open] tells apart. */
 private val TYPES = listOf("", "image/jpeg", "image/webp")
@@ -67,7 +67,7 @@ internal class PictureDecoder {
     fun rest() = spare.clear()
 }
 
-/** Bitmaps for the next pictures, which have at most so many bytes together. */
+/** Bitmaps for the next pictures: one of any size, or more that have at most so many bytes together. */
 internal class SpareBitmaps(private val most: Int) {
     private val spare = ArrayList<Bitmap>()
     /** A canvas can still read these after all else is done with them. */
@@ -88,7 +88,7 @@ internal class SpareBitmaps(private val most: Int) {
         if (bitmap.isRecycled) return
         if (!bitmap.isMutable || bitmap in drawn) return bitmap.recycle()
         spare.add(bitmap)
-        while (spare.sumOf { it.allocationByteCount } > most) spare.removeAt(0).recycle()
+        while (spare.size > 1 && spare.sumOf { it.allocationByteCount } > most) spare.removeAt(0).recycle()
     }
 
     @Synchronized fun clear() {

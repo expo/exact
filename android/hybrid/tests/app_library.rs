@@ -1,6 +1,6 @@
 //! Hostless Android session tests for compiled Rust app code (`app.rs`, LLP 1279).
 //! Covers standalone execution, non-blocking concurrency, session isolation, dropped calls,
-//! shutdown under load, coexistence with `app.ts`, HTTP writes through `app_http::Step`,
+//! shutdown under load, coexistence with `app.ts`, HTTP writes,
 //! grant enforcement, in-flight request cancellation, and panic recovery (`E_UNKNOWN`).
 #![cfg(exact_app_library)]
 
@@ -12,8 +12,6 @@ use exact_engine_api::{SafeAreaInsets, Viewport};
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
 use std::rc::Rc;
-#[cfg(all(exact_app_direct, exact_local_calls, feature = "ibex-carrier"))]
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::task::{Poll, Waker};
@@ -311,7 +309,7 @@ export { fromTs };"#;
     assert!(window.session.app_libraries_idle());
 }
 
-#[cfg(exact_app_http)]
+#[cfg(exact_library_http)]
 mod network {
     use super::*;
     use exact_service_http::{AsyncHttpClient, HopBody, HopEvent, HopRequest, OnHopEvent};
@@ -632,13 +630,16 @@ component Home
 
 component Login
   state ready = false
+  resource first = held(1) as shape number
   resource after = count(99) when ready as shape number
+  resource opened = release() when ready as shape bool
   action check
     ready = true
   view
     column
       button "Check" press=check testId="check"
       text `after=${after}`
+      text `first=${first}`
 "#;
         let plan = contract::compile(source).unwrap().encode();
         let app = exact_android::window::AndroidApp::from_bytes(&plan).unwrap();
@@ -719,7 +720,10 @@ component Login
         assert!(primary.press(primary_mirror.revision, sign_out, sign_out_gen, 10));
         assert_eq!(app.auth_epoch(), 1);
 
-        assert!(window.session.sync_auth_fence_at(20));
+        // Resizing pumps the loader before the sibling wake. The login screen
+        // starts a call that will finish only after the next press.
+        window.session.resize(vp, SafeAreaInsets::default(), 19);
+        assert!(window.session.wake_window(20));
         if let Some(delta) = window.session.take_and_acknowledge_delta() {
             window.mirror.apply(&delta);
         }
@@ -730,6 +734,7 @@ component Login
         // The library closed and reopened fresh: `count` starts from 1 again, not 3.
         window.press("check");
         window.wait_text("after=1");
+        window.wait_text("first=1");
     }
 
     #[test]
@@ -772,8 +777,18 @@ component Login
         window.wait_text("201 ok");
         assert_eq!(writes.load(Ordering::SeqCst), 2);
     }
+}
 
-    #[cfg(all(exact_app_direct, exact_local_calls, feature = "ibex-carrier"))]
+#[cfg(all(
+    exact_app_http,
+    exact_app_direct,
+    exact_local_calls,
+    feature = "ibex-carrier"
+))]
+mod direct {
+    use super::*;
+    use std::sync::{atomic::AtomicBool, Mutex};
+
     #[test]
     fn ts_mutation_uses_both_exact_http_and_exact_app_direct() {
         use exact_android::app_http::Step;

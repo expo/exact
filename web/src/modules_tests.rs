@@ -269,6 +269,20 @@ fn a_page_finds_the_pictures_that_it_copies() {
 }
 
 #[test]
+fn a_page_that_hears_a_package_checks_its_values_without_a_view() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let app = root.join("../modules/packages/notifications/tests/clicks");
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("out");
+    let html = crate::tests::publish(&app, &out);
+    assert!(html.contains("$modHost.decode("));
+    let host = addressed(&out, "exact-modules.*.mjs").unwrap();
+    let host = std::fs::read_to_string(host).unwrap();
+    assert!(host.contains("mounted.decode"));
+    assert!(!host.contains("mounted.mountView"));
+}
+
+#[test]
 fn app_owned_native_view_bundles_modules_web_and_refuses_missing_module() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");

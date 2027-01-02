@@ -1873,13 +1873,12 @@ uses the default voice, just as if you had left out `voice`. In TypeScript,
 `speak({ text: "tea", lang: "en-US" })` and the same call with `voice: null`
 both use the default voice.
 
-On iOS, pass `audioSession="ambient"` for autoplay that respects silent
-mode. Use `audioSession="voicePrompt"` for a Listen button that plays
-even in silent mode. To keep the app's usual settings, omit `audioSession`
-in Contract or TypeScript. Do this on every
-call outside iOS. On those hosts, `exact check` refuses either policy in
-Contract and literal policies in TypeScript. If TypeScript computes the
-policy at runtime, the provider rejects it with `invalidArgument`.
+Pass `audioSession="ambient"` for autoplay that respects the silent mode
+of iOS. Use `audioSession="voicePrompt"` for a Listen button that plays
+even in silent mode. To keep the app's usual settings, omit `audioSession`.
+Only iOS applies the policy. macOS, Android and the web speak as they do
+without it, so one call serves every host. Any other value fails with
+`invalidArgument`.
 
 ```contract
 use speak, SpeechUtteranceInfo from "local/speech-synthesis"
@@ -1903,13 +1902,13 @@ component Card:
       })
 ```
 
-Listen stops autoplay and releases its hold before starting the prompt.
+On iOS, Listen stops autoplay and releases its hold before starting the prompt.
 When speech ends, the last hold restores the previous category, mode and
 options. If an Exact recorder holds the session, `speak` fails with
 `busy` and leaves the recorder running. The example skips that word.
 Speech that was playing without a hold keeps playing.
 
-On iOS, subscribe to `speechSynthesisAudioStatus()` to decide when to
+Subscribe to `speechSynthesisAudioStatus()` to decide when to
 offer Listen. Check the same two flags before starting ambient speech
 on a new card. Keep the saved Autoplay preference separate.
 
@@ -1930,12 +1929,14 @@ component Card:
         button "Listen" press=listen
 ```
 
-The first value reports whether output volume is zero and whether iOS
-asks secondary audio to yield. Neither flag reads the silent switch.
-The stream checks both again on volume changes, route changes, silence
-hints and return to the foreground. It never activates the audio session
-or changes its category. iOS sends silence hints only to foreground apps
-with an active audio session. Outside iOS, omit this stream.
+The first value arrives at once, and another follows each change. The
+stream needs no permission and never changes how the app plays sound.
+
+| Host | `outputVolumeZero` | `secondaryAudioShouldBeSilencedHint` |
+| --- | --- | --- |
+| iOS | The output volume is zero. The silent switch does not count. | iOS asks secondary audio to yield. It sends changes only to a foreground app with an active audio session. |
+| Android | The media volume is zero or muted | Media plays that is not this module's speech. Sound that your app plays another way counts too. |
+| macOS, web | Always false | Always false |
 
 To prepare the next sentence while the first plays, call
 `enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a
@@ -2080,7 +2081,8 @@ starts from the normal speed again. A voice can have limits of its own:
 on iOS and macOS the slowest is about half the normal speed and the
 fastest about four times.
 
-If your module lacks `audioSession` or `speechSynthesisAudioStatus`,
+If your module lacks `audioSession` or `speechSynthesisAudioStatus`, or
+`exact check` says that your copy has them only on iOS,
 save any local edits,
 remove `local/speech-synthesis` from `packages`, move the
 `modules/speech-synthesis` directory aside and run
@@ -4209,7 +4211,7 @@ read a Swift module stream directly in Contract. You cannot import it in
 `app.ts`. Each window starts its own reader after sign-in. Signing out or
 changing accounts cancels the previous login’s readers in every window.
 
-On Android, [a session client and a page](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise) can each open a reader. A successful `exactSignIn` or `exactSignOut` closes the client’s readers in that window.
+On Android, [a session client and a page](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise) can each open a reader. A successful `exactSignIn` or `exactSignOut` closes the client’s readers in that window. A [guarded reset](https://exact.expo.dev/docs/learn/typescript#keep-a-client-on-android) closes them in the other windows too.
 
 Declare the packets in `modules/link/module.contract`. List `"local/link"` in `packages` in `app.json`.
 
@@ -4376,8 +4378,10 @@ subscription ends as soon as its reader closes. Any call in the shared state
 can have opened a later one, so while another call waits or reads on, it can
 stay open until the next value after its reader closes.
 On Android, a successful `exactSignIn` or `exactSignOut` closes the client’s
-subscriptions in the window that called it. If your app manages its own login,
-reset navigation on sign-out in each window. Closing a window ends its session.
+subscriptions in the window that called it. If the app has a route guard,
+resetting navigation also ends the clients in the other windows before they
+accept another reply. Without a guard, reset navigation in each window on
+sign-out. Closing a window ends its session.
 
 On the web, Exact aborts the module read before it calls `return()` on the iterator.
 Use `finally` for cleanup in `app.ts`. If the generator awaits something else,
@@ -9304,6 +9308,10 @@ run before a module instance exists. Return a local path promptly. Check
 the current account and send a missing or inaccessible item to the
 library. If that needs a database read, return a route that does the
 lookup in a resource. The app maintains its own index.
+
+To index the rows of a Mac app's local collection, [declare them in
+`app.json`](../docs/site/pages/platforms/macos.md#find-rows-in-spotlight)
+instead. That needs no module.
 
 ## Rebuild after a native edit
 

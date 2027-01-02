@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -833,10 +833,10 @@
+@@ -852,10 +852,10 @@
              .is_some_and(|receipt| receipt.runtime_abi > self.envelope.runtime_abi);
          let mut recovery_pin = None;
          if !older {
@@ -12,6 +12,6 @@
 +                let receipt = self.release_receipt(healthy)?;
 +                boot.healthy = self.compatible(healthy, &receipt, schema).then_some(healthy);
 +            }
-             if let Some((active, receipt)) = boot.active.zip(active_receipt) {
-                 if !self.compatible(active, &receipt, schema) {
-                     boot.active = boot.healthy.take().filter(|healthy| {
+             if let Some(active) = boot.active {
+                 if !active_receipt.is_some_and(|receipt| self.compatible(active, &receipt, schema))
+                 {

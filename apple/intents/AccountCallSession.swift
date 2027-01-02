@@ -1,13 +1,6 @@
 import ExactCalls
 import UIKit
 
-let exact_app_modules_take = exact_origin_modules_take
-let exact_app_modules_live = exact_origin_modules_live
-let exact_app_modules_issuer = exact_origin_modules_issuer
-let exact_app_modules_publish = exact_origin_modules_publish
-let exact_app_modules_reply = exact_origin_modules_reply
-let exact_app_modules_retire = exact_origin_modules_retire
-
 // The app owns PushKit. A single scene and a background push join the same
 // account origin, regardless of which UIKit delivers first.
 extension AppDelegate {
@@ -90,8 +83,4 @@ extension AppDelegate {
     bindCallRegistration(launch, reader: nil, registration: nil, current: { "" })
   }
   app.callStartup = nil
-}
-
-@MainActor func pumpAccountModules(_ view: SessionView?) {
-  view?.pumpAppModules()
 }

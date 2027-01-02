@@ -42,7 +42,7 @@ pub struct CheckJobs {
     pub listen: Option<crate::Listen>,
     /// Report progress for this check even when the caller shares a process with other checks.
     pub progress: bool,
-    #[cfg(feature = "worker-counts")]
+    #[cfg(any(test, feature = "worker-counts"))]
     pub counts: Option<std::sync::Arc<std::sync::Mutex<Vec<(&'static str, usize)>>>>,
 }
 
@@ -124,7 +124,7 @@ impl crate::census::Census {
 
 impl CheckJobs {
     pub(crate) fn workers(&self, available: usize) -> Workers {
-        #[cfg(feature = "worker-counts")]
+        #[cfg(any(test, feature = "worker-counts"))]
         let available = if self.counts.is_some() { 8 } else { available };
         let workers = Workers {
             count: available,
@@ -134,7 +134,7 @@ impl CheckJobs {
         workers.min(8, "maximum").min(jobs, "jobs")
     }
 
-    #[cfg(feature = "worker-counts")]
+    #[cfg(any(test, feature = "worker-counts"))]
     pub(crate) fn record(&self, work: &'static str, workers: usize) {
         if let Some(counts) = &self.counts {
             counts.lock().unwrap().push((work, workers));
@@ -164,7 +164,7 @@ pub(crate) fn in_parallel<T: Sync, R: Send>(
     let mut results = std::thread::scope(|scope| {
         let workers = 1..jobs.workers(threads).count.min(items.len());
         let workers: Vec<_> = workers.map(|_| scope.spawn(run)).collect();
-        #[cfg(feature = "worker-counts")]
+        #[cfg(any(test, feature = "worker-counts"))]
         if !items.is_empty() {
             jobs.record("encode", workers.len() + 1);
         }
