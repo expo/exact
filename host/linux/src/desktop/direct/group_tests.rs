@@ -145,11 +145,13 @@ fn keys_reach_the_rows_that_are_not_mounted_on_wayland() {
 #[test]
 fn keys_pass_over_the_items_that_are_off_on_wayland() {
     use crate::desktop::groups::choices;
-    // This presenter leaves `visibility` to GTK.
+    // This presenter leaves `visibility`, `inert` and `fieldset` to GTK.
     let later = r#"visibility=(off == "Plum" ? "hidden" : "visible")"#;
     let source = choices::ITEMS
         .replace(r#"visibility="hidden""#, "aria-disabled=true")
-        .replace(later, r#"aria-disabled=(off == "Plum")"#);
+        .replace(later, r#"aria-disabled=(off == "Plum")"#)
+        .replace("column inert=true", "column aria-disabled=true")
+        .replace("fieldset disabled=true", "column aria-disabled=true");
     let mut window = Window::open(&source, 1);
     window.host.window_focus(true);
     window.host.focus(window.find("Before"));

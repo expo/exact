@@ -142,13 +142,16 @@ fn keys_pass_over_the_items_that_are_off_on_gtk() {
         hand.focused("Before").await;
         for step in choices::item_steps() {
             hand.run(&[&["key"], &*choices::keys(&step)].concat()).await;
-            // GTK gives the focus to a scroller that holds nothing for it.
             if [["Tab", "After"], ["shift+Tab", "Town 60"]].contains(&[&*step[0], &*step[1]]) {
                 let scroller = |window: &Window| {
                     GtkWindowExt::focus(window).is_some_and(|w| w.is::<gtk4::ScrolledWindow>())
                 };
-                hand.eventually(scroller).await;
-                hand.key(&step[0]).await;
+                // GTK gives the focus to a scroller that holds nothing for it: here to those of
+                // the lists around `Shop`, `Road` and `Path`.
+                for _ in 0..3 {
+                    hand.eventually(scroller).await;
+                    hand.key(&step[0]).await;
+                }
             }
             hand.focused(&step[1]).await;
             if let Some(text) = step.get(2) {

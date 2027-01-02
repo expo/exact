@@ -1315,10 +1315,12 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     for (const [keys, label, text] of JSON.parse(desktop('items.json'))) {
       const press = () => page.keyboard.press(keys.replace('shift', 'Shift'));
       await press();
-      // A virtualized list whose options are all off keeps the focus itself.
-      if (await page.getByRole('listbox', {name: 'Closed'}).evaluate(list => list === document.activeElement)) await press();
+      // A virtualized list whose options are all off keeps the focus itself, unless it is off too.
+      for (const name of keys === 'Tab' ? ['Closed', 'Paths'] : ['Paths', 'Closed']) {
+        if (await page.evaluate(name => document.activeElement.ariaLabel === name, name)) await press();
+      }
       await page.waitForFunction(label => document.activeElement.textContent === label, label, {timeout: 5000})
-        .catch(async () => { throw Error(`${keys}: not ${label} but ${await page.locator(':focus').textContent()}`); });
+        .catch(async () => { throw Error(`${keys}: not ${label} but ${await page.evaluate(() => document.activeElement.outerHTML.slice(0, 200))}`); });
       if (text) await page.getByText(text, {exact: true}).waitFor();
     }
   }, [], {}, engine);

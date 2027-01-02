@@ -87,7 +87,8 @@ fn item_at(
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// The only virtualized list among the items of a group, or the group itself.
+    /// The only virtualized list among the items of a group, or the group itself. None if the group
+    /// is off, or stands in something that is.
     fn group_list(&self, group: u32) -> Option<SlotId> {
         if const { SELECT & exact_core_plan::WINDOWS == 0 } {
             return None;
@@ -96,15 +97,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let reader = session.reader();
         let inside = |list: &SlotId| {
             let mut off = publication::visibility::hidden(&reader, *list);
-            let around = reader.ancestor(*list, |id| {
+            let mut around = None;
+            reader.ancestor(*list, |id| {
                 let Some(row) = reader.get(id) else {
                     return true;
                 };
+                // The keys still move in a group that only a screen reader passes over.
+                let heard = |flag| around.is_some() && flag == PropId::AccessibilityElementsHidden;
                 off |= OFF
                     .iter()
-                    .any(|&flag| row.properties.flag(flag as u16) == Some(true))
+                    .any(|&flag| !heard(flag) && row.properties.flag(flag as u16) == Some(true))
                     || row.layout.is_some_and(|l| l.display == Display::None);
-                id == group || boundary(&row.properties)
+                if around.is_none() && (id == group || boundary(&row.properties)) {
+                    around = Some(id);
+                }
+                false
             });
             around == Some(group) && !off
         };

@@ -178,7 +178,11 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 .into_iter()
                 .chain(all)
                 .find(|stop| shown.contains(&stop.0));
-            let more = || choices.is_some_and(|choices| choices.more()) && !stops.contains(&owner);
+            // An inert group, or one behind a dialog, presents none of its items.
+            let more = || {
+                let mut items = choices.iter().filter(|c| c.more()).flat_map(|c| c.nodes());
+                items.any(|node| shown.contains(&node)) && !stops.contains(&owner)
+            };
             if entry.is_none() && more() {
                 unmounted.insert(owner);
             }

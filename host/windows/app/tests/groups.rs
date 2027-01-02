@@ -372,6 +372,36 @@ fn a_toolbar_behind_a_dialog_keeps_its_tab_stop() {
     );
 }
 
+/// The list asks the engine for its first item, which must not count while a dialog covers it.
+#[test]
+fn tab_stays_in_a_dialog_over_a_list_whose_mounted_rows_are_off() {
+    let mut display = open(
+        r#"component App:
+  action ask:
+    showModal("card")
+  view:
+    column:
+      button "Ask" press=ask
+      list role="listbox" virtualized=true height=96 estimated-item-height=24:
+        for n in range(200) key=n:
+          button `Town ${n}` role="option" height=24 disabled=(n < 60)
+      dialog id="card" aria-label="Card" width=200:
+        button "First"
+        button "Last"
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Ask"),
+            ("Enter", "First"),
+            ("Tab", "Last"),
+            ("Tab", "First"),
+            ("shift+Tab", "Last"),
+        ],
+    );
+}
+
 /// The summary takes the focus, although a neighbour outside the section still shows.
 #[test]
 fn a_section_that_closes_in_a_toolbar_gives_the_focus_to_its_summary() {

@@ -170,6 +170,12 @@ impl Choices {
         self.rows.is_some()
     }
 
+    /// The mounted items, with those that the keys pass over.
+    #[cfg(feature = "focus-groups")]
+    pub fn nodes(&self) -> impl Iterator<Item = u32> + '_ {
+        self.items.iter().map(|item| item.at.0)
+    }
+
     /// The items that the keys pass over.
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub fn off(&self) -> impl Iterator<Item = At> + '_ {

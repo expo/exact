@@ -195,18 +195,10 @@ function update(p){
     }
     if(lost)focused=null;
     if(take)stop?.focus();
-    /*choices{*/if(choice(p)){
-        const rows=!stop&&p._options,index=rows?0:-1;
+    /*choices{*//*rows{*/if(choice(p)){
+        const index=!stop&&p._options&&eligible(p)?0:-1;
         if(p.getAttribute('tabindex')!=index)p.tabIndex=index;
-        if(rows&&active===p&&p.matches(':focus-visible'))for(let i=0;i<rows.length;i++){
-            const item=rows.item(i);
-            if(!item||!eligible(item))continue;
-            item.tabIndex=-1;
-            item.focus();
-            item.scrollIntoView({block:'nearest'});
-            break;
-        }
-    }/*}else{*//*}choices*/
+    }/*}else{*/if(choice(p)&&p.getAttribute('tabindex')!=='-1')p.tabIndex=-1;/*}rows*//*}else{*//*}choices*/
     /*menus{*/if(p===opened){
         const enter=p.matches(':popover-open')&&!p.contains(active)&&
             (document.activeElement===document.body||opens(active)===p);
@@ -222,6 +214,18 @@ root.addEventListener('focusin',e=>/*menus{*/{
     /*}else{*//*}menus*/
     /*grid{*/moved(group(focused=e.target),focused)||/*}else{*//*}grid*/update(group(focused=e.target))
 /*menus{*/}/*}else{*//*}menus*/);
+/*rows{*/root.addEventListener('focusin',({target:p})=>{
+    const rows=p._options,held=state.get(p);
+    if(!rows||!held||held.stop||p.tabIndex||!p.matches(':focus-visible'))return;
+    for(let i=0;i<rows.length;i++){
+        const item=rows.item(i);
+        if(!item||!eligible(item))continue;
+        item.tabIndex=-1;
+        item.focus();
+        item.scrollIntoView({block:'nearest'});
+        return;
+    }
+});/*}else{*//*}rows*/
 root.addEventListener('focusout',({target,relatedTarget})=>{
     if(relatedTarget)focused=null;
     /*menus{*/left=relatedTarget?null:target;/*}else{*//*}menus*/
