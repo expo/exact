@@ -29,7 +29,7 @@ beforeAll(async () => {
   recorded.$runtime=data.runtime;recorded.$refused=data.refused;
   server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => {
     const path = new URL(request.url).pathname;
-    if (['/filters', '/live_filter', '/live_offset', '/descriptions', '/spans'].includes(path)) {
+    if (['/filters', '/live_filter', '/live_offset', '/descriptions', '/spans', '/toolbar'].includes(path)) {
       return new Response(data[path.slice(1)], {headers: {'Content-Type': 'text/html'}});
     }
     if(path==='/rows')return Response.json([{id:1},{id:2}]);
@@ -273,5 +273,31 @@ test('the raised stroke and both inner layers match plain SVG', async () => {
   for (const deviceScaleFactor of [1, 2]) {
     await send('Emulation.setDeviceMetricsOverride', {width: 1200, height: 800, deviceScaleFactor, mobile: false});
     expect(await layers('filters')).toEqual(await layers(''));
+  }
+});
+
+test('bottom actions follow placement changes and authored styles', async () => {
+  await navigate(`http://127.0.0.1:${server.port}/toolbar`);
+  expect(await evaluate(`(() => {
+    const [bar, other] = document.querySelectorAll('[role=toolbar]');
+    const [save, remove, exportButton] = document.querySelectorAll('button');
+    const row = getComputedStyle(bar), action = getComputedStyle(save), custom = getComputedStyle(other);
+    return [bar.getBoundingClientRect().bottom - bar.parentElement.getBoundingClientRect().bottom,
+      row.alignItems, row.borderTopWidth, row.paddingLeft, action.borderTopWidth, action.gap,
+      getComputedStyle(remove).color, custom.borderTopWidth, custom.paddingLeft, getComputedStyle(exportButton).gap];
+  })()`)).toEqual([0, 'center', '1px', '12px', '0px', '6px', 'rgb(201, 15, 26)', '4px', '23px', '10px']);
+  for (const placement of [null, 'bottom']) {
+    await evaluate("document.querySelector('button').click()");
+    expect(await evaluate("document.querySelector('[role=toolbar]').getAttribute('data-toolbarplacement')")).toBe(placement);
+  }
+});
+
+test('a bottom toolbar follows the system color scheme', async () => {
+  await send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: 'dark'}]});
+  try {
+    await navigate(`http://127.0.0.1:${server.port}/toolbar`);
+    expect(await evaluate("getComputedStyle(document.querySelector('[role=toolbar]')).backgroundColor")).not.toBe('rgb(255, 255, 255)');
+  } finally {
+    await send('Emulation.setEmulatedMedia', {features: []});
   }
 });

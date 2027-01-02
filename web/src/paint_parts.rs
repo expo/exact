@@ -348,8 +348,38 @@ pub(crate) fn slider_paint(root: &str) -> String {
     include_str!("slider.js").replacen(SCRIPT_ROOT, root, 1)
 }
 
+const BOTTOM_TOOLBAR: &str = "@layer exact-host{[role=toolbar][data-toolbarplacement=bottom]{position:sticky;bottom:0;margin-top:auto;\
+         box-sizing:border-box;flex-shrink:0;align-items:center;gap:8px;min-height:44px;\
+         padding:6px 12px;border-top:1px solid #8885;background:Canvas}\
+         [role=toolbar][data-toolbarplacement=bottom]>button:not([hidden]){display:flex;align-items:center;justify-content:center;\
+         gap:6px;min-height:32px;border:0;background:transparent}\
+         [role=toolbar][data-toolbarplacement=bottom]>button:enabled:hover{background-color:#8882}}";
+
+/// The document sets the color scheme for every route. Each template carries
+/// the rule only if it can mount a bar and the document did not supply it.
+pub(crate) fn bottom_toolbars(plan: &Plan) -> bool {
+    let bars = plan.sites("bottom-toolbars", |plan, site, _| {
+        super::has_prop(plan, site, PropId::ToolbarPlacement)
+            && crate::tab_keys::values(plan, site, PropId::ToolbarPlacement).contains("bottom")
+            && crate::tab_keys::values(plan, site, PropId::AccessibilityRole).contains("toolbar")
+    });
+    if bars.iter().any(|&id| {
+        plan.facts.shared_templates
+            || crate::regions::emitted_node(plan, &plan.node(exact_plan::NodesId(id)))
+    }) {
+        plan.facts
+            .part_rules
+            .borrow_mut()
+            .insert(BOTTOM_TOOLBAR.into());
+    }
+    !bars.is_empty()
+}
+
 /// A route template brings the rules that the opening document may lack.
 pub(crate) fn install_rules(plan: &Plan) -> String {
+    if !plan.facts.shared_templates {
+        bottom_toolbars(plan);
+    }
     let parts = plan.facts.part_rules.take();
     let fill = optional(fills_slider(&parts), || {
         format!("if(!r._rangePaint){}", slider_paint("r"))

@@ -43,9 +43,10 @@ component App:
       if top(nav).name == "second":
         link "Home" href="/"
         if n > 0:
-          button "Tool" appearance="none":
-            :hover:
-              background-color="#ff0000"
+          row role="toolbar" toolbarPlacement="bottom":
+            button "Tool" appearance="none":
+              :hover:
+                background-color="#ff0000"
       button `Step ${n}` press=step
 "##;
     let (dir, built) = crate::tests::build_app(
@@ -60,6 +61,7 @@ component App:
     for path in ["routes/1.html", template.trim_start_matches('/')] {
         let script = fs::read_to_string(dir.path().join("out").join(path)).unwrap();
         assert!(script.contains("'data-exact-control-"), "{path}");
+        assert!(script.contains("[data-toolbarplacement=bottom]"), "{path}");
     }
 }
 

@@ -757,23 +757,8 @@ pub(crate) fn project_plan<'p>(
     if crate::webmcp::confirms(plan) {
         styles::add_alert_rules(plan, false);
     }
+    page.sides.system |= props::bottom_toolbars(plan);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
-    let bars = plan.sites("bottom-toolbars", |plan, site, _| {
-        props::has_prop(plan, site, PropId::ToolbarPlacement)
-            && crate::tab_keys::values(plan, site, PropId::ToolbarPlacement).contains("bottom")
-            && crate::tab_keys::values(plan, site, PropId::AccessibilityRole).contains("toolbar")
-    });
-    page.part_style.push_if(
-        bars.iter().any(|&id| {
-            shared || crate::regions::emitted_node(plan, &plan.node(exact_plan::NodesId(id as u32)))
-        }),
-        "@layer exact-host{[role=toolbar][data-toolbar-placement=bottom]{position:sticky;bottom:0;margin-top:auto;\
-         box-sizing:border-box;flex-shrink:0;align-items:center;gap:8px;min-height:44px;\
-         padding:6px 12px;border-top:1px solid #8885;background:Canvas}\
-         [role=toolbar][data-toolbar-placement=bottom]>button:not([hidden]){display:flex;align-items:center;justify-content:center;\
-         gap:6px;min-height:32px;border:0;background:transparent}\
-         [role=toolbar][data-toolbar-placement=bottom]>button:enabled:hover{background-color:#8882}}",
-    );
     if swipes {
         page.part_style.push_str(&crate::swipes::rules(plan));
     }

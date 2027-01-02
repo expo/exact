@@ -211,6 +211,7 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
             P::Command => vec![("\"show-popover\"", "show-popover")],
             P::Popovertargetaction => vec![("\"toggle\"", "toggle")],
             P::Closedby => vec![("\"any\"", "any")],
+            P::ToolbarPlacement => vec![("\"bottom\"", "bottom")],
             P::Wakelock => vec![("\"screen\"", "screen")],
             P::Orientationlock => vec![("\"portrait\"", "portrait"), ("\"none\"", "none")],
             P::Href => vec![("\"#target\"", "#target")],
@@ -430,6 +431,24 @@ fn nodes_cases_for_browser() {
     data["live_offset"] = live("height=80", "").into();
     data["descriptions"] = release_page(DESCRIPTIONS).into();
     data["description_frames"] = description_frames();
+    data["toolbar"] = release_page(
+        r##"component App:
+  state saved = false
+  action save:
+    saved = !saved
+  view:
+    column:
+      column height=300:
+        text "Details"
+        row role="toolbar" toolbarPlacement=(saved ? "" : "bottom"):
+          button (saved ? "Saved" : "Save") press=save
+          view flex=1
+          button "Delete" destructive=true
+      row role="toolbar" toolbarPlacement="bottom" padding-left=23 border-top-width=4:
+        button "Export" gap=10
+"##,
+    )
+    .into();
     data["spans"] = release_page(SPANS).into();
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();

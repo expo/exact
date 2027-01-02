@@ -310,7 +310,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ScrollerStyle => Behaviour("Remove `-exact-scroller-style` to use the browser’s default scrollbars"),
         P::TypeSelect => Behaviour("remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         P::ContextMagnify => Behaviour("contextMagnify needs native preview gesture ownership; use authored dialog content"),
-        P::ToolbarPlacement => Attribute("data-toolbar-placement", Printer::String, Target::Any),
+        P::ToolbarPlacement => Attribute("data-toolbarplacement", Printer::String, Target::Any),
         P::BackgroundMaterial => Behaviour("backgroundMaterial needs material and backdrop compositing; use an authored background-color"),
         P::SwipeContent => SwipeRow,
         P::SwipeLeading | P::SwipeTrailing => Elsewhere("the attribute of `swipeContent` says where the actions are"),
@@ -413,8 +413,8 @@ pub(crate) use data_names::{data_name, ACTIVE_SITE_WORD};
 #[path = "paint_parts.rs"]
 mod paint_parts;
 pub(crate) use paint_parts::{
-    bar_action, fills_slider, install_rules, menu_row, part_rule, pressable_reset, range_min,
-    slider_paint, stepped_range, surface_paint, SCRIPT_ROOT,
+    bar_action, bottom_toolbars, fills_slider, install_rules, menu_row, part_rule, pressable_reset,
+    range_min, slider_paint, stepped_range, surface_paint, SCRIPT_ROOT,
 };
 
 pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool {
@@ -948,6 +948,20 @@ pub(crate) fn expression_scoped(
     census: &mut crate::census::Census,
     keep: impl FnOnce(&mut crate::census::Census, String) -> Result<String, String>,
 ) -> Result<String, String> {
+    if id == PropId::ToolbarPlacement {
+        match crate::plan::literal_string(plan, code) {
+            Some("bottom") => {}
+            Some(_) => return Ok(String::new()),
+            None => {
+                let (name, _) = row(id, tag, ns)?;
+                let value = keep(census, value.to_owned())?;
+                return Ok(script_attribute(
+                    name,
+                    &format!("(({value})==='bottom'?'bottom':null)"),
+                ));
+            }
+        }
+    }
     if id == PropId::Rel && tag == "button" {
         return crate::tab_keys::live_relation(plan, code, scope, value);
     }

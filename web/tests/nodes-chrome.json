@@ -246,10 +246,6 @@
    "reason": "a browser opens the page without growing it out of its source"
   },
   {
-   "property": "toolbarPlacement",
-   "reason": "the browser lays out the authored toolbar row where it is written"
-  },
-  {
    "property": "heightDragFor",
    "reason": "the validated target site supplies the drag attachment"
   },
@@ -816,6 +812,18 @@
   {
    "property": "navigationBarStyle",
    "reason": "Remove `-exact-navigation-bar-style` outside Android."
+  },
+  {
+   "property": "initialZoom",
+   "reason": "host admission refuses saving scroll zoom in a browser"
+  },
+  {
+   "property": "zoomCenterX",
+   "reason": "host admission refuses saving scroll zoom in a browser"
+  },
+  {
+   "property": "zoomCenterY",
+   "reason": "host admission refuses saving scroll zoom in a browser"
   }
  ],
  "View": {
@@ -1560,6 +1568,12 @@
   "generated": "<div id=\"target\"><div aria-orientation=\"a &amp; &lt; b\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-orientation':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-orientation=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "toolbarPlacement=\"bottom\"": {
+  "generated": "<div id=\"target\"><div data-toolbarplacement=\"bottom\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-toolbarplacement':\"bottom\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-toolbarplacement=\"bottom\"></div></div>",
   "same": true
  },
  "transformDragFor=\"target\"": {
@@ -3414,6 +3428,18 @@
   "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" data-exact-image-fade=\"0\"></div><script>(root=>{const shown=new WeakMap();const BLANK='url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)';const blends=CSS.supports('background-image',`-webkit-cross-fade(${BLANK},${BLANK},50%)`);const url=text=>text?`url(${JSON.stringify(text)})`:BLANK;function backdrop(image){const {objectFit,objectPosition,paddingLeft,paddingRight,paddingTop,paddingBottom}=getComputedStyle(image);const {naturalWidth:w,naturalHeight:h}=image;const wide=image.clientWidth-parseFloat(paddingLeft)-parseFloat(paddingRight);const high=image.clientHeight-parseFloat(paddingTop)-parseFloat(paddingBottom);const own=objectFit==='none'||objectFit==='scale-down'&&w<=wide&&h<=high;return picture=>({backgroundImage:`${picture},${url(image.src)},${BLANK}`,backgroundSize:`${objectFit==='fill'?'100% 100%':own&&w?`${w}px ${h}px`:objectFit==='cover'?'cover':'contain'},0 0,auto`,backgroundPosition:objectPosition,backgroundRepeat:'no-repeat',backgroundOrigin:'content-box',backgroundClip:'content-box,content-box,border-box'});}const away={objectPosition:'-99999px 0'};function hold(image,look){const held=image.animate([look,look],{duration:1,fill:'both'});held.pause();return held;}const near=new IntersectionObserver(entries=>{for(const {target,isIntersecting} of entries)if(isIntersecting){near.unobserve(target);start(target)}},{rootMargin:'50%'});function start(image){shown.get(image)?.abort();const end=new AbortController(),{signal}=end,asked=performance.now(),held=[];shown.set(image,end);signal.addEventListener('abort',()=>held.forEach(animation=>animation.cancel()));if(!image.getAttribute('src')||image.complete&&image.naturalWidth)return;const {exactImagePlaceholder:standIn,exactImageFade}=image.dataset,time=Math.max(0,+exactImageFade||0);if(standIn)held.push(hold(image,{backgroundImage:url(standIn)}));const fades=time&&!matchMedia('(prefers-reduced-motion:reduce)').matches&&(blends||!standIn);if(standIn||fades)held.push(hold(image,{...backdrop(image)(url(standIn)),...standIn&&{color:'transparent'}}));getComputedStyle(image).backgroundImage;let sign;const failed=()=>{if(!standIn)end.abort();else if(!sign)held.push(sign=hold(image,{content:url(standIn)}));};const veil=(standIn||fades)&&hold(image,away);if(veil)held.push(veil);image.addEventListener('error',failed,{signal,once:true});image.addEventListener('load',async()=>{const waited=performance.now()-asked;await image.decode().catch(()=>{});if(signal.aborted)return;if(fades&&waited>=50){veil.cancel();sign?.cancel();const look=backdrop(image),from=url(standIn),to=url(image.currentSrc);const fade=image.animate(blends?Array.from({length:101},(_,i)=>({...look(`-webkit-cross-fade(${from},${to},${i}%)`),...away,easing:'step-end'})):[{opacity:0},{opacity:getComputedStyle(image).opacity}],time);held.push(fade);await fade.finished.catch(()=>{});}end.abort();},{signal,once:true});if(image.complete)failed();}function find(records){for(const {type,target,attributeName} of records??[]){const now=shown.get(target);if(type==='attributes'&&now&&(attributeName==='src'||!now.signal.aborted||!target.naturalWidth))start(target);}for(const image of root.querySelectorAll('img[data-exact-image-placeholder],img[data-exact-image-fade]')){if(shown.has(image))continue;if(image.loading==='lazy'&&!image.complete){shown.set(image,null);near.observe(image);}else start(image);}}find();})(document.currentScript.parentElement);</script>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{'data-exact-image-fade':0,alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
   "reference": "<div id=\"target\"><img data-exact-image-fade=\"0\" alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "same": true
+ },
+ "confirmLeave=true": {
+  "generated": "<div id=\"target\"><div data-exact-leave></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-leave':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-leave></div></div>",
+  "same": true
+ },
+ "confirmLeave=false": {
+  "generated": "<div id=\"target\"><div></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><div></div></div>",
   "same": true
  }
 }

@@ -204,12 +204,12 @@ fn native_shell_props_publish_the_authored_tree() {
         .replace("column:", "column glassGroup=12:")
         .replace("row ", r#"row toolbarPlacement="bottom" "#);
     let bar = build(&placed).unwrap();
-    assert!(bar.contains(r#"data-toolbar-placement="bottom""#), "{bar}");
-    assert!(bar.contains("@layer exact-host{[role=toolbar][data-toolbar-placement=bottom]"));
+    assert!(bar.contains(r#"data-toolbarplacement="bottom""#), "{bar}");
+    assert!(bar.contains("@layer exact-host{[role=toolbar][data-toolbarplacement=bottom]"));
     assert!(
         bar.contains("border-top:1px solid") && bar.contains(">button:not([hidden]){display:flex")
     );
-    assert!(!page.contains("data-toolbar-placement"));
+    assert!(!page.contains("data-toolbarplacement"));
     let unset = placed.replace("bottom", "");
     assert_eq!(build(&unset).unwrap(), page);
 
@@ -226,10 +226,12 @@ fn native_shell_props_publish_the_authored_tree() {
     let bound = glass.replace("row ", r#"row toolbarPlacement=(saved ? "" : "bottom") "#);
     let page = build(live).unwrap();
     assert_eq!(build(&glass).unwrap(), page);
-    assert!(!page.contains("data-toolbar-placement"));
+    let unset = glass.replace("row ", r#"row toolbarPlacement="" "#);
+    assert_eq!(build(&unset).unwrap(), page);
+    assert!(!page.contains("data-toolbarplacement"));
     assert!(build(&bound)
         .unwrap()
-        .contains("[data-toolbar-placement=bottom]"));
+        .contains("[data-toolbarplacement=bottom]"));
 }
 
 #[test]
