@@ -86,6 +86,8 @@ mod natural_heights;
 mod new_heights;
 #[path = "edited_and_fresh/old_baselines.rs"]
 mod old_baselines;
+#[path = "edited_and_fresh/only_measured.rs"]
+mod only_measured;
 #[path = "edited_and_fresh/order.rs"]
 mod order;
 #[path = "edited_and_fresh/own_alignment.rs"]

@@ -1,5 +1,8 @@
-use crate::{Build, DevSession};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use crate::{build_entry::build_dev_with_census, Build, DevSession, Prepared};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine as _,
+};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -144,7 +147,7 @@ fn a_save_of_app_ts_publishes_the_same_files_as_a_whole_build() {
         let mut app = App::new(manifest, &contract, &greet("Hello"));
         let (first, reused) = app.build();
         assert!(!reused);
-        // Each edit starts from the site of the one before.
+        // Each edit starts from the first site, which no edit changes.
         for word in ["Welcome", "Good day"] {
             app.write("app.ts", &greet(word));
             let (edited, reused) = app.build();
@@ -165,12 +168,141 @@ fn a_new_integrity_has_the_alphabet_of_an_integrity() {
     };
     let (old, new) = (script("old", false), script("new", true));
     let page = |text: &str| format!("<script integrity=\"sha256-{}\">", digest(text)).into_bytes();
-    let files = Files::from([
+    let site = site([
         ("index.html".into(), page(&old)),
         ("script.js".into(), old.clone().into()),
     ]);
-    let (files, _) = super::readdressed(files, &super::Names::from([(old, new.clone())]));
+    let (files, _) = renamed(&site, &old, &new);
     assert_eq!(files["index.html"], page(&new));
+}
+
+fn site<const N: usize>(files: [(String, Vec<u8>); N]) -> Prepared {
+    Prepared {
+        files: files.into(),
+        inputs_sha256: "no digest".into(),
+        ..Prepared::default()
+    }
+}
+
+fn edit(entry: &str) -> super::Edit {
+    super::Edit {
+        key: super::Projection {
+            inputs: [0; 32],
+            requirements: [0; 32],
+            files: 1,
+        },
+        entry: entry.into(),
+        module: Files::new(),
+    }
+}
+
+/// The files of `site` after its module `entry` moved to `new`, and how many were rewritten.
+fn renamed(site: &Prepared, entry: &str, new: &str) -> (Files, usize) {
+    let links = super::Links::read(site, &edit(entry), &Default::default());
+    let mut next = super::copied(site);
+    let rewritten = links.readdress(&mut next, new, &site.inputs_sha256);
+    (next.files, rewritten)
+}
+
+#[test]
+fn an_edit_rewrites_what_names_the_module_through_other_files() {
+    // The first file by name holds the last script, which names the module through two others.
+    let made = |module: &str| {
+        let digest = |text: &str| URL_SAFE_NO_PAD.encode(Sha256::digest(text));
+        let short = |text: &str| format!("{:x}", Sha256::digest(text))[..12].to_owned();
+        let calls = format!("import '/{module}'");
+        let view = format!("import '/assets/calls.{}.js'", short(&calls));
+        let shared = format!("import '/regions/{}.js'", digest(&view));
+        let page = format!("<script src=\"/regions/{}.js\">", digest(&shared));
+        site([
+            ("index.html".into(), page.into()),
+            (format!("regions/{}.js", digest(&shared)), shared.into()),
+            (format!("regions/{}.js", digest(&view)), view.into()),
+            (format!("assets/calls.{}.js", short(&calls)), calls.into()),
+            ("other.html".into(), b"<p>Names no script".to_vec()),
+        ])
+    };
+    let first = made("assets/app.one.mjs");
+    for module in ["assets/app.two.mjs", "assets/app.a-longer-name.mjs"] {
+        let (files, rewritten) = renamed(&first, "assets/app.one.mjs", module);
+        assert_eq!(files, made(module).files);
+        assert_eq!(rewritten, 4);
+    }
+}
+
+#[test]
+fn a_document_keeps_the_names_of_chunks_in_every_directory() {
+    let site = site([("index.html".into(), b"import('chunk.mjs')".to_vec())]);
+    let paths = ["a/chunk.mjs", "b/chunk.mjs"].map(String::from);
+    let edit = super::Edit {
+        module: paths.clone().map(|path| (path, Vec::new())).into(),
+        ..edit("app.mjs")
+    };
+    assert_eq!(
+        super::Links::read(&site, &edit, &Default::default()).chunks,
+        paths.into()
+    );
+}
+
+#[test]
+fn a_scan_for_names_keeps_to_the_jobs_of_the_session() {
+    let mut app = App::new(BUNDLED, &routed(), &greet("Hello"));
+    for (jobs, word) in [(1, "Welcome"), (2, "Good day")] {
+        app.session = DevSession::default();
+        app.write("app.ts", &greet("Hello"));
+        app.build();
+        app.session.jobs = std::num::NonZeroUsize::new(jobs);
+        app.write("app.ts", &greet(word));
+        let options = Build {
+            app: app.temp.path().join("app"),
+            out: app.temp.path().join(format!("jobs-{jobs}")),
+            development: true,
+            fragment: None,
+        };
+        let mut census = crate::census::Census::default();
+        let counts = std::sync::Arc::<std::sync::Mutex<Vec<_>>>::default();
+        census.jobs.counts = Some(counts.clone());
+        let result = build_dev_with_census(&options, &mut app.session, &mut census);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert_eq!(app.session.site_scans(), 1);
+        // The digests of the files, then the names in them.
+        assert_eq!(*counts.lock().unwrap(), [("encode", jobs); 2]);
+    }
+}
+
+/// A site of 16 routes with 12 documents each. Every document names the module.
+#[test]
+fn edits_of_a_gallery_scan_its_documents_once() {
+    let mut contract = String::from("routes nav:\n  home \"/\" render=build\n");
+    let mut views = String::new();
+    for story in 0..16 {
+        let names: Vec<_> = (0..12).map(|page| format!("s{story}p{page}")).collect();
+        for name in &names {
+            contract += &format!("  {name} \"/{name}\" render=build\n");
+        }
+        let test: Vec<_> = (names.iter())
+            .map(|name| format!("page == \"{name}\""))
+            .collect();
+        views += &format!("      if {}:\n        column:\n", test.join(" || "));
+        for row in 0..4 {
+            views += &format!(
+                "          button press=bump:\n            text `Story {story} row {row} ${{n}}`\n"
+            );
+        }
+    }
+    contract += "component App:\n  state n = 0\n  derive page = top(nav).name\n  resource hello = greet(\"Ada\") as shape string else empty()\n  action bump:\n    n = n + 1\n  view:\n    main:\n      text hello\n";
+    let mut app = App::new(BUNDLED, &(contract + &views), &greet("Hello"));
+    let (first, _) = app.build();
+    let pages = first.keys().filter(|name| name.ends_with(".html")).count();
+    assert!(pages > 190, "{pages}");
+    for word in ["Welcome", "Good day", "Good night"] {
+        app.write("app.ts", &greet(word));
+        let (edited, reused) = app.build();
+        assert!(reused && edited != first, "{word}");
+    }
+    app.write("app.ts", &greet("Hello"));
+    assert!(app.build() == (first, true));
+    assert_eq!(app.session.site_scans(), 1);
 }
 
 #[test]

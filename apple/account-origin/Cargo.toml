@@ -61,6 +61,7 @@ exact-library-session = { path = "../../app-library/session", features = ["http"
 exact-auth-door = { path = "../../auth/door", features = ["compiled-streams"] }
 
 [dev-dependencies]
+exact-js-api = { path = "../../js/api" }
 exact-app = { path = "../../app-library/sdk" }
 exact-js-ts-build = { path = "../../js/ts-build" }
 exact-module-schema = { path = "../../modules/schema" }

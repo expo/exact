@@ -238,23 +238,22 @@ fn seeded_store_package_must_be_the_apps_own_library() {
     .unwrap();
     fs::write(app.join("store.rs"), "").unwrap();
     let check = || admit_plan(&plan, app, false);
+    let choose = |rust: &str| {
+        let app_json = format!(
+            r#"{{"app":{{"id":"org.example.notes","name":"Notes"}},"host":{{"macos":{{"store":true}}}},"rust":{rust}}}"#
+        );
+        fs::write(app.join("app.json"), app_json).unwrap();
+    };
     for rust in [
         r#"{"module":["journal-data"]}"#,
         r#"[{"package":"journal-data"}]"#,
-        r#"{"module":{"package":"journal-data"}},"rust":null"#,
+        "null",
     ] {
-        fs::write(
-            app.join("app.json"),
-            format!(r#"{{"host":{{"macos":{{"store":true}}}},"rust":{rust}}}"#),
-        )
-        .unwrap();
-        check().expect("only a string at /rust/module/package selects a library");
+        choose(rust);
+        let refused = check().unwrap_err();
+        assert!(refused[0].message.contains("app.json/rust"), "{refused:?}");
     }
-    fs::write(
-        app.join("app.json"),
-        r#"{"host":{"macos":{"store":true}},"rust":{"module":{"package":"journal-data"}}}"#,
-    )
-    .unwrap();
+    choose(r#"{"module":{"package":"journal-data"}}"#);
     assert!(check().unwrap_err()[0].message.contains("Cargo.toml"));
     let manifest = app.join("Cargo.toml");
     fs::write(

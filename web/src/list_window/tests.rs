@@ -399,6 +399,53 @@ fn a_margin_that_leaves_the_block_of_a_snapping_item_keeps_every_item() {
 }
 
 #[test]
+fn a_clamped_anchor_keeps_the_reachable_band_at_the_end() {
+    let runtime = release(
+        true,
+        Selection {
+            document: true,
+            padded: true,
+            estimated: true,
+            measured_document: true,
+            measured_element: true,
+            ..selection(false)
+        },
+    );
+    let check = r#"
+const window={scrollTo},document={timeline:{currentTime:1}};
+function patch(rail,rows){rail.children=rows}
+function getComputedStyle(){return {paddingTop:'9px'}}
+let requested,scrollY;
+function scrollTo({top}){requested=top}
+for(const [page,trim] of [[false,0],[true,0],[true,2],[true,6]]){
+  // The document has a ten-pixel footer. Shortening its rail also moves the port.
+  scrollY=509;
+  requested=undefined;
+  const node={isConnected:true,scrollTo};
+  const port=Object.assign(page?{}:node,{scrollTop:509,scrollHeight:589,clientHeight:80});
+  const rail={getBoundingClientRect:()=>({top:9-scrollY,width:120}),style:{
+    set height(px){port.scrollHeight=parseFloat(px)+19;scrollY=port.scrollTop=port.scrollHeight-80}
+  }};
+  const rows=Array.from({length:page?57:58},(_,key)=>({key}));
+  const next=rows.slice(0,rows.length-trim);
+  [next[50],next[next.length-1]]=[next.at(-1),next[50]];
+  const state={rail,port,rows,next,slots:new Map(),pitch:10,padded:!page,shorter:trim>0,
+    offsetAt:i=>10*i,rowAt:y=>Math.floor(y/10),keys:new Map(next.map(({key},i)=>[key,i]))};
+  if(page)state.heights=new Map();
+  windowBand(node,state);
+  const first=50-trim;
+  if(state.offset!==first*10||state.slots.get(first)?.children[0]!==next[first]||
+     state.slots.get(next.length-1)?.children[0]!==rows[50])throw Error('blank at the end');
+  if(next.length>51&&requested!==9+(next.length-1)*10)throw Error('lost native correction');
+  if(page&&state.leading[3]!==scrollY)throw Error('saved the wrong document offset');
+}
+"#;
+    crate::tests::run_js(&format!(
+        "const r={{addEventListener(){{}}}};{runtime}{check}"
+    ));
+}
+
+#[test]
 fn the_script_of_a_strip_replaces_every_vertical_word() {
     let across = Selection {
         element: true,
