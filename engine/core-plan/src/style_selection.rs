@@ -91,10 +91,22 @@ fn local_display<const OPTIONAL: bool>(
             .all(|word| Value::str(word).conforms(p, p.slot(slot).ty))
 }
 
-/// Whether a node is a text outside any other. Layout measures it whole, so block and flex are
-/// the same to it. A run is part of the line around it, which block would break.
-fn paragraph(mounts: &Mounts<'_>, node: &NodesRow) -> bool {
-    node.node_type == NodeType::Text as u8 && !crate::runs::in_text(mounts, node)
+/// Block and flex have the same inner layout for a box measured whole.
+/// A run inside a paragraph must stay on the surrounding line.
+pub(super) fn measured_whole<const SELECT: u32>(
+    mounts: &Mounts<'_, SELECT>,
+    node: &NodesRow,
+) -> bool {
+    matches!(
+        NodeType::from_wire(node.node_type),
+        Some(
+            NodeType::Text
+                | NodeType::TextInput
+                | NodeType::Control
+                | NodeType::Image
+                | NodeType::Svg
+        )
+    ) && !crate::runs::in_text(mounts, node)
 }
 
 /// For each binding that can select block, `choice` says whether it can also select none.
@@ -130,11 +142,16 @@ pub fn unsupported_blocks<const OPTIONAL: bool>(
             || crate::code::value_expr(p, &p.binding(id))
                 .and_then(|expr| crate::direct(&p.code_at(expr), exact_plan::Opcode::LoadSlot))
                 .is_some_and(|slot| crate::code::external_slot(p, exact_plan::SlotsId(slot)));
-        if alone && !foreign && paragraph(&mounts, &node) {
+        if alone && !foreign && measured_whole(&mounts, &node) {
             continue;
         }
-        let safe = alone && node.node_type == NodeType::View as u8 && local && flow_box(p, &node);
-        panels.push((NodesId(index as u32), id, safe));
+        // A button choosing block lowers to a button box. One caption needs no
+        // arrangement of children, unlike a button with a custom face.
+        let button = crate::sites::button_box(p, &node);
+        let safe = alone
+            && local
+            && (button || node.node_type == NodeType::View as u8 && flow_box(p, &node));
+        panels.push((NodesId(index as u32), id, safe, button.then_some(false)));
     }
     if panels.is_empty() {
         return;
@@ -143,10 +160,19 @@ pub fn unsupported_blocks<const OPTIONAL: bool>(
     let dynamic = crate::sites::mount_parents(p).map(|parent| (parent, None));
     for (parent, child) in direct.chain(dynamic) {
         if let Ok(at) = panels.binary_search_by_key(&parent, |&(id, ..)| id) {
-            panels[at].2 &= child.is_some_and(|n| flow_box(p, &n));
+            let (_, _, safe, caption) = &mut panels[at];
+            *safe &= child.is_some_and(|n| {
+                if let Some(seen) = caption {
+                    if *seen || n.node_type != NodeType::Text as u8 {
+                        return false;
+                    }
+                    *seen = true;
+                }
+                flow_box(p, &n)
+            });
         }
     }
-    for &(_, id, safe) in &panels {
+    for &(_, id, safe, _) in &panels {
         if !safe {
             refuse(id);
         }

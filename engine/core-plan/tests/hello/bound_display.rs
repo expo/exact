@@ -606,3 +606,34 @@ component Label(name: string):
     let missing = page(line, "text name");
     assert_eq!(missing.get("style-binding.computed"), Some(&1));
 }
+
+#[test]
+fn bound_block_on_whole_controls_matches_literal_block() {
+    for control in [
+        r#"button "Save""#,
+        r#"input aria-label="Name""#,
+        r#"textarea aria-label="Note""#,
+        "progress value=1 max=2",
+        r#"image "assets/photo.png" alt="Photo""#,
+        r#"svg width=20 height=20"#,
+    ] {
+        let source = format!("component App:\n  state hidden = false\n  view:\n    {control} display=(hidden ? \"none\" : \"block\")\n");
+        let fixed = source.replace(r#"(hidden ? "none" : "block")"#, r#""block""#);
+        let expected = admit(&compile(&fixed)).unwrap().missing;
+        let actual = admit(&compile(&source)).unwrap().missing;
+        assert_eq!(actual, expected, "{control}");
+    }
+    let custom = compile(
+        r#"component App:
+  state hidden = false
+  view:
+    button display=(hidden ? "none" : "block"):
+      text "Save"
+      text "Now"
+"#,
+    );
+    assert!(admit(&custom)
+        .unwrap()
+        .missing
+        .contains_key("style-binding.computed"));
+}
