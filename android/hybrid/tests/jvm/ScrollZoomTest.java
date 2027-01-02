@@ -399,6 +399,8 @@ final class ScrollZoomTest {
         step.wheelForTest = -60;
         check(CanvasScrollKt.scrollByWheel(wheel.canvas, step, false), "wheel pans the zoomed photo");
         wheel.shows("after the wheel", 2, 200, 360);
+        wheel.canvas.getWheelEnd$main().run();
+        String wheelSaved = wheel.saved;
         wheel.resize(600, 400);
         wheel.shows("turn after the wheel", 2, 300, 240);
 
@@ -408,6 +410,8 @@ final class ScrollZoomTest {
         check(reader.canvas.getAccessibilityNodeProvider().performAction(2,
                 AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null), "reader scrolls forward");
         reader.shows("after the reader scrolls", 2, 200, 600);
+        check("2.0,0.5,0.55".equals(wheelSaved) && "2.0,0.5,0.75".equals(reader.saved),
+                "wheel and reader centres: " + wheelSaved + " and " + reader.saved);
         reader.resize(600, 400);
         reader.shows("turn after the reader scrolls", 2, 300, 400);
 

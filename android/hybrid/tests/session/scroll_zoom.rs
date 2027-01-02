@@ -5,12 +5,15 @@ use super::*;
 const PHOTO: &str = r#"component App:
   state most = 4
   state zooms = true
+  action large:
+    most = 1000000000000000000000000000000000000000.0
   action less:
     most = 0
   action plain:
     zooms = false
   view:
     column width=300:
+      button "Large" press=large testId="large"
       button "Less" press=less testId="less"
       button "Plain" press=plain testId="plain"
       if zooms:
@@ -23,7 +26,11 @@ const PHOTO: &str = r#"component App:
 
 #[test]
 fn a_scroller_carries_the_most_that_its_child_grows() {
-    let plan = contract::compile(PHOTO).unwrap();
+    let source = PHOTO.replace(
+        "-exact-max-zoom=most",
+        "-exact-max-zoom=most -exact-initial-zoom=most",
+    );
+    let plan = contract::compile(&source).unwrap();
     let mut session = Session::boot(
         &plan.encode(),
         1,
@@ -41,10 +48,16 @@ fn a_scroller_carries_the_most_that_its_child_grows() {
         while let Some(delta) = session.take_and_acknowledge_delta() {
             scene.apply(&delta);
         }
-        let zoom = |name| Some(scene.nodes[&scene.by_test_id(name)?].max_zoom);
+        let zoom = |name| {
+            let node = &scene.nodes[&scene.by_test_id(name)?];
+            assert_eq!(node.zoom_state.map(|state| state[0]), node.max_zoom);
+            Some(node.max_zoom)
+        };
         (zoom("photo"), zoom("other"))
     };
     assert_eq!(press(None), (Some(Some(4.)), None));
+    // Both values have to fit in the floats that the host reads.
+    assert_eq!(press(Some("large")), (Some(Some(f32::MAX)), None));
     // A computed maximum has a floor of 1.
     assert_eq!(press(Some("less")), (Some(Some(1.)), None));
     assert_eq!(press(Some("plain")), (None, Some(None)));

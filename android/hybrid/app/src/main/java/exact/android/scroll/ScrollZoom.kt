@@ -489,7 +489,17 @@ private fun ExactCanvasView.panTo(node: SceneNode, x: Float, y: Float) {
     invalidate()
 }
 
+internal fun ExactCanvasView.reportPan(node: SceneNode?) {
+    node?.zoom?.takeIf { it.scale > 1f }?.let { reportZoom(it) }
+}
+
 private fun ExactCanvasView.restPan(zoom: Zoom) {
+    reportZoom(zoom)
+    reports.flush(renderRootOverride)
+    reports.end()
+}
+
+private fun ExactCanvasView.reportZoom(zoom: Zoom) {
     val node = scene.nodes[zoom.id]
     if (node != null && node.zoom === zoom && zoom.reports && zoom.width > 0f && zoom.height > 0f) {
         val x = (node.scrollX + node.width / 2f - zoom.x.start) / (zoom.width * zoom.scale)
@@ -500,8 +510,6 @@ private fun ExactCanvasView.restPan(zoom: Zoom) {
             commitGesture(node.id, ZOOM_END, value)
         }
     }
-    reports.flush(renderRootOverride)
-    reports.end()
 }
 
 /** The picture for a box of this size, or a sharper one where a zoom enlarges it and that one is ready. */

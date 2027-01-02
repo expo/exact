@@ -266,15 +266,15 @@ pub(in super::super) fn publish_optional(
     if let Some(max) =
         super::number(set, PropId::MaxZoom).filter(|_| kind == exact_scene::Kind::Scroll)
     {
+        let max = max.clamp(1., f32::MAX as f64);
         side(
             sides,
             exact_scene::ScrollZoom::new(
                 node,
-                max.max(1.).min(f32::MAX as f64) as f32,
+                max as f32,
                 super::number(set, PropId::InitialZoom)
                     .unwrap_or(1.)
-                    .max(1.)
-                    .min(max.max(1.)) as f32,
+                    .clamp(1., max) as f32,
                 super::number(set, PropId::ZoomCenterX)
                     .unwrap_or(0.5)
                     .clamp(0., 1.) as f32,

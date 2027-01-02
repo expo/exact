@@ -69,6 +69,16 @@ fn zoom_state_requires_a_zooming_scroll_and_a_host_that_restores_it() {
         }
     }
     assert!(contract::compile(&source.replace("-exact-max-zoom=4", "")).is_err());
-    assert!(contract::compile(&source.replace("center-x=x", "center-x=2")).is_err());
+    for value in [
+        "2",
+        "(scale > 1 ? 2 : 0.5)",
+        "(scale > 1 ? 0.5 : -1)",
+        r#"(scale > 1 ? 0.5 : "bad")"#,
+    ] {
+        assert!(
+            contract::compile(&source.replace("center-x=x", &format!("center-x={value}"))).is_err(),
+            "{value}"
+        );
+    }
     assert!(contract::compile(&source.replace("cx: number", "cx: string")).is_err());
 }

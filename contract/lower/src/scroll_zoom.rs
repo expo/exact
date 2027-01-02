@@ -17,10 +17,9 @@ pub(crate) fn check(
     for a in attrs {
         let valid = match a.name.as_str() {
             "zoomend" => true,
-            "-exact-initial-zoom" => takes(&a.value),
+            "-exact-initial-zoom" => takes(&a.value, scale),
             "-exact-zoom-center-x" | "-exact-zoom-center-y" => {
-                !matches!(a.value, Expr::Str(..))
-                    && numeric_literal(&a.value).is_none_or(|v| (0.0..=1.0).contains(&v))
+                takes(&a.value, |v| (0.0..=1.0).contains(&v))
             }
             _ => continue,
         };
@@ -43,7 +42,7 @@ pub(crate) fn check(
         let message = format!("`{NAME}` belongs on a `scroll`. Put a `scroll` with a height around this `{tag}` and write it there");
         return err("lower-attr-tag", message, zoom.span);
     }
-    if !takes(&zoom.value) {
+    if !takes(&zoom.value, scale) {
         let message = format!("`{NAME}` takes a number of at least 1, without quotes: `{NAME}=4` lets the content grow to 4 times its size");
         return err("lower-attr-value", message, zoom.span);
     }
@@ -65,11 +64,15 @@ pub(crate) fn check(
 }
 
 /// A computed number has its floor of 1 when the page runs.
-fn takes(value: &Expr) -> bool {
+fn scale(n: f64) -> bool {
+    n.is_finite() && n >= 1.
+}
+
+fn takes(value: &Expr, valid: fn(f64) -> bool) -> bool {
     match value {
         Expr::Str(..) => false,
-        Expr::Ternary(_, yes, no, _) => takes(yes) && takes(no),
-        _ => numeric_literal(value).is_none_or(|n| n.is_finite() && n >= 1.),
+        Expr::Ternary(_, yes, no, _) => takes(yes, valid) && takes(no, valid),
+        _ => numeric_literal(value).is_none_or(valid),
     }
 }
 
