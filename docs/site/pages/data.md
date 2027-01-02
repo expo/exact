@@ -226,7 +226,7 @@ On iOS and Android the stack of screens returns with the window even without `re
 
 ## Keep records in a collection
 
-A collection holds records of one type, each with a unique string key. Actions add, change and remove records with `write`, and the host keeps them in a store on the device. A collection stays on the device: Exact does not sync it with a server.
+An `origin` collection holds records of one type, each with a unique string key. Actions add, change and remove records with `write`, and the host keeps them in a store on the device. These writes stay on the device.
 
 In this reading list, type a title and select **Add book**. To rename a book, type its new title in the same field and select **Rename** on its row.
 
@@ -298,6 +298,24 @@ component Books:
 - The key field is a `string`. The other fields each hold a `string`, a `number`, a `bool` or a string enum such as `enum<"low", "high">`. A named enum with cases, an option, a list or a record field gets `type-collection-field`.
 - `order (addedAt desc)` sorts the records by one `string` or `number` field, `asc` or `desc`. Without `order`, the records are sorted by key.
 - An app declares at most one collection. A second one is refused with `type-collection-count`.
+
+In a standalone iOS or macOS app with one window, use `from` for a read-only copy of a public list. Give the app an `app.id` in `app.json`. This example expects a JSON array such as `[{"id":1,"title":"Tea"}]`. Replace the URL with your endpoint.
+
+```contract
+type Product = { id: number, title: string }
+source products() -> Product[]:
+  url "https://products.example/items"
+collection items: Product key id from products():
+  order (id)
+component App:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for item in items:
+        row height=48:
+          text item.title
+```
+
+The app reads saved rows and asks for a fresh list each time it opens. A valid reply replaces the whole list, including when the array is empty. If the device is offline or the reply fails validation, the saved rows stay in place. Use one key, order by that key and return all rows in one reply with fields named as declared. Leave out sign-in, kept mutations and field mappings.
 
 ### Change records
 

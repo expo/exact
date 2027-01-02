@@ -505,15 +505,26 @@ fn a_collection_declaration_in_a_string_leaves_the_plan_ordinary() {
 }
 
 #[test]
-fn a_served_collection_names_the_missing_apple_carrier() {
+fn a_served_collection_selects_the_carrier() {
     let app = App::new("served", SERVED);
-    let source = app.source();
-    refuse_publication(
-        &source,
-        &source,
-        (7, 1),
-        "Apple builds do not yet carry the served collection `items`.",
-    );
+    fs::write(
+        app.0.join("app.json"),
+        r#"{"app":{"id":"org.example.products","name":"Products"}}"#,
+    )
+    .unwrap();
+    let ((plan, _), selected) = origin::compile_for_build(
+        None,
+        &app.source(),
+        origin::Target::Standalone(&app.0, false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+
+    assert!(transport::should_link(true, false, &plan));
+    let ((_, registry), _) =
+        crate::selection::swift_origin_registry(&selected.unwrap().envelope).unwrap();
+    assert!(registry.contains("exact_origin_links_requests(links)"));
 }
 
 #[test]

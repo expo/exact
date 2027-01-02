@@ -206,7 +206,8 @@ Call `send request = requestScene(url=path("card"))` with `mutation request as s
 
 Each window has its own `nav`, state and tasks. The host and the kind of [collection](data.md#read-records) determine which windows share records.
 
-- **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings. A collection declared with `from` instead of `origin` runs in one window.
+- **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings.
+- **Mac or iPad, public list.** A [collection declared with `from`](data.md#declare-a-collection) runs in one window.
 - **Mac or iPad, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
 - **iPad, local collection.** The windows share a local collection, unless the app uses `callEvents`, which shows a collection in one window only.
 - **Android.** Activities in the same process share a local `origin` collection. Each window sees its own pending edits. The other windows see them as the store saves them, in the same order.

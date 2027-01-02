@@ -139,3 +139,23 @@ impl OriginCollection {
         }
     }
 }
+
+/// The single-window carrier can refresh one public snapshot per launch.
+pub fn check_served(opened: &CollectionPlan, shared: bool) -> std::result::Result<(), String> {
+    let declaration = opened.declaration();
+    if declaration.served.is_none() {
+        return Ok(());
+    }
+    let name = &declaration.name;
+    if shared || opened.plan().has_kept_mutations() {
+        return Err(format!("The served collection `{name}` needs one window. Remove extra windows and kept mutations or use an `origin` collection."));
+    }
+    if opened.paging().is_some()
+        || declaration.has_composite_key()
+        || declaration.is_in_served_order()
+        || declaration.has_mapped_fields()
+    {
+        return Err(format!("For the served collection `{name}`, return one list with the declared field names, use one key and order by that key. Remove field mappings and paging."));
+    }
+    CollectionLinks::FLAT.check_served(opened)
+}

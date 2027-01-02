@@ -297,6 +297,13 @@ impl CollectionLinks {
         }
     }
 
+    /// Check a source and its row converter before building a served product.
+    pub fn check_served(self, plan: &CollectionPlan) -> Result<(), String> {
+        self.check(plan)?;
+        let parts = catalog::Parts::new(plan, &plan.plan().app_id)?;
+        served::Served::new(plan, &parts, shape_id(plan)?, self).map(drop)
+    }
+
     /// Pair an admitted plan with its product links, refusing a mismatched selection.
     pub fn select(self, plan: CollectionPlan) -> Result<SelectedCollection, String> {
         self.check(&plan)?;

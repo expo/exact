@@ -1254,3 +1254,86 @@ component Home:
     assert!(intent.is_none(), "{intent:?}");
     unsafe { exact_origin_view_free(raw) };
 }
+
+#[cfg(all(feature = "requests", not(feature = "windows")))]
+#[test]
+fn served_rows_survive_restart_refusal_and_cancellation() {
+    use super::requests::{exact_carrier_deliver, exact_carrier_poll};
+    use exact_apple_session::CarrierRequest;
+    use exact_engine_api::{Reply, Work};
+    use exact_loader::Exchange;
+    type Request = CarrierRequest<Work<Exchange>>;
+    extern "C" fn start(context: *mut c_void, request: *mut c_void, _: u32) {
+        unsafe { (*context.cast::<Vec<Box<Request>>>()).push(Box::from_raw(request.cast())) }
+    }
+    extern "C" fn abort(_: *mut c_void, _: u64) {}
+    let app = clock_fixture(
+        r#"type Product = { id: number, title: string }
+source products() -> Product[]:
+  url "https://products.example/items"
+collection items: Product key id from products():
+  order (id)
+component App:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for item in items:
+        row height=48:
+          text item.title
+"#,
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let good = r#"[{"id":1,"title":"Tea"}]"#;
+    for (id, body) in [good, "{}", "", "[]"].into_iter().enumerate() {
+        let (raw, wakes) = mount_in(&app, directory.path(), id as u64 + 1);
+        unsafe {
+            assert!(exact_origin_view_open(raw, b"/".as_ptr(), 1));
+            let wait = || {
+                wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+                (*raw.cast::<Presentation>()).pump();
+            };
+            while (*raw.cast::<Presentation>())
+                .started
+                .engine
+                .0
+                .collection_opening()
+            {
+                wait();
+            }
+            if id != 0 {
+                let Some(Value::List(rows)) = slot(raw, "items") else {
+                    panic!("missing saved list")
+                };
+                assert!(
+                    matches!(&rows[..], [Value::Record(fields)] if fields[1].as_str() == Some("Tea"))
+                );
+            }
+            let mut sent = Vec::<Box<Request>>::new();
+            for _ in 0..2 {
+                exact_carrier_poll(raw, ptr::from_mut(&mut sent).cast(), start, abort);
+            }
+            assert_eq!(sent.len(), 1);
+            let request = sent.pop().unwrap();
+            assert_eq!(request.1.url, "https://products.example/items");
+            if !body.is_empty() {
+                let reply = Reply::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: body.as_bytes().to_vec(),
+                };
+                let mut len = 0;
+                exact_carrier_deliver(
+                    raw,
+                    ptr::from_ref(&*request).cast(),
+                    Box::into_raw(Box::new(reply)).cast(),
+                    &mut len,
+                );
+                let expected = usize::from(body != "[]");
+                while !matches!(slot(raw,"items"), Some(Value::List(rows)) if rows.len() == expected)
+                {
+                    wait();
+                }
+            }
+            exact_origin_view_free(raw);
+        }
+    }
+}

@@ -1460,7 +1460,7 @@ fn a_local_macos_collection_shares_its_writer_only_for_unnamed_windows() {
 }
 
 #[test]
-fn a_source_served_macos_collection_names_what_to_use_instead() {
+fn a_source_served_macos_collection_opens() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.contract");
     fs::write(
@@ -1468,13 +1468,13 @@ fn a_source_served_macos_collection_names_what_to_use_instead() {
         r#"{"app":{"id":"org.example.products","name":"Products"}}"#,
     )
     .unwrap();
-    fs::write(
-        &path,
-        r#"type Product = { id: number }
+    let source = r#"type Product = { id: number }
 source products() -> Product[]:
   url "https://products.example/items"
 collection items: Product key id from products():
   order (id)
+routes nav:
+  library "/"
 component Products:
   view:
     column:
@@ -1482,15 +1482,18 @@ component Products:
         for item in items:
           row height=48:
             text item.id
-"#,
-    )
-    .unwrap();
+"#;
+    fs::write(&path, source).unwrap();
     let compiled = contract::compile_path_collection_mapped(&path).unwrap();
-    let error = crate::admit::admit_collection(&compiled).unwrap_err();
-    assert!(
-        error.contains("items") && error.contains("`resource`") && error.contains("`origin:`"),
-        "{error}"
+    crate::admit::admit_collection(&compiled).unwrap();
+    let windows = source.replace(
+        "    column:",
+        "    column:\n      link \"New\" href=\"/\" target=\"_blank\"",
     );
+    fs::write(&path, windows).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+    let why = crate::admit::admit_collection(&compiled).unwrap_err();
+    assert!(why.contains("items") && why.contains("one window"), "{why}");
 }
 
 #[path = "../tests/account/controls.rs"]

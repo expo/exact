@@ -78,17 +78,12 @@ impl Cell {
 
     /// What `exact check` says to change, or nothing for an app that it takes.
     fn refusal(self) -> Option<&'static str> {
-        let plain = !self.kept && self.pictures == Pictures::Without;
-        let mac = self.host == "macos";
         match (self.signed_in, self.collection) {
             (false, Without) | (true, Account) => None,
             (false, Account) => Some("exactAccount()"),
-            (false, Served) if mac => Some("whose rows a source serves"),
-            (false, Served) => Some("served collection"),
+            (false, Served) if self.kept => Some("served collection"),
             (false, _) if self.pictures == Pictures::Cached => Some("pictureCache"),
             (false, _) => None,
-            (true, Served) if mac && plain => Some("whose rows a source serves"),
-            (true, Served) if plain => Some("served collection"),
             (true, _) => Some("partition account keep-sealed"),
         }
     }
@@ -104,7 +99,7 @@ impl Cell {
             Without => "",
             Local => "collection notes: Note key id origin:\n  order (id)\n",
             Account => "collection notes: Note key id origin:\n  order (id)\n  partition account keep-sealed\n",
-            Served => "source served() -> Note[]:\n  url \"https://notes.example/notes\"\ncollection notes: Note key id from served():\n  order (id)\n  title from \"/title\"\n",
+            Served => "source served() -> Note[]:\n  url \"https://notes.example/notes\"\ncollection notes: Note key id from served():\n  order (id)\n",
         };
         let mut types = String::from("type Note = { id: string, title: string }\n");
         let mut root = String::from("component App:\n");
