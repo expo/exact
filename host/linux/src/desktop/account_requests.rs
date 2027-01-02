@@ -42,6 +42,12 @@ impl Lanes {
         }
     }
 
+    /// The writes that have left, which end although their window has closed.
+    #[cfg(feature = "collection-windows")]
+    pub(super) fn into_writes(self) -> Vec<std::thread::JoinHandle<()>> {
+        self.writes
+    }
+
     /// Let each write that has left end before the app does.
     pub(super) fn finish(self) {
         #[cfg(test)]
@@ -136,7 +142,7 @@ pub(super) fn may_sign(work: &DoorWork, issuer: &str) -> Option<&'static str> {
         .then_some("auth.secret goes only to the declared issuer")
 }
 
-impl<B: LeasedBackend + 'static> Session<'_, B> {
+impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Session<'a, B, S> {
     /// Hand over what has room. True means the door has more to hand out.
     pub(super) fn send_waiting(&mut self) -> bool {
         let mut again = false;

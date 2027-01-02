@@ -106,13 +106,14 @@ pub fn run_app_code<const HTTP: bool>(commands: bool) -> Result<(), String> {
     )
 }
 
+/// Makes what the program links, for each window again.
+#[cfg(feature = "providers")]
+pub(in crate::desktop) type Link<'a> = &'a dyn Fn() -> Result<start::Linked<'a>, String>;
+
 /// The program that an app with the clipboard or the login item builds for itself. `identity` is
 /// the digest of its package.
 #[cfg(feature = "providers")]
-pub(in crate::desktop) fn run_linked(
-    identity: [u8; 32],
-    linked: start::Linked,
-) -> Result<(), String> {
+pub(in crate::desktop) fn run_linked(identity: [u8; 32], linked: Link<'_>) -> Result<(), String> {
     run_with::<false>(api::Provider::Providers, true, Some((identity, linked)))
 }
 
@@ -132,7 +133,7 @@ pub(super) fn arguments(
 fn run_with<const MOTION: bool>(
     provider: api::Provider,
     commands: bool,
-    #[cfg(feature = "providers")] linked: Option<([u8; 32], start::Linked)>,
+    #[cfg(feature = "providers")] linked: Option<([u8; 32], Link<'_>)>,
 ) -> Result<(), String> {
     let (entry, arg) = arguments(std::env::args_os().skip(1).collect())?;
     let arg = arg.as_deref();
@@ -154,7 +155,8 @@ fn run_with<const MOTION: bool>(
     entry.check(&plan)?;
     #[cfg(feature = "providers")]
     let connected = linked
-        .map(|(_, linked)| start::connect(&app, &plan, linked))
+        .as_ref()
+        .map(|(_, linked)| start::connect(&app, &plan, linked()?))
         .transpose()?;
     #[cfg(feature = "app-code")]
     let app_code = if let Some(code) = &app.app_code {
@@ -210,31 +212,42 @@ fn run_with<const MOTION: bool>(
     let Some(api::Payload::Account(record)) = app.payload.take() else {
         unreachable!()
     };
-    #[cfg(feature = "script")]
-    let script = record.module.map(|module| (plan, module));
-    #[cfg(feature = "providers")]
-    let services = connected.map(|connected| {
-        options.editors = connected.editors;
-        connected.calls
-    });
-    let (id, name) = (app.id.clone(), app.name.clone());
-    let folder = namespace.clone();
-    let answers = Answers {
-        images: app.images.clone(),
-        catalogue: vector::decode(&app)?,
-        shows: false,
-        pictures: pictures.then(|| -> super::pictures::Open {
-            Box::new(move || super::account_reads(&app, &folder, super::cache_root))
-        }),
+    let package_api::Account {
+        auth,
+        envelope,
         #[cfg(feature = "script")]
-        script,
+        module,
+        ..
+    } = *record;
+    #[cfg(feature = "script")]
+    let script = module.map(|module| (plan.clone(), module));
+    let catalogue = vector::decode(&app)?;
+    let reads = Arc::new(Mutex::new(None::<crate::reads::Reads>));
+    let app = &app;
+    // The windows share the folder of the kept pictures.
+    let fetch = |namespace: &str| -> super::pictures::Open {
+        let (app, folder, reads) = (app.clone(), namespace.to_owned(), reads.clone());
+        Box::new(move || {
+            let mut reads = reads.lock().unwrap();
+            if reads.is_none() {
+                *reads = Some(super::account_reads(&app, &folder, super::cache_root)?);
+            }
+            Ok(reads.as_ref().expect("the pictures are open").window())
+        })
+    };
+    let answers = |#[cfg(feature = "providers")] services| Answers {
+        images: app.images.clone(),
+        catalogue: catalogue.clone(),
+        shows: false,
+        pictures: pictures.then(|| fetch(&namespace)),
+        #[cfg(feature = "script")]
+        script: script.clone(),
         #[cfg(feature = "app-code")]
-        app_code,
+        app_code: app_code.clone(),
         #[cfg(feature = "providers")]
         services,
     };
-    let package_api::Account { auth, envelope, .. } = *record;
-    browser::launch(&id, auth.clone(), callback, read, move |browser| {
+    browser::launch(&app.id, auth.clone(), callback, read, |browser| {
         let root = data_root()?.join("accounts");
         let config = DoorConfig {
             second_client: None,
@@ -246,6 +259,7 @@ fn run_with<const MOTION: bool>(
             url: entry.url().into(),
             silent: Duration::from_secs(10),
         };
+        let namespace = namespace.clone();
         let open = move || {
             let store = match transport {
                 package_api::Transport::Https => LinuxStore::open_service(&root, &namespace),
@@ -267,6 +281,42 @@ fn run_with<const MOTION: bool>(
                 other => other.to_string(),
             })
         };
+        #[cfg(feature = "providers")]
+        let first = Cell::new(connected);
+        #[cfg(feature = "collection-windows")]
+        if api::opens_windows(&plan) {
+            return several::present::<MOTION>(
+                app,
+                &plan,
+                entry,
+                config,
+                open,
+                browser,
+                dev,
+                |_options| {
+                    #[cfg(feature = "providers")]
+                    let connected = match (first.take(), &linked) {
+                        (None, Some((_, linked))) => Some(start::connect(app, &plan, linked()?)?),
+                        (connected, _) => connected,
+                    };
+                    Ok(answers(
+                        #[cfg(feature = "providers")]
+                        connected.map(|connected| {
+                            _options.editors = connected.editors;
+                            connected.calls
+                        }),
+                    ))
+                },
+            );
+        }
+        let answers = answers(
+            #[cfg(feature = "providers")]
+            first.take().map(|connected| {
+                options.editors = connected.editors;
+                connected.calls
+            }),
+        );
+        let name = app.name.clone();
         present::<MOTION>(config, open, browser, name, options, answers, turns)
     })
 }

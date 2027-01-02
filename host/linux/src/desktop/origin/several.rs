@@ -1,5 +1,6 @@
 //! An app that opens several windows over its collection (LLP 1172.009.001 §2.8). One thread has
 //! the store. The worker of each window has its own engine and sends its edits to that thread.
+use super::ending::closed;
 use super::startup::{Attempt, Notify, Startup};
 use super::*;
 use crate::desktop::windows::{self, grouped, Group};
@@ -34,7 +35,7 @@ pub(in crate::desktop) fn run<const MOTION: bool>(
 ) -> Result<(), String> {
     let path = directory.join("Origin");
     let windows = ExactApp::new(plan.clone());
-    let group = Group::over(windows.clone());
+    let group = Group::over(windows.clone(), plan);
     let shared = Arc::new(Shared {
         app: Arc::new(app.clone()),
         windows,
@@ -291,6 +292,31 @@ impl Opener {
             epoch: started.engine.epoch(),
         }));
         Some(threads::serve(started, heard, LIMIT))
+    }
+}
+
+impl Display {
+    /// A sign-out retires what the window shows, also a frame that GTK never paints.
+    pub(super) fn revoke(&mut self, engine: &mut Collecting) -> Result<(), String> {
+        self.presented = None;
+        self.held = false;
+        self.editor = None;
+        self.typed.clear();
+        self.scroll.clear();
+        self.aim.clear();
+        self.menus.dismiss(0);
+        let Some(revision) = self.revision.take() else {
+            return Ok(());
+        };
+        let retired = Acknowledgement {
+            session: self.scene.header.session,
+            generation: self.scene.header.generation,
+            revision,
+        };
+        match engine.refuse(retired) {
+            Verdict::Accepted => Ok(()),
+            _ => Err("Unable to retire the guarded window revision".into()),
+        }
     }
 }
 

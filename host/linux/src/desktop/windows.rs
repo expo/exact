@@ -25,6 +25,9 @@ enum Event {
 pub(super) struct Group {
     app: Arc<crate::host::ExactApp>,
     lane: Option<Mutex<()>>,
+    /// For windows that share an account, the logins that they have left.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    logins: Option<Arc<AtomicU64>>,
 }
 
 impl Group {
@@ -38,16 +41,49 @@ impl Group {
         Arc::new(Self {
             app: crate::host::ExactApp::new(plan.clone()),
             lane: (!plan.route_guards.is_empty()).then(Mutex::default),
+            #[cfg(all(feature = "account", feature = "collection-windows"))]
+            logins: None,
         })
     }
 
     /// The windows over a collection, which are registered in `app`.
     #[cfg(feature = "collection-windows")]
-    pub fn over(app: Arc<crate::host::ExactApp>) -> Arc<Self> {
-        Arc::new(Self { app, lane: None })
+    pub fn over(app: Arc<crate::host::ExactApp>, plan: &Plan) -> Arc<Self> {
+        Arc::new(Self {
+            app,
+            lane: (!plan.route_guards.is_empty()).then(Mutex::default),
+            #[cfg(feature = "account")]
+            logins: None,
+        })
+    }
+
+    /// The windows over an account. A request to open a page belongs to the login that made it,
+    /// which `logins` counts.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    pub fn of_account(app: Arc<crate::host::ExactApp>, logins: Arc<AtomicU64>) -> Arc<Self> {
+        Arc::new(Self {
+            app,
+            lane: None,
+            logins: Some(logins),
+        })
+    }
+
+    /// What a request to open a page is counted under. A sign-out ends the requests before it.
+    fn requests(&self) -> u64 {
+        #[cfg(all(feature = "account", feature = "collection-windows"))]
+        if let Some(logins) = &self.logins {
+            return logins.load(Ordering::Acquire);
+        }
+        self.app.auth_epoch()
     }
 
     fn ticket(self: &Arc<Self>, id: u64, epoch: u64, updates: UnboundedSender<Event>) -> Ticket {
+        // A window over an account stays open when its login ends.
+        #[cfg(all(feature = "account", feature = "collection-windows"))]
+        let epoch = match self.logins {
+            Some(_) => self.app.auth_epoch(),
+            None => epoch,
+        };
         Ticket(Some(Arc::new(WindowEpoch {
             id,
             epoch: AtomicU64::new(epoch),
@@ -88,6 +124,17 @@ impl Ticket {
                 .0
                 .as_ref()
                 .is_none_or(|w| w.group.app.auth_epoch() == epoch)
+    }
+
+    /// Whether this window still takes a request to open a page that was made at `epoch`.
+    pub fn admits(&self, epoch: u64) -> bool {
+        #[cfg(all(feature = "account", feature = "collection-windows"))]
+        if let Some(WindowEpoch { group, .. }) = self.0.as_deref() {
+            if group.logins.is_some() {
+                return group.requests() == epoch;
+            }
+        }
+        self.accepts(epoch)
     }
 
     pub fn retired(&self) -> bool {
@@ -232,6 +279,41 @@ impl Port {
         !self.leaves
     }
 
+    /// As [`Self::report`], for a window that shows an account. Its engine belongs to the login
+    /// that the windows show now.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    pub fn report_login(&mut self, url: &str, mut intents: Vec<WindowIntent>) {
+        let login = self.login();
+        for intent in &mut intents {
+            let (WindowIntent::Open { issued_epoch, .. }
+            | WindowIntent::Close { issued_epoch, .. }) = intent;
+            *issued_epoch = login;
+        }
+        let moved = std::mem::replace(&mut self.reported, login) != login;
+        self.tell(login, moved, url, intents);
+    }
+
+    /// The login that the windows show now.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    fn login(&self) -> u64 {
+        self.ticket.0.as_ref().map_or(0, |w| w.group.requests())
+    }
+
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Where the window opens. The page that an earlier login asked for is not shown to the next.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    pub fn opens_at(&self) -> &str {
+        if self.reported == self.login() {
+            &self.url
+        } else {
+            "/"
+        }
+    }
+
     pub fn report(&mut self, url: String, mut intents: Vec<WindowIntent>) {
         let epoch = self.ticket.epoch();
         let reset = self.reported != epoch;
@@ -239,13 +321,17 @@ impl Port {
             self.reported = epoch;
             intents.clear();
         }
+        self.tell(epoch, reset, &url, intents);
+    }
+
+    /// Tell the GTK thread of the page that the window shows, and of what it asks for.
+    fn tell(&mut self, epoch: u64, reset: bool, url: &str, intents: Vec<WindowIntent>) {
         let closes = |intent: &WindowIntent| matches!(intent, WindowIntent::Close { .. });
         self.leaves |= intents.iter().any(closes);
         if reset || self.url != url || !intents.is_empty() {
-            self.url.clone_from(&url);
-            let _ = self
-                .updates
-                .unbounded_send(Event::Update(self.id, epoch, url, intents));
+            url.clone_into(&mut self.url);
+            let update = Event::Update(self.id, epoch, self.url.clone(), intents);
+            let _ = self.updates.unbounded_send(update);
         }
     }
 }
@@ -347,7 +433,7 @@ fn request(
         if let Some((_, entry)) = live.iter().find(|(id, e)| {
             !(leaves && **id == source)
                 && !e.closing.load(Ordering::Acquire)
-                && e.ticket.accepts(issued_epoch)
+                && e.ticket.admits(issued_epoch)
                 && owns(&e.url, &target)
         }) {
             *entry.asked.lock().unwrap() = Some((issued_epoch, url.clone()));
@@ -493,7 +579,7 @@ where
     let files = Arc::new(forms::files::Budget::default());
     #[cfg(feature = "reader")]
     let pages = reader::App::shared(app);
-    let current = |epoch| group.as_ref().is_none_or(|g| g.app.auth_epoch() == epoch);
+    let current = |epoch| group.as_ref().is_none_or(|g| g.requests() == epoch);
     let owns = |url: &str, target: &str| {
         (routes.as_ref()).is_some_and(|routes| crate::host::siblings::owns(routes, url, target))
     };
@@ -528,6 +614,7 @@ where
                     Port {
                         files: files.clone(),
                         asks: api::before_unload(plan),
+                        reported: epoch,
                         ..Port::new(app, (id, url), ticket, updates.clone())
                     },
                 );
@@ -607,7 +694,7 @@ where
                     let Some(source) = live.get_mut(&id) else {
                         continue;
                     };
-                    if !source.ticket.accepts(epoch) {
+                    if !source.ticket.admits(epoch) {
                         continue;
                     }
                     source.url = url;

@@ -15,6 +15,17 @@ pub(super) struct Browser {
     pub(super) window: Rc<glib::WeakRef<Window>>,
 }
 
+impl Browser {
+    /// What asks the person to sign in, with dialogs that `notices` opens.
+    pub(super) fn authorize(&self, name: &str, notices: UnboundedSender<Notice>) -> Authorize {
+        let (route, title) = (self.route.clone(), name.to_owned());
+        Arc::new(move |step, cancel| match step {
+            SignInStep::Authorize { url } => route.authorize(url, &notices).map(Proof::Callback),
+            _ => route.ask(&title, &notices, cancel),
+        })
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Route {
     id: String,
@@ -41,8 +52,11 @@ pub(super) enum Notice {
     Problem(String),
 }
 
+/// Open the dialogs of a sign-in over `window`. `front` is the window that comes forward with the
+/// answer of the browser.
 pub(super) fn listen(
     window: Rc<glib::WeakRef<Window>>,
+    front: Rc<glib::WeakRef<Window>>,
     mut notices: futures_channel::mpsc::UnboundedReceiver<Notice>,
 ) -> glib::JoinHandle<()> {
     glib::MainContext::default().spawn_local(async move {
@@ -50,6 +64,7 @@ pub(super) fn listen(
             let Some(window) = window.upgrade() else {
                 break;
             };
+            front.set(Some(&window));
             match notice {
                 Notice::Problem(reason) => gtk4::AlertDialog::builder()
                     .message("Sign-in unavailable")
@@ -190,7 +205,7 @@ pub(super) fn launch(
     auth: api::account::AuthConfig,
     callback: Option<&str>,
     read: product::Read,
-    start: impl FnOnce(Browser) -> Result<(), String> + 'static,
+    start: impl FnOnce(Browser) -> Result<(), String>,
 ) -> Result<(), String> {
     let bus_id = format!("org.exact3.Login.{id}");
     if !Application::id_is_valid(&bus_id) {
@@ -221,30 +236,28 @@ pub(super) fn launch(
             }
         }
     });
-    let result = Rc::new(RefCell::new(Ok(())));
-    let answer = result.clone();
-    let on_start = RefCell::new(Some(start));
-    app.connect_activate(move |application| {
-        let start = on_start.borrow_mut().take();
-        if let Some(start) = start {
-            *answer.borrow_mut() = if application.dbus_connection().is_some() {
-                start(browser.clone())
-            } else {
-                Err("A desktop session bus is required".into())
-            };
-        } else if let Some(window) = browser.window.upgrade() {
+    let front = browser.window.clone();
+    app.connect_activate(move |_| {
+        if let Some(window) = front.upgrade() {
             window.present();
         }
     });
     app.register(gio::Cancellable::NONE)
         .map_err(|_| "Cannot register the desktop sign-in receiver")?;
-    if callback.is_none() && app.is_remote() {
-        return Err(format!(
-            "Close the running copy of {id} before starting another build."
-        ));
+    if callback.is_none() {
+        if app.is_remote() {
+            return Err(format!(
+                "Close the running copy of {id} before starting another build."
+            ));
+        }
+        if app.dbus_connection().is_none() {
+            return Err("A desktop session bus is required".into());
+        }
+        // The registered application hears the bus from the main loop that the windows run.
+        return start(browser);
     }
     if app.run_with_args(&argv) != glib::ExitCode::SUCCESS {
         return Err("Cannot start the desktop application".into());
     }
-    result.replace(Ok(()))
+    Ok(())
 }

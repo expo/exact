@@ -18,7 +18,7 @@ use exact_engine_api::{
     Acknowledgement, Engine, Event, FieldAction, ScrollMotion, ShownIdentity, ShownInputs, Verdict,
 };
 use exact_engine_origin::{Collecting, CollectionCapability, CollectionLinks, Origin};
-use exact_origin_start::{CloseProgress, Collection, ProductLinks, Progress, Started};
+use exact_origin_start::{Collection, ProductLinks, Progress, Started};
 use exact_origin_state::{
     time::{launching_with, WallPoll},
     Draws,
@@ -30,6 +30,7 @@ use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+mod ending;
 #[cfg(feature = "commands")]
 pub(super) mod links;
 mod local;
@@ -38,6 +39,9 @@ mod popovers;
 #[cfg(feature = "collection-windows")]
 pub(super) mod several;
 pub(super) mod startup;
+#[cfg(all(feature = "account", feature = "collection-windows"))]
+pub(super) use ending::closed;
+pub(super) use ending::{drain, LIMIT};
 pub(super) use local::open_collecting;
 use local::Local;
 
@@ -190,8 +194,6 @@ fn admitted((app, plan): Opened, provider: api::Provider) -> Result<Opened, Stri
     Ok((app, plan))
 }
 
-const LIMIT: Duration = Duration::from_secs(10);
-
 pub(super) fn draw() -> [u8; 16] {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).expect("system randomness for a new collection key");
@@ -276,6 +278,11 @@ fn serve<const MOTION: bool, D: Store>(
         script::CollectionCalls<exact_engine_origin::Capability>,
     >,
 ) -> Result<(), String> {
+    // A sign-out in another window can retire this one before its page opens.
+    #[cfg(feature = "collection-windows")]
+    let ticket = windows::Ticket::for_port(channels.port.as_ref());
+    #[cfg(feature = "collection-windows")]
+    let turn = ticket.enter()?;
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
     let timed = startup::Startup::new(&channels, size).open(&mut session.engine.0, &wall)?;
@@ -289,6 +296,13 @@ fn serve<const MOTION: bool, D: Store>(
         view: Display::showing(!catalogue.is_empty() || !images.empty()),
     };
     host.settle()?;
+    #[cfg(feature = "collection-windows")]
+    {
+        if turn.is_none() {
+            return host.finish(&channels.events, &ticket);
+        }
+        drop(turn);
+    }
     // A sibling can send this window to another page before it shows one.
     #[cfg(feature = "collection-windows")]
     let mut asked = None;
@@ -308,10 +322,15 @@ fn serve<const MOTION: bool, D: Store>(
             asked = Some(action);
             continue;
         }
+        #[cfg(feature = "collection-windows")]
+        let Some(_turn) = ticket.enter()?
+        else {
+            return host.finish(&channels.events, &ticket);
+        };
         host.input(action)?;
     }
     #[cfg(feature = "collection-windows")]
-    if let Some(action) = asked {
+    if let (Some(action), Some(_turn)) = (asked, ticket.enter()?) {
         host.input(action)?;
     }
     host.follow_hours(channels.seen.system.hours)?;
@@ -411,6 +430,12 @@ struct Device<D> {
 impl<D: Store> Backend for Device<D> {
     fn surface(&self) -> Surface<'_> {
         self.view.surface(&self.session.engine.0, self.size)
+    }
+
+    #[cfg(feature = "collection-windows")]
+    fn revoke(&mut self) -> Result<(), String> {
+        self.view.revoke(&mut self.session.engine.0)?;
+        self.settle()
     }
 
     #[cfg(feature = "collection-windows")]
@@ -640,43 +665,6 @@ fn turn(session: &mut Started<Local, impl Store>) {
     session.post_released();
 }
 
-pub(super) fn drain<
-    E: Collection,
-    D: exact_origin_start::Door<E::Capability> + exact_origin_start::AsyncClose,
->(
-    mut closing: exact_origin_start::Closing<E, D>,
-    events: &Receiver<Action>,
-) -> Result<(), String> {
-    let deadline = Instant::now() + LIMIT;
-    loop {
-        closing = match closing.pump() {
-            CloseProgress::Closing(next) => next,
-            CloseProgress::Closed(outcome) => {
-                return closed(
-                    outcome.unsaved,
-                    outcome.unconfirmed,
-                    outcome.store_close.is_some(),
-                );
-            }
-        };
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() || events.recv_timeout(remaining).is_err() {
-            return Err("Closing timed out. Reopen the app and check your changes.".into());
-        }
-    }
-}
-
-/// What the user reads of a collection that closed.
-fn closed(unsaved: usize, unconfirmed: usize, failed: bool) -> Result<(), String> {
-    if unsaved > 0 || unconfirmed > 0 {
-        Err(format!("Some edits may be missing ({unsaved} unsaved, {unconfirmed} unconfirmed). Reopen the app and check your changes."))
-    } else if failed {
-        Err("Could not close the collection. Reopen the app to recover it.".into())
-    } else {
-        Ok(())
-    }
-}
-
 /// Whether the shown input for `node` was accepted in a turn since `from`.
 #[cfg(feature = "context-menus")]
 fn accepted(engine: &Collecting, node: u32, from: u64) -> bool {
@@ -771,6 +759,7 @@ impl Display {
             }
         }
     }
+
     /// Read the status items of the applied revision.
     #[cfg(feature = "tray")]
     fn place(&mut self, engine: &exact_core_engine::CoreEngine) {

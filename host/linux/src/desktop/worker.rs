@@ -4,9 +4,12 @@ use crate::{paint, Host, Rect};
 use backend::{Backend, Surface};
 use exact_engine_api::Engine;
 use exact_scene::{flag, state, Authored, Role, Text};
+use futures_util::FutureExt;
+use std::future::Future;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+mod control;
 mod frame;
 mod input;
 pub(super) mod intersect;
@@ -14,6 +17,7 @@ pub(super) mod lines;
 mod project;
 pub(super) mod sizes;
 pub(super) use crate::host::motion_ends::Ended;
+pub(super) use control::{Background, Control, Inner, Modal};
 #[cfg(feature = "app-code")]
 pub(super) use frame::schedule_stream_frame;
 pub(super) use frame::Frame;
@@ -23,140 +27,6 @@ pub(super) use input::{watch_parent, Action, Around, Interactions, Jump, Port, R
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};
-
-#[cfg(feature = "providers")]
-impl Control {
-    pub fn child_data(&self) -> Result<(&str, &str), String> {
-        self.child
-            .as_deref()
-            .and_then(|data| data.split_once('\0'))
-            .ok_or_else(|| "invalid Linux view payload".into())
-    }
-}
-
-pub(super) struct Control {
-    pub palette: paint::Palette,
-    pub around: Option<Box<Around>>,
-    #[cfg(feature = "providers")]
-    child: Option<String>,
-    #[cfg(feature = "commands")]
-    pub picker: Option<std::sync::Arc<exact_core_engine::forms::Picker>>,
-    #[cfg(feature = "commands")]
-    pub files: Option<exact_core_engine::forms::FileInput>,
-    #[cfg(feature = "commands")]
-    pub form: Option<Box<forms::Form>>,
-    #[cfg(feature = "commands")]
-    pub choices: Option<std::sync::Arc<exact_core_engine::forms::Choices>>,
-    #[cfg(feature = "transfers")]
-    pub transfer: Option<Box<drag::Site>>,
-    #[cfg(feature = "reader")]
-    pub document: Option<Box<reader::Packet>>,
-    #[cfg(feature = "surfaces")]
-    pub drawn: Option<Box<surface::Packet>>,
-    #[cfg(feature = "videos")]
-    pub video: Option<Box<video::Packet>>,
-    #[cfg(feature = "showcase")]
-    pub region: Option<Box<regions::Packet>>,
-    pub port: Option<Port>,
-    pub sticky: Option<scroll::Sticky>,
-    /// It stays in place while the window's own content scrolls.
-    pub pinned: bool,
-    pub material: Option<u32>,
-    pub background: Option<exact_scene::Paint>,
-    pub row: Option<lines::Row>,
-    /// For a presenter that composes every box, and for GTK text areas.
-    pub inner: Option<Box<Inner>>,
-    /// The width its text was measured with, before it moved to whole pixels.
-    #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
-    pub span: f32,
-    pub target: Target,
-    pub kind: Kind,
-    pub rect: Rect,
-    pub enabled: bool,
-    pub title: String,
-    pub runs: Vec<text::Run>,
-    /// The lines of a text, as layout placed them.
-    #[cfg(feature = "uniform")]
-    pub words: String,
-    pub name: String,
-    /// The text of the elements in `aria-describedby`.
-    pub description: String,
-    pub meta: exact_core_engine::TerminalNodeMeta,
-    pub motion: Option<Box<motion::Motion>>,
-    pub hover: Option<Box<native::hover::Hover>>,
-    /// What moves inside can leave this box without being cut off.
-    pub spills: bool,
-    /// Its opacity is below 1 or can change, so its widget draws it and its contents as one.
-    pub fades: bool,
-    pub menu: Option<Box<layers::Command>>,
-    #[cfg(all(feature = "commands", feature = "origin"))]
-    pub link: Option<std::sync::Arc<origin::links::Link>>,
-    pub handle: Option<Box<height::Handle>>,
-    pub role: Role,
-    /// The role that the author wrote. A link keeps it for the keys of the grid around it.
-    pub written: Role,
-    /// The keys that Exact supplies in a toolbar or a grid. A listbox or a tree has `items` too.
-    pub keys: Option<exact_core_engine::recovery::GroupKeys>,
-    pub items: Option<std::sync::Arc<crate::focus_group::Choices>>,
-    pub state: u32,
-    pub value: u32,
-    pub symbol: Option<&'static str>,
-    /// The line runs right to left, so a theme icon that points along it is mirrored.
-    pub rtl: bool,
-    pub graphic: Option<vector::Graphic>,
-    pub photo: Option<raster::Photo>,
-    pub multiline: bool,
-    pub hidden: bool,
-    /// A button with `aria-actions`.
-    pub acts: bool,
-    /// A link whose page the person can open in another window.
-    pub apart: bool,
-    pub parent: Option<Target>,
-    pub group: bool,
-    pub passive: bool,
-    /// A text in a button that the app leaves to the pointer. A press on it is the button's.
-    pub in_button: bool,
-    pub modal: bool,
-    #[cfg(feature = "custom-sidebar")]
-    pub sidebar: bool,
-    pub font: Option<f32>,
-    pub ink: Option<u32>,
-    pub language: exact_schema::Language,
-    pub style: Option<exact_scene::TextStyle>,
-}
-
-/// Where a box shows its content, as whole-pixel or authored insets from its
-/// top, right, bottom and left edges.
-#[derive(Clone, PartialEq, Default)]
-pub(super) struct Inner {
-    pub parts: inline::Parts,
-    /// The border of a box that clips what it contains, or of a field that clips its hint.
-    pub clip: Option<[i32; 4]>,
-    /// The padding and border around the box's own text.
-    pub text: [f32; 4],
-}
-
-pub(super) struct Modal {
-    pub target: Target,
-    pub palette: paint::Palette,
-    pub opacity: f32,
-    pub motion: Option<Box<motion::Motion>>,
-    pub veil: Option<u32>,
-    pub material: Option<u32>,
-    pub radius: f32,
-    pub title: String,
-    pub rect: Rect,
-    pub alert: bool,
-    /// Where the focus can go when the dialog opens, the best first. Only its first frame says.
-    pub stops: Option<Vec<Target>>,
-    /// What the dialog itself hears.
-    pub meta: Box<exact_core_engine::TerminalNodeMeta>,
-}
-
-pub(super) enum Background {
-    Pixels(Vec<u8>),
-    Fills(std::sync::Arc<[paint::Quad]>),
-}
 
 mod live;
 use live::{limit_fills, next_ground, LiveRegions, ShownGround, MAX_MOVING};
@@ -178,7 +48,39 @@ use updates::live::{Control as DeliveryControl, Event as Update, Step};
 const TOGETHER: f64 = 100.;
 const FAR: f64 = 1000.;
 
+/// Finish the worker of the only window on this thread, which waits in place.
+pub(super) fn alone(worker: impl Future<Output = Result<(), String>>) -> Result<(), String> {
+    let done = worker.now_or_never();
+    done.expect("the only window of a thread never suspends")
+}
+
+/// [`run`] for the only window on this thread.
 pub(super) fn drive<const MOTION: bool, B: Backend>(
+    host: B,
+    interactions: Interactions,
+    catalogue: vector::Catalogue,
+    images: impl Into<raster::Opening>,
+    symbol_size: f32,
+    origin: Instant,
+    channels: Channels,
+    #[cfg(feature = "signed-live")] update: Option<&mut DeliveryControl<'_, B>>,
+) -> Result<(), String> {
+    alone(run::<MOTION, B>(
+        host,
+        interactions,
+        catalogue,
+        images,
+        symbol_size,
+        origin,
+        channels,
+        #[cfg(feature = "signed-live")]
+        update,
+    ))
+}
+
+/// Run one window until it closes. It suspends only in [`Backend::next`], so that several windows
+/// can take turns on one thread.
+pub(super) async fn run<const MOTION: bool, B: Backend>(
     mut host: B,
     mut interactions: Interactions,
     catalogue: vector::Catalogue,
@@ -244,12 +146,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let mut visits = Visits::default();
     let mut opened = 0;
     visits.rows = exact_core_plan::lists::program::Visit::new(opening);
-    let mut session = |host: &mut B,
-                       serial: &mut u64,
-                       #[cfg(feature = "signed-live")] update: &mut Option<
+    let mut session = async |host: &mut B,
+                             serial: &mut u64,
+                             #[cfg(feature = "signed-live")] update: &mut Option<
         &mut DeliveryControl<'_, B>,
     >|
-     -> Result<(), String> {
+           -> Result<(), String> {
         let mut receipt = Receipt {
             id: *serial,
             ..Default::default()
@@ -436,6 +338,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     let blank = Frame {
                         size: (1, 1),
                         screen: account::Screen::Waiting,
+                        #[cfg(feature = "collection-windows")]
+                        left: host.left(),
                         ..Default::default()
                     };
                     if frames.unbounded_send(Ok(blank)).is_err() {
@@ -447,13 +351,15 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if draining {
                         break;
                     }
-                    match account::wait(&events, &frames, host, clock()) {
+                    match account::wait(&events, &frames, host, clock()).await {
                         Action::End => break,
                         action
                         @ (Action::Appearance(_) | Action::Screen(_) | Action::Turned(_)) => {
                             seen.hear(&action)
                         }
                         Action::Image(url, serial, image) => cache.finish(url, serial, image),
+                        #[cfg(feature = "collection-windows")]
+                        action @ Action::Open(..) => queued.push_back(action),
                         action @ (Action::Size(..) | Action::Retry(_)) => host.input(action)?,
                         _ => host.settle()?,
                     }
@@ -472,11 +378,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
             }
             if scrolled {
-                #[cfg(feature = "commands")]
-                let Some(_images) = ticket.enter()?
-                else {
-                    return Ok(());
-                };
                 let surface = host.surface();
                 let images = surface.media.map_or(&[][..], |media| &media.images);
                 moved.look(&mut cache, &surface, images, seen.page, false);
@@ -859,6 +760,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     fill: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
+                    #[cfg(all(feature = "account", feature = "collection-windows"))]
+                    left: None,
                     #[cfg(feature = "commands")]
                     commands: if commands {
                         commands::Bindings::read(&surface, active)
@@ -956,13 +859,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 action
             } else if draining {
                 break;
-            } else if let Some(deadline) = {
+            } else {
                 let shows = pictures.0.filter(|_| pending.is_none());
-                host.deadline().into_iter().chain(shows).reduce(f64::min)
-            } {
-                match events.recv_timeout(Duration::from_secs_f64(
-                    ((deadline - clock()) / 1000.).max(0.),
-                )) {
+                let due = host.deadline().into_iter().chain(shows).reduce(f64::min);
+                let within =
+                    due.map(|at| Duration::from_secs_f64(((at - clock()) / 1000.).max(0.)));
+                match host.next(&events, within).await {
                     Ok(a) => a,
                     Err(RecvTimeoutError::Timeout) => {
                         #[cfg(feature = "commands")]
@@ -975,8 +877,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
-            } else {
-                events.recv().unwrap_or(Action::End)
             };
             #[cfg(feature = "commands")]
             let Some(_turn) = ticket.enter()?
@@ -1062,7 +962,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     break;
                 }
                 #[cfg(feature = "commands")]
-                Action::Open(issuing, _) if issuing != epoch => continue,
+                Action::Open(issuing, _) if !ticket.admits(issuing) => continue,
                 #[cfg(any(feature = "commands", feature = "app-code-life"))]
                 Action::Active(_) => {
                     host.input(action)?;
@@ -1480,7 +1380,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             &mut serial,
             #[cfg(feature = "signed-live")]
             &mut update,
-        );
+        )
+        .await;
         #[cfg(feature = "signed-live")]
         if result.is_err()
             && update
