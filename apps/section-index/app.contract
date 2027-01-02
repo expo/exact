@@ -20,7 +20,7 @@ component App:
       row gap=16:
         button "Toggle Archived" press=toggleArchive testId="archive"
         button "Filter" press=toggleFilter testId="filter"
-      column height=240 position="relative":
+      column height=240:
         list id="words" testId="port" virtualized=true listStyle="plain" height=240 searchSectionIndex=true:
           for g in groups key=g:
             section sectionIndexLabel=g:

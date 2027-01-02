@@ -26,7 +26,7 @@ pub(super) fn expand(file: &mut File, target: Option<&str>) -> Result<(), Syntax
             view = vec![Node::Element {
                 tag: "column".into(),
                 positional: Vec::new(),
-                attrs: Vec::new(),
+                attrs: vec![containing_block(view[0].span())],
                 span: view[0].span(),
                 instance: 0,
                 children: view.into(),
@@ -35,6 +35,15 @@ pub(super) fn expand(file: &mut File, target: Option<&str>) -> Result<(), Syntax
         component.view = view;
     }
     Ok(())
+}
+
+fn containing_block(span: Span) -> Attr {
+    Attr {
+        name: "position".into(),
+        value: Expr::Str("relative".into(), span),
+        span,
+        written: false,
+    }
 }
 
 fn visit(
@@ -46,8 +55,11 @@ fn visit(
     let mut i = 0;
     while i < nodes.len() {
         let node = &mut nodes[i];
+        let mut added_index = false;
         for (list, _) in node.scoped_child_lists_mut() {
+            let len = list.len();
             visit(list, owner, serial, ios)?;
+            added_index |= list.len() > len;
         }
         i += 1;
         let Node::Element {
@@ -60,6 +72,11 @@ fn visit(
         else {
             continue;
         };
+        // Keep a short list's rail inside its panel. A route already positions
+        // its page, and its list must stay a direct child of that page.
+        if added_index && !attrs.iter().any(|a| a.name == "position") {
+            attrs.push(containing_block(*span));
+        }
         if tag != "list" {
             continue;
         }
