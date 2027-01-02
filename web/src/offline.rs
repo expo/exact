@@ -10,7 +10,6 @@
 //!   once the site still publishes the version that runs. Until then they may belong to an install that
 //!   failed and will go on.
 use crate::{assets::Cache, modules, routes::select_template};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -95,6 +94,7 @@ fn left_out(
 /// join the publication after it.
 pub(crate) fn finish(
     files: &mut BTreeMap<String, Vec<u8>>,
+    inline: &crate::inline_scripts::Inline,
     assets: &Cache,
     except: &[&str],
     app: &Path,
@@ -103,9 +103,10 @@ pub(crate) fn finish(
 ) -> Result<(), String> {
     if files.remove(WORKER).is_some() {
         let later = left_out(files, assets, except, app, modules)?;
+        let site = crate::inline_scripts::Site::new(files, inline);
         let mut known: BTreeMap<&str, String> = files
-            .iter()
-            .map(|(name, bytes)| (name.as_str(), format!("{:x}", Sha256::digest(bytes))))
+            .keys()
+            .map(|name| (name.as_str(), site.digest(name)))
             .collect();
         // A stored response includes the ancestor policy. Keep the content digest
         // first for integrity, and version only documents when the editor changes.

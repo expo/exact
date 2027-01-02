@@ -18,6 +18,20 @@ pub struct Provenance {
     pub elements: BTreeMap<String, Range>,
 }
 
+/// The file that [`why`] reads.
+pub(crate) fn table(
+    inputs_sha256: &str,
+    elements: BTreeMap<String, Range>,
+) -> Result<Vec<u8>, Diagnostic> {
+    use crate::diagnostic::{refusal, IO};
+    let table = Provenance {
+        version: 1,
+        inputs_sha256: inputs_sha256.to_owned(),
+        elements,
+    };
+    serde_json::to_vec(&table).map_err(|e| refusal(IO, e.to_string(), "Rebuild the site"))
+}
+
 pub fn why(site: &Path, element: &str) -> Result<Range, String> {
     let bytes = std::fs::read(site.join("provenance.json"))
         .map_err(|e| format!("Cannot read provenance: {e}; build this site with --dev"))?;

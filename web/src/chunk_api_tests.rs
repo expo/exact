@@ -125,7 +125,7 @@ fn a_policy_names_every_inline_script_of_the_finished_document_and_nothing_else(
     let files = BTreeMap::from([("a.html".to_string(), html.as_bytes().to_vec())]);
     let policy = policies(
         &["a.html".into()],
-        &files,
+        (&files).into(),
         &Default::default(),
         false,
         false,
@@ -170,7 +170,7 @@ fn a_reader_policy_covers_a_document_with_a_script_file_and_no_scriptless_one() 
     let head = HeadSources::default();
     let policy = policies(
         &documents,
-        &files,
+        (&files).into(),
         &map,
         false,
         true,

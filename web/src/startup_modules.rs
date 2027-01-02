@@ -1,11 +1,9 @@
 //! The modules that a page's script imports as it starts, requested beside that script
 //! (LLP 1191 D2.3). A script in a file names them only once it has arrived.
+use crate::inline_scripts::{insert, Files, Inline, Site};
 use crate::{app_data::esm, native_route, plan::Plan, regions};
 use crate::{projection::escape, resource::quote, route_loading};
 use exact_plan::Value;
-use std::collections::BTreeMap;
-
-type Files = BTreeMap<String, Vec<u8>>;
 
 /// The end of a published import map, and the start of the inline boot after it.
 const BOOT: &str = "</script><script>{";
@@ -111,7 +109,12 @@ fn opening_sources(plan: &Plan) -> Option<(Module, Module)> {
 }
 
 /// Request the dependencies that a startup script would otherwise discover as it runs.
-pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut Files) {
+pub(crate) fn request(
+    plan: &Plan,
+    documents: &[(String, String)],
+    files: &mut Files,
+    inline: &mut Inline,
+) {
     let mut starts: Vec<_> = crate::modules::host_address(plan)
         .map(fixed)
         .into_iter()
@@ -132,25 +135,24 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
         return;
     }
     let sources = opening_sources(plan);
-    let mut changed = Files::new();
-    let mut previous = std::collections::BTreeSet::new();
+    let site = Site::new(files, inline);
+    let mut changed = std::collections::BTreeMap::new();
+    let mut previous = std::collections::BTreeSet::<String>::new();
     let mut scripts = Vec::new();
     let mut imported = vec![None; starts.len() + app.is_some() as usize];
     for (url, file) in documents {
-        let Some(html) = files.get(file).and_then(|b| std::str::from_utf8(b).ok()) else {
+        let Some(html) = site.text(file) else {
             continue;
         };
+        let html = html.as_ref();
         // External scripts stay fixed until all documents have been read. Inline
         // imports and the decision to load the app still belong to each page.
         let paths = route_loading::startup_files(html);
-        if previous != paths {
-            previous = paths;
+        if !previous.iter().eq(paths.iter()) {
+            previous = paths.iter().map(|&path| path.to_owned()).collect();
             scripts.clear();
-            scripts.extend(
-                previous
-                    .iter()
-                    .filter_map(|&path| std::str::from_utf8(files.get(path)?).ok()),
-            );
+            let read = |path: &&str| std::str::from_utf8(site.files().get(*path)?).ok();
+            scripts.extend(paths.iter().filter_map(read));
             imported.fill(None);
         }
         let app = app
@@ -229,8 +231,9 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
             }
             (head, requests)
         };
-        let html = [&html[..at], &requests, &html[at..]].concat();
-        changed.insert(file.clone(), html.into_bytes());
+        changed.insert(file.clone(), (at, requests));
     }
-    files.extend(changed);
+    for (file, (at, requests)) in changed {
+        insert(files, inline, &file, at, &requests);
+    }
 }

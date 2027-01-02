@@ -257,6 +257,7 @@ fn documents_resolve_a_detached_script_once_per_class_set() {
         &mut BTreeMap::new(),
         &mut BTreeMap::new(),
         Some(&mut scripts),
+        &mut Default::default(),
     );
     assert_eq!(scripts["a"].as_str(), format!(" style=\"{css}\""));
     assert_eq!(scripts["b"].as_str(), " class=\"e0\"");

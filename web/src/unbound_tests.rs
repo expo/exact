@@ -1,5 +1,6 @@
 //! Every name in a published script is declared there, or is one that the browser has.
 //! `publish` runs `check` in this crate's tests, so it reads every app that they build.
+use crate::inline_scripts::Site;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a page, a worker or the language has. Add a name here when a script needs another one.
@@ -72,12 +73,13 @@ fn names(script: &str, module: bool) -> [BTreeSet<String>; 2] {
 
 /// Classic scripts of one publication share the names they declare outside a function, while each
 /// ES module keeps its own top-level bindings private to itself.
-fn unbound(files: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
+fn unbound(site: Site<'_>) -> BTreeMap<String, String> {
     let (mut free, mut classic_own) = (BTreeMap::new(), BTreeSet::new());
-    for (file, bytes) in files {
-        let Ok(text) = std::str::from_utf8(bytes) else {
+    for file in site.files().keys() {
+        let Some(text) = site.text(file) else {
             continue;
         };
+        let text = text.as_ref();
         let scripts = match file.rsplit_once('.') {
             Some((_, "html")) => inline(text),
             Some((_, "js" | "mjs")) => vec![(text, true)],
@@ -97,8 +99,8 @@ fn unbound(files: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
     free
 }
 
-pub(crate) fn check(files: &BTreeMap<String, Vec<u8>>) {
-    let unbound = unbound(files);
+pub(crate) fn check(site: Site<'_>) {
+    let unbound = unbound(site);
     assert!(
         unbound.is_empty(),
         "A script reads undeclared names: {unbound:?}"
@@ -116,7 +118,8 @@ fn seeded_a_name_that_no_script_declares_is_refused() {
             ("index.html", html.into_bytes()),
             ("assets/app-imports.mjs", module),
         ];
-        unbound(&files.map(|(name, text)| (name.to_owned(), text)).into())
+        let files = files.map(|(name, text)| (name.to_owned(), text));
+        unbound((&BTreeMap::from(files)).into())
     };
     let handler =
         "const then=(k,[items])=>{const v=items[0];return [shared,v[0],typeof k,document]};";
@@ -297,7 +300,10 @@ fn seeded_a_list_helper_without_its_definition_is_refused() {
         let (dir, built) = crate::tests::build_app(manifest, source, development);
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         let page = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
-        let read = |page: String| unbound(&[("index.html".to_owned(), page.into_bytes())].into());
+        let read = |page: String| {
+            let files = BTreeMap::from([("index.html".to_owned(), page.into_bytes())]);
+            unbound((&files).into())
+        };
         assert_eq!(read(page.clone()), BTreeMap::new());
         for helper in both {
             let used = helpers.contains(&helper);

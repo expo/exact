@@ -130,6 +130,8 @@ pub(crate) struct PublicationWork {
     pub(crate) count_data_documents: bool,
     /// Seed: disable ActivationCache to verify byte-identical cached vs uncached parity.
     pub(crate) disable_activation_cache: bool,
+    /// Every document holds its own copy of its script, as it is published.
+    pub(crate) whole_scripts: bool,
     pub(crate) available_threads: Option<usize>,
     /// Seed: what becomes of the results of the route workers.
     pub(crate) route_results: RouteResults,

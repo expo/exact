@@ -291,3 +291,80 @@ fn checking_an_app_with_a_markdown_field_keeps_no_pages() {
 fn checking_a_client_shell_keeps_no_pages() {
     check_keeps_no_pages(Kind::Shell);
 }
+
+/// An app whose every page needs the same large script inside it.
+fn one_script(pages: usize) -> String {
+    let names: Vec<_> = (0..pages / 2).map(|i| format!("\"n{i}\"")).collect();
+    let names = names.join(", ");
+    let mut source = format!(
+        "source items() -> string[]:\n  url \"https://api.example/items\"\nroutes nav:\n  home \"/\" render=build\n  a \"/a/:slug\" render=build pages=[{names}]\n  b \"/b/:slug\" render=build pages=[{names}]\n  notfound render=build\ncomponent App:\n  resource latest = items() as shape string[] else empty()\n"
+    );
+    for i in 0..SHARED_PANELS {
+        write!(
+            source,
+            "  state n{i} = 0\n  action add{i}:\n    n{i} = n{i} + 1\n"
+        )
+        .unwrap();
+    }
+    source.push_str("  action copy:\n    copyText(\"text\")\n  view:\n    main:\n      button \"Copy\" press=copy\n      for item in latest key=item:\n        text item\n");
+    for i in 0..SHARED_PANELS {
+        // Only the script has the long text.
+        let long = format!("Panel {i} counts more than three. ").repeat(400);
+        write!(
+            source,
+            "      button `Panel {i} ${{n{i}}}` press=add{i}\n      if n{i} > 3:\n        text `{long} ${{n{i}}}`\n"
+        )
+        .unwrap();
+    }
+    source.push_str("      h1 top(nav).name\n");
+    source
+}
+
+const SHARED_PANELS: usize = 40;
+
+/// Pages that have one script in common add their own markup to the peak, and no copy of it.
+#[test]
+fn pages_share_the_memory_of_their_script() {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let measure = |pages| {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        fs::create_dir(&app).unwrap();
+        fs::write(app.join("app.contract"), one_script(pages)).unwrap();
+        let manifest =
+            r#"{"app":{"id":"test.shared","name":"Shared"},"grants":["clipboard.write"]}"#;
+        fs::write(app.join("app.json"), manifest).unwrap();
+        let entry = app.join("app.contract");
+        let request = Build {
+            app,
+            out: dir.path().join("site"),
+            development: false,
+            fragment: None,
+        };
+        let peak = |work: &mut dyn FnMut()| {
+            let base = LIVE.load(Relaxed);
+            PEAK.store(base, Relaxed);
+            work();
+            PEAK.load(Relaxed) - base
+        };
+        let source = fs::read_to_string(&entry).unwrap();
+        let checked = peak(&mut || {
+            let findings = exact_static_web::check_source(&entry, &source);
+            assert!(findings.is_empty(), "{findings:?}");
+        });
+        let built = peak(&mut || {
+            let result = exact_static_web::build_unmeasured(&request);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        });
+        let page = fs::metadata(request.out.join("a/n0/index.html"));
+        (checked, built, page.unwrap().len() as usize)
+    };
+    let (few, many) = (measure(16), measure(80));
+    let page = few.2;
+    eprintln!("16 pages: {few:?}, 80 pages: {many:?}");
+    assert!(page > 200_000, "the script is most of a page: {page}");
+    for (few, many) in [(few.0, many.0), (few.1, many.1)] {
+        // A copy for each of the other 64 pages would be 64 pages more.
+        assert!(many < few + 16 * page, "{few}, then {many} of {page}");
+    }
+}

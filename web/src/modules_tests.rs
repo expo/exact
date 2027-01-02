@@ -441,7 +441,7 @@ fn pages_sharing_a_reader_check_their_own_inline_imports() {
         files.insert(file.clone(), html.into_bytes());
         docs.push((format!("/{i}"), file));
     }
-    crate::startup_modules::request(&plan, &docs, &mut files);
+    crate::startup_modules::request(&plan, &docs, &mut files, &mut Default::default());
     let preload = r#"rel="modulepreload" href="./host.mjs""#;
     for (i, (_, file)) in docs.iter().enumerate() {
         let page = std::str::from_utf8(&files[file]).unwrap();

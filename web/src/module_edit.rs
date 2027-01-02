@@ -326,7 +326,7 @@ impl Prepared {
         for rows in self.head_policies.iter_mut().chain(split) {
             *rows = chunk_api::policies(
                 &documents(rows)?,
-                &self.files,
+                (&self.files).into(),
                 &map,
                 false,
                 plan.facts.links_wasm(),
@@ -338,7 +338,7 @@ impl Prepared {
         if let Some((rows, worker, _)) = &mut self.reader_policies {
             (*rows, *worker) = chunk_api::reader_policies(
                 &documents(rows)?,
-                &self.files,
+                (&self.files).into(),
                 &map,
                 plan,
                 manifest,

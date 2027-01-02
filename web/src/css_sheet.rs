@@ -353,7 +353,32 @@ pub(crate) struct Sheet {
 struct ScriptStyles {
     counts: BTreeMap<usize, usize>,
     live: BTreeSet<usize>,
-    variants: BTreeMap<BTreeSet<usize>, Arc<String>>,
+    variants: BTreeMap<BTreeSet<usize>, Variant>,
+}
+
+/// A script with its classes, and how far the offsets in it moved.
+type Variant = (Arc<String>, Arc<Offsets>);
+
+/// The end of each replaced token, before and after.
+pub(crate) type Offsets = Vec<(usize, usize)>;
+
+pub(crate) fn offset(map: &[(usize, usize)], old: usize) -> usize {
+    let i = map.partition_point(|&(end, _)| end <= old);
+    let (before, after) = map[..i].last().copied().unwrap_or_default();
+    after + (old - before)
+}
+
+/// Moves the offsets of a cold start as the tokens of its script became classes.
+fn remap_boot(boot: &mut crate::tx_lazy::Boot, pieces: [&str; 3], maps: [&[(usize, usize)]; 3]) {
+    let Some((at, (_, start, _, _))) = crate::tx_lazy::main_iife(pieces) else {
+        return;
+    };
+    let map = maps[at];
+    let root = start + boot.root;
+    let remap = |n| offset(map, root + n) - offset(map, root);
+    boot.session = remap(boot.session);
+    boot.remove = boot.remove.map(remap);
+    boot.root = offset(map, root) - offset(map, start);
 }
 
 impl Sheet {
@@ -891,12 +916,8 @@ impl Sheet {
         activations: &mut BTreeMap<String, std::ops::Range<usize>>,
         boots: &mut BTreeMap<String, crate::tx_lazy::Boot>,
         mut detached: Option<&mut crate::route_documents::Modules>,
+        inline: &mut crate::inline_scripts::Inline,
     ) {
-        fn offset(map: &[(usize, usize)], old: usize) -> usize {
-            let i = map.partition_point(|&(end, _)| end <= old);
-            let (before, after) = map[..i].last().copied().unwrap_or_default();
-            after + (old - before)
-        }
         self.finalize();
         // A later document can disable sharing after earlier documents emitted tokens.
         let Some(control) = self.mark.as_bytes().last() else {
@@ -905,13 +926,16 @@ impl Sheet {
         let mut scripts = BTreeMap::new();
         for file in documents {
             let bytes = files.get_mut(file).expect("a published document exists");
-            let script = detached
+            let mut place = inline.get_mut(file);
+            let module = detached
                 .as_deref_mut()
                 .and_then(|modules| modules.get_mut(file));
+            let script = place.as_deref().map(|place| &place.script);
+            let script = script.or(module.as_deref()).cloned();
             let script = script.map(|script| {
-                let styles = scripts.entry(Arc::as_ptr(script)).or_insert_with(|| {
+                let styles = scripts.entry(Arc::as_ptr(&script)).or_insert_with(|| {
                     let mut styles = ScriptStyles::default();
-                    self.count_styles(script, &mut styles.counts, &mut styles.live);
+                    self.count_styles(&script, &mut styles.counts, &mut styles.live);
                     styles
                 });
                 (script, styles)
@@ -927,6 +951,11 @@ impl Sheet {
             let html = std::str::from_utf8(bytes).expect("generated document");
             let mut used = BTreeSet::new();
             let allowed = self.doc_allowed(html, script.as_ref().map(|(_, styles)| &**styles));
+            let boot = boots.get_mut(file).filter(|b| b.cold);
+            // The offsets of a boot count the whole script.
+            let whole = place.as_deref().filter(|_| boot.is_some());
+            let whole = whole.map(|place| place.text().into_owned());
+            let mut moved = Offsets::new();
             if let Some((script, styles)) = script {
                 if !styles.counts.is_empty() {
                     let classes: BTreeSet<_> = allowed
@@ -935,12 +964,30 @@ impl Sheet {
                         .filter(|id| styles.counts.contains_key(id))
                         .collect();
                     used.extend(&classes);
-                    let resolved = styles
-                        .variants
-                        .entry(classes)
-                        .or_insert_with(|| Arc::new(self.resolve(script, &allowed, &mut used)));
-                    *script = resolved.clone();
+                    let resolved = styles.variants.entry(classes).or_insert_with(|| {
+                        let (text, moved) = self.resolve_mapped(&script, &allowed, &mut used, true);
+                        (Arc::new(text), Arc::new(moved))
+                    });
+                    match place.as_deref_mut() {
+                        Some(place) => moved = place.resolved(resolved.0.clone(), &resolved.1),
+                        None => *module.expect("the script's module") = resolved.0.clone(),
+                    }
                 }
+            }
+            if let Some(place) = place {
+                let (html_before, html_after) = html.split_at(place.at);
+                let (before, before_moved) =
+                    self.resolve_mapped(html_before, &allowed, &mut used, true);
+                let (after, after_moved) =
+                    self.resolve_mapped(html_after, &allowed, &mut used, true);
+                if let (Some(boot), Some(whole)) = (boot, &whole) {
+                    let pieces = [html_before, whole, html_after];
+                    remap_boot(boot, pieces, [&before_moved, &moved, &after_moved]);
+                }
+                let before = self.install(before, &used);
+                place.at = before.len();
+                *bytes = (before + &after).into_bytes();
+                continue;
             }
             if !marked {
                 continue;
@@ -978,15 +1025,9 @@ impl Sheet {
                 let new_act_start = head_and_markup.len();
                 *range = new_act_start..new_act_start + act.len();
                 format!("{head_and_markup}{act}{tail}")
-            } else if let Some(boot) = boots.get_mut(file).filter(|b| b.cold) {
+            } else if let Some(boot) = boot {
                 let (resolved, map) = self.resolve_mapped(html, &allowed, &mut used, true);
-                if let Some((_, start, _, _)) = crate::tx_lazy::find_main_iife_span(html) {
-                    let root = start + boot.root;
-                    let remap = |n| offset(&map, root + n) - offset(&map, root);
-                    boot.session = remap(boot.session);
-                    boot.remove = boot.remove.map(remap);
-                    boot.root = offset(&map, root) - offset(&map, start);
-                }
+                remap_boot(boot, [html, "", ""], [&map, &[], &[]]);
                 self.install(resolved, &used)
             } else {
                 let resolved = self.resolve(html, &allowed, &mut used);

@@ -56,17 +56,24 @@ impl Recipe {
         plan: &Plan,
         census: &Census,
         shared: &Pages,
-        files: &BTreeMap<String, Vec<u8>>,
+        site: crate::inline_scripts::Site<'_>,
         public: &BTreeSet<String>,
     ) -> Self {
         let digest = crate::web_keep::plan_digest12(plan);
         let check = request_answers::check(&digest);
-        let scripts = files
-            .iter()
-            .filter(|(name, _)| name.ends_with(".html") || name.ends_with(".js"));
-        let mut scripts = scripts.filter_map(|(_, bytes)| std::str::from_utf8(bytes).ok());
+        let scripts = site
+            .files()
+            .keys()
+            .filter(|name| name.ends_with(".html") || name.ends_with(".js"));
+        let mut read = crate::inline_scripts::Read::default();
+        let mut asks = |text: &[u8]| {
+            read.once(text, || {
+                std::str::from_utf8(text).is_ok_and(|text| text.contains(&check))
+            })
+        };
+        let mut scripts = scripts.filter_map(|name| site.reading(name)).flatten();
         Self {
-            reads: scripts.any(|text| text.contains(&check)),
+            reads: scripts.any(&mut asks),
             digest,
             facts: Box::new(plan.facts.worker()),
             census: Box::new(census.inputs()),

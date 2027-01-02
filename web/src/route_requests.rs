@@ -65,6 +65,7 @@ pub(crate) fn join_constant_launch(
         page.activation.strip_prefix("<script>"),
     ) {
         page.activation = format!("{launch}{turn}").into();
+        page.own.push(launch.to_owned());
         page.request_head.html.clear();
     }
 }

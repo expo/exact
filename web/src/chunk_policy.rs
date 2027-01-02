@@ -1,5 +1,6 @@
 //! Digests and per-document CSP for a static publication.
 use crate::events::Template;
+use crate::inline_scripts::{Read, Site};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine,
@@ -159,7 +160,7 @@ pub(crate) type ImportMap = BTreeMap<String, (std::ops::Range<usize>, String)>;
 
 pub(crate) fn reader_policies(
     documents: &[String],
-    files: &BTreeMap<String, Vec<u8>>,
+    site: Site<'_>,
     map: &ImportMap,
     plan: &crate::plan::Plan,
     manifest: &serde_json::Value,
@@ -177,7 +178,7 @@ pub(crate) fn reader_policies(
                             .bytes()
                             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
                 })
-                || !files.keys().any(|path| {
+                || !site.files().keys().any(|path| {
                     path.starts_with("exact-app-modules/") && path.split('/').skip(2).eq([name])
                 })
             {
@@ -191,7 +192,7 @@ pub(crate) fn reader_policies(
     let mut workers = plan.facts.modules.workers;
     workers.own |= worker.is_some();
     let wasm = plan.facts.links_wasm() || plan.facts.replies.reads();
-    let rows = policies(documents, files, map, false, wasm, workers, head)?;
+    let rows = policies(documents, site, map, false, wasm, workers, head)?;
     Ok((rows, worker))
 }
 
@@ -210,7 +211,7 @@ pub(crate) fn without_policy(
 /// Each scripted document's policy names its inline scripts and shared map.
 pub(crate) fn policies(
     documents: &[String],
-    files: &BTreeMap<String, Vec<u8>>,
+    site: Site<'_>,
     map: &ImportMap,
     verified_template_modules: bool,
     links_wasm: bool,
@@ -218,25 +219,41 @@ pub(crate) fn policies(
     head: &HeadSources,
 ) -> Result<serde_json::Value, String> {
     let mut policies = serde_json::Map::new();
-    let (caps, owned_worker) = workers.capabilities(links_wasm, files);
+    let (caps, owned_worker) = workers.capabilities(links_wasm, site.files());
+    let mut read_once = Read::default();
     for file in documents {
-        let html = &files[file];
+        let (before, place, after) = site.around(file).expect("a published document exists");
         let mut digests = Vec::new();
         let mut linked = false;
-        let mut read = |digests: &mut Vec<String>, bytes: &[u8]| -> Result<(), String> {
+        // The digests of the inline scripts, and whether the text loads another from a file.
+        let read = |bytes: &[u8]| -> Result<(Vec<String>, bool), String> {
             let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
             let scripts = page_scripts(text)?;
-            linked |= scripts.contains(&None);
+            let linked = scripts.contains(&None);
             let inline = scripts.into_iter().flatten();
-            digests.extend(inline.map(|script| inline_digest(script.as_bytes())));
-            Ok(())
+            let digests = inline.map(|script| inline_digest(script.as_bytes()));
+            Ok((digests.collect(), linked))
+        };
+        let mut add = |(own, links): (Vec<String>, bool)| {
+            digests.extend(own);
+            linked |= links;
         };
         if let Some((range, digest)) = map.get(file) {
-            read(&mut digests, &html[..range.start])?;
-            digests.push(digest.clone());
-            read(&mut digests, &html[range.end..])?;
+            // A page with an import map has its script inside.
+            add(read(&before[..range.start])?);
+            add((vec![digest.clone()], false));
+            add(read(&before[range.end..])?);
         } else {
-            read(&mut digests, html)?;
+            add(read(before)?);
+        }
+        if let Some(place) = place {
+            let script = place.text();
+            let script = || read(script.as_bytes());
+            add(match place.own.is_empty() {
+                true => read_once.once(place.script.as_bytes(), script)?,
+                false => script()?,
+            });
+            add(read(after)?);
         }
         // A routed reader can have a scriptless not-found document.
         if links_wasm && digests.is_empty() && !linked && !head.active() {

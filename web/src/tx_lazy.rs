@@ -9,6 +9,7 @@
 //! compact synchronous capture-phase Wake-Up Door preserves 0-RTT inline delivery (zero extra
 //! HTTP requests on Safari/4G) while eliminating cold load JS execution and waking
 //! synchronously on the first user gesture (or settled pre-launched route request).
+use crate::inline_scripts::{Files, Inline, Place, Pool, Read, Site};
 use crate::tx_opt::{door_address, open_address};
 use crate::{census::Census, plan::Plan, resource::range_rows::plain_label};
 use crate::{
@@ -16,7 +17,9 @@ use crate::{
     projection::nodes::managed_text,
 };
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 /// Minimum raw script body size (bytes) where in-memory lazy boot pays for the ~900 B door
 /// under P9 ("pay for what you use"), keeping tiny apps and small fixtures at 0 B overhead.
@@ -216,7 +219,8 @@ enum BuiltWrap {
         sri: String,
         js_bytes: Vec<u8>,
     },
-    Inline(String),
+    /// The script with its tags.
+    Inline(Arc<String>),
 }
 
 /// Wrap eligible large interactive release documents in an in-memory synchronous Wake-Up Door,
@@ -227,21 +231,24 @@ pub(crate) fn maybe_wrap_documents(
     options: &crate::Build,
     census: &Census,
     document_files: &BTreeSet<String>,
-    files: &mut BTreeMap<String, Vec<u8>>,
+    files: &mut Files,
+    inline: &mut Inline,
 ) {
     if !eligible_plan(plan, options, census) {
         return;
     }
-    let candidates = candidates(plan, census, document_files, files);
+    let candidates = candidates(plan, census, document_files, Site::new(files, inline));
     if candidates.is_empty() {
         return;
     }
     let kept_prefix = (!crate::web_keep::eligible_indices(plan, census).is_empty())
         .then(|| format!("exact:kept:v1:{}:", crate::web_keep::plan_digest12(plan)));
     let mut built: HashMap<([u8; 32], bool, bool, bool, bool), Option<BuiltWrap>> = HashMap::new();
-    let mut pending = BTreeMap::new();
+    let mut chunks = Files::new();
+    let pool = Pool::default();
     for (cand, external) in candidates {
-        let html = std::str::from_utf8(files.get(&cand.file).unwrap()).unwrap();
+        let html = Site::new(files, inline).text(&cand.file).unwrap();
+        let html = html.as_ref();
         let raw_body = &html[cand.body.clone()];
         let opens = cand.boot.reads_address && cand.boot.pattern;
         // A shared script checks which page is showing when the key arrives.
@@ -251,11 +258,22 @@ pub(crate) fn maybe_wrap_documents(
             crate::tx_wake::opens_modal(plan, &html[..cand.script_start])
         };
         let key = (cand.raw_hash, cand.is_startup, external, opens, escape);
-        let entry = built.entry(key).or_insert_with(|| {
+        let build = || {
             let kept = kept_prefix.as_deref();
             build_wrap_payload(raw_body, cand.boot, external, escape, kept, plan)
-        });
-        let Some(payload) = entry.as_ref() else {
+        };
+        // The wrapped script of one document alone is not kept for others.
+        let own = inline.get(&cand.file).map(|place| &place.own);
+        let own = own.into_iter().flatten().map(|(_, text)| text.clone());
+        let own: Vec<_> = own.collect();
+        let alone;
+        let payload = if own.is_empty() {
+            built.entry(key).or_insert_with(build)
+        } else {
+            alone = build();
+            &alone
+        };
+        let Some(payload) = payload.as_ref() else {
             continue;
         };
         match payload {
@@ -270,14 +288,14 @@ pub(crate) fn maybe_wrap_documents(
                     .map(|span| cand.boot.initializer(&raw_body[span]));
                 let wrapped =
                     apply_external_wrap(html, &cand, boot_path, sri, init.as_deref(), plan);
-                pending.insert(cand.file, wrapped.into_bytes());
-                pending
+                chunks
                     .entry(boot_path.clone())
                     .or_insert_with(|| js_bytes.clone());
+                inline.remove(&cand.file);
+                files.insert(cand.file, wrapped.into_bytes());
             }
-            BuiltWrap::Inline(door_body) => {
-                let mut out = String::with_capacity(html.len() + 1024);
-                out.push_str(&html[..cand.body.start]);
+            BuiltWrap::Inline(script) => {
+                let mut out = html[..cand.script_start].to_owned();
                 // The cold patch adopts these buttons by position and assigns
                 // their full keys before the first input reaches the app.
                 for &id in &census.shared_buttons {
@@ -286,13 +304,21 @@ pub(crate) fn maybe_wrap_documents(
                         out = out.replace(&format!(r#"<button data-k="n{id}""#), "<button");
                     }
                 }
-                out.push_str(door_body);
-                out.push_str(&html[cand.body.end..]);
-                pending.insert(cand.file, out.into_bytes());
+                let at = out.len();
+                let apart = inline.contains_key(&cand.file);
+                if !apart {
+                    out.push_str(script);
+                }
+                out.push_str(&html[cand.script_end..]);
+                if apart {
+                    let place = Place::new(at, script.clone(), &own, &pool);
+                    inline.insert(cand.file.clone(), place);
+                }
+                files.insert(cand.file, out.into_bytes());
             }
         }
     }
-    files.extend(pending);
+    files.extend(chunks);
 }
 
 /// The documents whose script `maybe_wrap_documents` moves to a file.
@@ -301,12 +327,12 @@ pub(crate) fn moved(
     options: &crate::Build,
     census: &Census,
     document_files: &BTreeSet<String>,
-    files: &BTreeMap<String, Vec<u8>>,
+    site: Site<'_>,
 ) -> BTreeSet<String> {
     if !eligible_plan(plan, options, census) {
         return BTreeSet::new();
     }
-    let candidates = candidates(plan, census, document_files, files).into_iter();
+    let candidates = candidates(plan, census, document_files, site).into_iter();
     let moved = candidates.filter(|(_, external)| *external);
     moved.map(|(cand, _)| cand.file).collect()
 }
@@ -316,13 +342,13 @@ fn candidates(
     plan: &Plan,
     census: &Census,
     document_files: &BTreeSet<String>,
-    files: &BTreeMap<String, Vec<u8>>,
+    site: Site<'_>,
 ) -> Vec<(Candidate, bool)> {
     let mut candidates = Vec::new();
     let mut shared_counts: HashMap<[u8; 32], usize> = HashMap::new();
+    let mut hashes = Hashes::new();
     for file in document_files {
-        let html = files.get(file);
-        let Some(cand) = html.and_then(|html| candidate(plan, census, file, html)) else {
+        let Some(cand) = candidate(plan, census, file, site, &mut hashes) else {
             continue;
         };
         if !cand.is_startup {
@@ -346,16 +372,32 @@ fn candidates(
         .collect()
 }
 
-fn candidate(plan: &Plan, census: &Census, file: &str, html: &[u8]) -> Option<Candidate> {
+/// The hash of each shared script, for the widgets, disclosures and address that a page reads it
+/// with.
+type Hashes = BTreeMap<(u8, bool, Option<(usize, usize)>), Read<Option<[u8; 32]>>>;
+
+fn candidate(
+    plan: &Plan,
+    census: &Census,
+    file: &str,
+    site: Site<'_>,
+    hashes: &mut Hashes,
+) -> Option<Candidate> {
     let &boot = census.boots.get(file).filter(|b| b.cold)?;
-    let html = std::str::from_utf8(html).ok()?;
+    let (before, place, after) = site.around(file)?;
+    let script = place.map_or(Cow::default(), Place::text);
+    let text = |bytes| std::str::from_utf8(bytes).ok();
+    let pieces = [text(before)?, &script, text(after)?];
+    // A script with lines of the document's own is not the one that other documents have.
+    let shared = place.is_some_and(|place| place.own.is_empty());
     // Use the same large-range cutoff, counting only this site's
     // baked buttons. Another page can mount a different set.
     let repeated = census.shared_buttons.iter().any(|id| {
         let key = format!(r#"<button data-k="n{id}""#);
-        html.matches(&key).nth(47).is_some()
+        let all = pieces.iter().flat_map(|text| text.matches(&key));
+        all.take(48).count() == 48
     });
-    analyze_document(plan, file, html, repeated, boot)
+    analyze_document(plan, file, pieces, repeated, boot, shared.then_some(hashes))
 }
 
 /// Whether a document of this release can start its script at the first input.
@@ -425,34 +467,49 @@ fn all_timers_cold_off(plan: &Plan) -> bool {
 fn analyze_document(
     plan: &Plan,
     file: &str,
-    html: &str,
+    pieces: [&str; 3],
     repeated: bool,
     boot: Boot,
+    hashes: Option<&mut Hashes>,
 ) -> Option<Candidate> {
-    let (script_start, body_start, body_end, script_end) = find_main_iife_span(html)?;
-    let raw_body = &html[body_start..body_end];
+    let (at, span) = main_iife(pieces)?;
+    let (script_start, body_start, body_end, script_end) = span;
+    let raw_body = &pieces[at][body_start..body_end];
+    let before: usize = pieces[..at].iter().map(|text| text.len()).sum();
     let is_startup = boot.startup.is_some() && boot.launch;
     if raw_body.len() < MIN_LAZY_SCRIPT_BYTES && !repeated
         || !plan.resources.is_empty() && !is_startup
     {
         return None;
     }
-    let mut hasher = Sha256::new();
-    hasher.update([u8::from(boot.widget_press) | u8::from(boot.disclosure) << 1]);
-    if let Some(span) = boot.nav_span() {
-        hasher.update(raw_body.as_bytes().get(..span.start)?);
-        hasher.update(b"\0EXACT_NAV_INIT\0");
-        hasher.update([u8::from(boot.wrapped_shape)]);
-        hasher.update(raw_body.as_bytes().get(span.end..)?);
+    let uses = u8::from(boot.widget_press) | u8::from(boot.disclosure) << 1;
+    let nav = boot.nav_span();
+    let hash = || {
+        let mut hasher = Sha256::new();
+        hasher.update([uses]);
+        if let Some(span) = nav.clone() {
+            hasher.update(raw_body.as_bytes().get(..span.start)?);
+            hasher.update(b"\0EXACT_NAV_INIT\0");
+            hasher.update([u8::from(boot.wrapped_shape)]);
+            hasher.update(raw_body.as_bytes().get(span.end..)?);
+        } else {
+            hasher.update(raw_body.as_bytes());
+        }
+        Some(hasher.finalize().into())
+    };
+    let raw_hash = if let Some(hashes) = hashes.filter(|_| at == 1) {
+        let nav = nav.as_ref().map(|span| (span.start, span.end));
+        let read = hashes.entry((uses, boot.wrapped_shape, nav)).or_default();
+        read.once(pieces[1].as_bytes(), hash)?
     } else {
-        hasher.update(raw_body.as_bytes());
-    }
+        hash()?
+    };
     Some(Candidate {
         file: file.to_owned(),
-        script_start,
-        body: body_start..body_end,
-        script_end,
-        raw_hash: hasher.finalize().into(),
+        script_start: before + script_start,
+        body: before + body_start..before + body_end,
+        script_end: before + script_end,
+        raw_hash,
         boot,
         is_startup,
     })
@@ -584,7 +641,9 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
         boot,
         plan,
     );
-    Some(BuiltWrap::Inline(door_body))
+    Some(BuiltWrap::Inline(Arc::new(format!(
+        "{OPEN}{door_body}{CLOSE}"
+    ))))
 }
 
 fn buttons(boot: Boot) -> String {
@@ -678,9 +737,16 @@ pub(crate) fn fixture_boot(html: &str) -> Boot {
     }
 }
 
+const OPEN: &str = "<script>(()=>{";
+const CLOSE: &str = "})();</script>";
+
+/// The last piece of a document that holds a script of this form, and its span there.
+pub(crate) fn main_iife(pieces: [&str; 3]) -> Option<(usize, (usize, usize, usize, usize))> {
+    let at = pieces.iter().rposition(|text| text.contains(OPEN))?;
+    Some((at, find_main_iife_span(pieces[at])?))
+}
+
 pub(crate) fn find_main_iife_span(html: &str) -> Option<(usize, usize, usize, usize)> {
-    const OPEN: &str = "<script>(()=>{";
-    const CLOSE: &str = "})();</script>";
     let script_start = html.rfind(OPEN)?;
     let body_start = script_start + OPEN.len();
     let body_end = body_start + html[body_start..].find(CLOSE)?;
@@ -766,7 +832,7 @@ mod tests {
         census.boots.insert("index.html".into(), fixture_boot(html));
         let docs = BTreeSet::from(["index.html".to_owned()]);
         let mut files = BTreeMap::from([("index.html".into(), html.as_bytes().to_vec())]);
-        maybe_wrap_documents(plan, &opts, &census, &docs, &mut files);
+        maybe_wrap_documents(plan, &opts, &census, &docs, &mut files, &mut Inline::new());
         let page = String::from_utf8(files.remove("index.html").unwrap()).unwrap();
         (page, files)
     }
@@ -1015,7 +1081,7 @@ if(start.router?.stack?.at(-1)?.[2]===routeAddress())nav=routeShape(start.router
                 files.insert(file, html.into_bytes());
             }
             let docs = files.keys().cloned().collect();
-            maybe_wrap_documents(&plan, &opts, &census, &docs, &mut files);
+            maybe_wrap_documents(&plan, &opts, &census, &docs, &mut files, &mut Inline::new());
             files
         };
 

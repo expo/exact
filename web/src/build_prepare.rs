@@ -25,6 +25,8 @@ pub(crate) struct Prepared {
     /// Authored statuses of a publication without a route table, which would carry them.
     pub(crate) statuses: BTreeMap<String, u16>,
     pub(crate) files: BTreeMap<String, Vec<u8>>,
+    /// The scripts that `files` leave out of their documents. The publisher writes them there.
+    pub(crate) inline: crate::inline_scripts::Inline,
     /// The encoded plan that `files` were emitted from.
     pub(crate) plan: Vec<u8>,
     pub(crate) assets: assets::Cache,
@@ -41,6 +43,13 @@ pub(crate) struct Prepared {
     pub(crate) receipt: Option<build_record::Receipt>,
     pub(crate) enumerated_urls: Vec<String>,
     pub(crate) lowering_witness: Option<witness::LoweringWitness>,
+}
+
+impl Prepared {
+    /// The bytes of the files in memory.
+    pub(crate) fn held(&self) -> usize {
+        crate::inline_scripts::held(&self.files, &self.inline, &Default::default())
+    }
 }
 
 /// Publication choices for comparing the deferred and full session paths.
@@ -84,7 +93,14 @@ pub(crate) fn prepare_checked(
     census: &mut census::Census,
     checked: Option<&Compiled>,
 ) -> Result<Prepared, Vec<Diagnostic>> {
-    prepare_mapped(options, census, checked, &mut None)
+    let prepared = prepare_mapped(options, census, checked, &mut None);
+    // Tests read whole documents.
+    #[cfg(test)]
+    let prepared = prepared.map(|mut site| {
+        crate::inline_scripts::join(&mut site.files, &mut site.inline);
+        site
+    });
+    prepared
 }
 
 /// A check also needs the publication's installed paths for warnings and errors.

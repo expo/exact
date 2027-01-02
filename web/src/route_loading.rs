@@ -5,10 +5,12 @@
 //! script each document holds and the modules its first load names. It asks no splitter
 //! what it moved.
 use crate::census::Census;
+use crate::inline_scripts::{Read, Site};
 use crate::plan::Plan;
 use crate::regions::{self, RouteTargets};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 type Files = BTreeMap<String, Vec<u8>>;
 
@@ -330,18 +332,36 @@ pub(crate) fn startup_files(html: &str) -> BTreeSet<&str> {
 }
 
 /// The nodes each published script or document can draw, and the files it fetches as it runs.
-type Scripts<'a> = BTreeMap<&'a str, (BTreeSet<usize>, Vec<&'a str>)>;
+/// A script that stands outside its documents is read once for all of them.
+type Scripts<'a> = BTreeMap<&'a str, Vec<Part<'a>>>;
+type Part<'a> = Rc<(BTreeSet<usize>, Vec<&'a str>)>;
 
-fn scripts(files: &Files) -> Scripts<'_> {
+fn scripts(site: Site<'_>) -> Scripts<'_> {
     let mut scripts = Scripts::new();
-    for (path, bytes) in files {
+    let mut shared = Read::default();
+    for path in site.files().keys() {
         let html = path.ends_with(".html");
-        if let Ok(text) = std::str::from_utf8(bytes) {
-            // A document without a script draws nothing after it loads.
-            if html && text.contains("<script") || path.ends_with(".js") || path.ends_with(".mjs") {
-                scripts.insert(path, (keys(text), loads(text, html).collect()));
-            }
+        if !html && !path.ends_with(".js") && !path.ends_with(".mjs") {
+            continue;
         }
+        let (before, place, after) = site.around(path).expect("a listed file");
+        let text = |bytes| std::str::from_utf8(bytes).ok();
+        let (Some(before), Some(after)) = (text(before), text(after)) else {
+            continue;
+        };
+        // A document without a script draws nothing after it loads.
+        if html && place.is_none() && !before.contains("<script") {
+            continue;
+        }
+        let part = |text| Rc::new((keys(text), loads(text, html).collect()));
+        let mut parts = vec![part(before)];
+        if let Some(place) = place {
+            let script = place.script.as_str();
+            parts.push(shared.once(script.as_bytes(), || part(script)));
+            parts.extend(place.own.iter().map(|(_, text)| part(text)));
+            parts.push(part(after));
+        }
+        scripts.insert(path, parts);
     }
     scripts
 }
@@ -351,8 +371,8 @@ fn first_load<'a>(scripts: &Scripts<'a>, file: &'a str) -> BTreeSet<&'a str> {
     let mut seen = BTreeSet::new();
     let mut pending = vec![file];
     while let Some(path) = pending.pop() {
-        if let Some((_, next)) = scripts.get(path).filter(|_| seen.insert(path)) {
-            pending.extend(next);
+        if let Some(parts) = scripts.get(path).filter(|_| seen.insert(path)) {
+            pending.extend(parts.iter().flat_map(|part| &part.1));
         }
     }
     seen
@@ -370,7 +390,7 @@ fn authored(plan: &Plan, wrote_notfound: bool) -> BTreeSet<usize> {
 pub(crate) fn read(
     plan: &Plan,
     documents: &[(String, String)],
-    files: &Files,
+    site: Site<'_>,
     wrote_notfound: bool,
     blocked: impl FnOnce() -> Vec<&'static str>,
 ) -> Result<Option<Loading>, String> {
@@ -379,7 +399,7 @@ pub(crate) fn read(
         return Ok(None);
     }
     let drawn = drawn(plan, documents)?;
-    let scripts = scripts(files);
+    let scripts = scripts(site);
     let fallback = plan.route_index().fallback();
     // A route with parameters or a query also has a shell under its number.
     let shell = |file: &str| {
@@ -390,7 +410,8 @@ pub(crate) fn read(
             .filter(|&i: &usize| i < plan.routes.len())
     };
     let listed: BTreeSet<&str> = documents.iter().map(|(_, file)| file.as_str()).collect();
-    let shells = files
+    let shells = site
+        .files()
         .keys()
         .filter(|file| !listed.contains(file.as_str()))
         .filter_map(|file| Some((shell(file)?, file.as_str())));
@@ -505,8 +526,9 @@ fn kept(
     for (_, document, paths) in &others {
         // The document's own script first, so that the report names it before a module.
         for path in std::iter::once(document).chain(paths) {
-            let nodes = scripts.get(path).map(|script| &script.0);
-            if let Some(&node) = nodes.and_then(|nodes| own.intersection(nodes).next()) {
+            let parts = scripts.get(path).into_iter().flatten();
+            let drawn = parts.filter_map(|part| own.intersection(&part.0).next());
+            if let Some(&node) = drawn.min() {
                 return Some(Kept::Carried {
                     document: (*document).into(),
                     module: (path != document).then(|| (*path).into()),
@@ -517,13 +539,18 @@ fn kept(
     }
     // A node drawn under a computed key is in no list of keys, so one that is missing could be
     // in any script that draws a view.
+    // Files that share a script share its list, which is read once.
+    let parts: BTreeMap<_, _> = (scripts.values().flatten())
+        .map(|part| (Rc::as_ptr(part), part))
+        .collect();
     let hidden = own
         .union(unsettled)
-        .any(|node| !scripts.values().any(|script| script.0.contains(node)));
+        .any(|node| !parts.values().any(|part| part.0.contains(node)));
     others
         .iter()
         .flat_map(|(_, _, paths)| paths)
-        .map(|path| &scripts[path].0)
+        .flat_map(|path| &scripts[path])
+        .map(|part| &part.0)
         .any(|nodes| hidden && !nodes.is_empty() || !nodes.is_disjoint(unsettled))
         .then_some(Kept::Untraced)
 }

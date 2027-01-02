@@ -450,14 +450,14 @@ pub(crate) fn record_policies(
     plan: &Plan,
     census: &mut Census,
     split: &crate::native_route::SplitOutcome,
-    files: &Files,
+    site: crate::inline_scripts::Site<'_>,
     import_map: &crate::chunk_api::ImportMap,
     head: &crate::chunk_api::HeadSources,
 ) -> Result<(), String> {
     if let Some(regions) = &mut census.regions {
         regions["policies"] = crate::chunk_api::policies(
             &split.scripted,
-            files,
+            site,
             import_map,
             split.verified_template_modules,
             plan.facts.links_wasm(),

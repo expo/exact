@@ -348,7 +348,7 @@ fn request_export_rollback_leaves_a_completed_sibling_loadable() {
         .archive(&census, &prepared.plan)
         .unwrap();
     let pending = archive
-        .stage(parent.path(), &digests, &prepared.files)
+        .stage(parent.path(), &digests, (&prepared.files).into())
         .unwrap();
     let built = build_public(&second, None, &["lookup"]);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
@@ -634,6 +634,7 @@ fn request_export_checks_the_staged_server_before_publishing() {
     let error = output::publish_recorded(
         &site.out,
         prepared.files,
+        &prepared.inline,
         prepared.receipt,
         &mut prepared.assets,
         crate::Measure::RawOnly,

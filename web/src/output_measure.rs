@@ -18,15 +18,19 @@ pub enum Measure {
 /// Measure exact quality-11 / window-22 Brotli sizes across distinct `(revision, bytes)` blobs
 /// in parallel.
 pub(crate) fn measure_brotli_parallel(
-    blobs: Vec<(String, &[u8])>,
+    blobs: Vec<(String, Vec<&[u8]>)>,
     jobs: &CheckJobs,
 ) -> Result<(BTreeMap<String, usize>, usize), Box<Diagnostic>> {
-    let total_bytes = blobs.iter().map(|(_, bytes)| bytes.len()).sum();
+    let length = |pieces: &[&[u8]]| pieces.iter().map(|piece| piece.len()).sum::<usize>();
+    let total_bytes = blobs.iter().map(|(_, pieces)| length(pieces)).sum();
     let sizes = in_parallel(
         &blobs,
         jobs,
-        |(_, bytes)| bytes.len(),
-        |(_, bytes)| brotli_bytes(bytes),
+        |(_, pieces)| length(pieces),
+        |(_, pieces)| match pieces.as_slice() {
+            [bytes] => brotli_bytes(bytes),
+            _ => brotli_bytes(&pieces.concat()),
+        },
     );
     let sizes = blobs.into_iter().zip(sizes);
     let sizes = sizes.map(|((revision, _), size)| Ok::<_, Box<Diagnostic>>((revision, size?)));

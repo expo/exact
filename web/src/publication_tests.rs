@@ -52,7 +52,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         own_groups: false,
         group_keys: false,
     };
-    crate::tab_keys::emit(&mut html, None, script, None);
+    crate::tab_keys::emit(&mut html, None, script, None, None);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());
     assert!(html.capacity() < 2 * size);
 }
@@ -182,7 +182,7 @@ fn parallel_measure_matches_sequential() {
     let (par, total) = measure_brotli_parallel(
         payloads
             .iter()
-            .map(|(rev, bytes)| (rev.clone(), bytes.as_slice()))
+            .map(|(rev, bytes)| (rev.clone(), vec![bytes.as_slice()]))
             .collect(),
         &Default::default(),
     )

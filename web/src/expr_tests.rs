@@ -1351,7 +1351,14 @@ fn seeded_fixed_buttons_share_only_a_root_press_on_the_rendered_page() {
         files.insert(name.to_owned(), html.into_bytes());
     }
     let pages = files.keys().cloned().collect();
-    crate::tx_lazy::maybe_wrap_documents(&plan, &opts, &census, &pages, &mut files);
+    crate::tx_lazy::maybe_wrap_documents(
+        &plan,
+        &opts,
+        &census,
+        &pages,
+        &mut files,
+        &mut Default::default(),
+    );
     for (name, bytes) in files {
         let page = String::from_utf8(bytes).unwrap();
         assert_eq!(page.contains("function _boot("), name == "long");

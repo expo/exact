@@ -65,6 +65,9 @@ pub(crate) struct Page {
     pub app_head: String,
     pub activation: std::sync::Arc<String>,
     pub activation_view: Option<std::ops::Range<usize>>,
+    /// The texts in `activation` that name this document's address. The rest of it can be the
+    /// script of other documents too.
+    pub own: Vec<String>,
     /// The data split passes the document root to the route module.
     pub activation_module: bool,
     /// The script runs turns and holds every binding that the app can change. The script without turns
@@ -584,6 +587,7 @@ pub(crate) fn project_plan<'p>(
                         .insert_str(crate::expr::SCRIPT_START.len(), &entry);
                 }
                 page.shift_activation_view(entry.len());
+                page.own.push(entry);
             }
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             crate::markup::row::finish(context.census, &mut page);

@@ -473,7 +473,16 @@ pub(crate) fn publish_with_measure(
     measure: Measure,
 ) -> Result<Outcome, Box<Diagnostic>> {
     let (assets, jobs) = (&mut Default::default(), &Default::default());
-    publish_recorded(out, files, None, assets, measure, jobs, None)
+    publish_recorded(
+        out,
+        files,
+        &Default::default(),
+        None,
+        assets,
+        measure,
+        jobs,
+        None,
+    )
 }
 
 /// The name a case-insensitive filesystem that ignores canonical Unicode equivalence
@@ -664,6 +673,7 @@ pub(crate) fn emit_plan(out: &Path, plan: &[u8]) -> Result<(), Box<Diagnostic>> 
 pub(crate) fn publish_recorded(
     out: &Path,
     files: BTreeMap<String, Vec<u8>>,
+    inline: &crate::inline_scripts::Inline,
     receipt: Option<crate::build_record::Receipt>,
     assets: &mut crate::assets::Cache,
     measure: Measure,
@@ -675,6 +685,7 @@ pub(crate) fn publish_recorded(
         .flat_map(|asset| &mut asset.files)
         .map(|file| (file.path.clone(), file))
         .collect();
+    let site = crate::inline_scripts::Site::new(&files, inline);
     let names: BTreeSet<_> = files.keys().chain(assets.keys()).cloned().collect();
     let mut keys = BTreeMap::new();
 
@@ -724,14 +735,14 @@ pub(crate) fn publish_recorded(
     // ExactBrotli runs in parallel across distinct digests while RawOnly
     // skips Brotli compression altogether (`LLP 1243.001` D1).
     let mut revisions: BTreeMap<&str, String> = BTreeMap::new();
-    let mut distinct_blobs: BTreeMap<String, &[u8]> = BTreeMap::new();
-    for (name, bytes) in &files {
-        let revision = assets.get(name).map_or_else(
-            || format!("{:x}", Sha256::digest(bytes)),
-            |asset| asset.digest.clone(),
-        );
+    let mut distinct_blobs = BTreeMap::new();
+    for name in files.keys() {
+        let pieces = site.pieces(name).expect("a listed file");
+        let revision = assets
+            .get(name)
+            .map_or_else(|| site.digest(name), |asset| asset.digest.clone());
         if measure == Measure::ExactBrotli {
-            distinct_blobs.entry(revision.clone()).or_insert(bytes);
+            distinct_blobs.entry(revision.clone()).or_insert(pieces);
         }
         revisions.insert(name, revision);
     }
@@ -760,7 +771,7 @@ pub(crate) fn publish_recorded(
         };
         let published = out.join(name);
         let asset = assets.get_mut(name);
-        let (raw, brotli, revision) = if let Some(bytes) = files.get(name) {
+        let (raw, brotli, revision) = if let Some(pieces) = site.pieces(name) {
             let revision = revisions
                 .remove(name.as_str())
                 .expect("precomputed revision for in-memory file");
@@ -769,9 +780,10 @@ pub(crate) fn publish_recorded(
                 .write(true)
                 .create_new(true)
                 .open(&path)
-                .and_then(|mut file| file.write_all(bytes))
+                .and_then(|mut file| (pieces.iter()).try_for_each(|piece| file.write_all(piece)))
                 .map_err(write_refusal)?;
-            (bytes.len() as u64, brotli, revision)
+            let bytes: usize = pieces.iter().map(|piece| piece.len()).sum();
+            (bytes as u64, brotli, revision)
         } else {
             let asset = asset
                 .as_ref()
@@ -805,7 +817,7 @@ pub(crate) fn publish_recorded(
     let digests = artifacts.iter().map(|a| a.revision.clone());
     let digests = names.iter().cloned().zip(digests).collect();
     let private = server
-        .map(|server| server.stage(parent, &digests, &files))
+        .map(|server| server.stage(parent, &digests, site))
         .transpose()?;
     let mut receipt = receipt
         .map(|r| r.stage(out, stage.path(), digests))

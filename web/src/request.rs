@@ -376,7 +376,7 @@ impl Server {
         plan: &Plan,
         census: &Census,
         shared: &route_documents::Shared,
-        files: &BTreeMap<String, Vec<u8>>,
+        site: crate::inline_scripts::Site<'_>,
         openers: native_route::Openers,
         keys: BTreeMap<String, crate::tab_keys::Selection>,
         row_paths: BTreeSet<String>,
@@ -387,7 +387,7 @@ impl Server {
         } else {
             Places::new(plan)
         };
-        Self::from_pages(plan, census, pages, places, files, false)
+        Self::from_pages(plan, census, pages, places, site, false)
     }
 
     fn from_pages(
@@ -395,7 +395,7 @@ impl Server {
         census: &Census,
         shared: Pages,
         places: Places,
-        files: &BTreeMap<String, Vec<u8>>,
+        site: crate::inline_scripts::Site<'_>,
         loading: bool,
     ) -> Result<Self, Box<Diagnostic>> {
         let routing = plan.shared_routing();
@@ -404,9 +404,8 @@ impl Server {
             .map_err(projection::unsupported)?
             .ok_or_else(|| projection::unsupported("Declare a router for request rendering"))?;
         let missing = if plan.routes.iter().any(|r| r.notfound) {
-            files
-                .get("404.html")
-                .map(|bytes| String::from_utf8(bytes.clone()))
+            site.whole("404.html")
+                .map(|bytes| String::from_utf8(bytes.into_owned()))
                 .transpose()
                 .map_err(|e| projection::unsupported(e.to_string()))?
                 .unwrap_or_default()
@@ -420,7 +419,7 @@ impl Server {
         let verify_all = loading || config.export;
         let public = &config.public;
         public::check(plan, public).map_err(projection::unsupported)?;
-        let recipe = Recipe::new(plan, census, &shared, files, public);
+        let recipe = Recipe::new(plan, census, &shared, site, public);
         let packages = public::package_reads(plan);
         let mut policies = BTreeMap::new();
         let mut interactive = BTreeMap::new();
@@ -461,10 +460,9 @@ impl Server {
             if matches!(decision, Policy::Refuse(_)) || !keep && !verify_all {
                 continue;
             }
-            let html = files
-                .get(file)
-                .and_then(|bytes| std::str::from_utf8(bytes).ok());
+            let html = site.text(file);
             let page = html
+                .as_deref()
                 .ok_or_else(|| Refusal::from("Missing request document"))
                 .and_then(|html| {
                     Shell::new(plan, census, &recipe, &shared, (published, file), html)

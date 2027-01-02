@@ -1,7 +1,7 @@
 //! The release plan and the inputs a request cannot recover from its published documents
 //! (LLP 1153.004 §10). Route policies and browser-only reads are derived again at load.
 use super::*;
-use crate::{build_record, diagnostic, Build};
+use crate::{build_record, diagnostic, inline_scripts::Site, Build};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -380,7 +380,7 @@ impl Archive {
         mut self: Box<Self>,
         parent: &Path,
         digests: &BTreeMap<String, String>,
-        files: &BTreeMap<String, Vec<u8>>,
+        files: Site<'_>,
     ) -> Result<Staged, Box<Diagnostic>> {
         self.files.clone_from(digests);
         let mut write = || -> io::Result<_> {
@@ -489,7 +489,7 @@ fn load(
         origin,
         export: false,
     };
-    restore(archive, &files, config)
+    restore(archive, (&files).into(), config)
 }
 
 fn read_archive(private: &Path, sha256: &str) -> Result<Archive, String> {
@@ -523,11 +523,7 @@ pub(super) fn read_places(path: &Path, pin: &str) -> Option<Places> {
     serde_json::from_slice(&bytes).ok()
 }
 
-fn restore(
-    archive: Archive,
-    files: &BTreeMap<String, Vec<u8>>,
-    config: Preparation,
-) -> Result<Server, String> {
+fn restore(archive: Archive, files: Site<'_>, config: Preparation) -> Result<Server, String> {
     contract_lower::cx::link_style_grammars();
     let bytes = STANDARD
         .decode(archive.plan)

@@ -729,6 +729,7 @@ pub(crate) fn emit(
     root: Option<&str>,
     script: Script,
     import_map: Option<&mut std::ops::Range<usize>>,
+    place: Option<&mut crate::inline_scripts::Place>,
 ) {
     use crate::control_emission::{optional, pick};
 
@@ -781,6 +782,9 @@ pub(crate) fn emit(
                 .expect("a published document has a head")
         };
         html.splice(at..at, early.bytes());
+        if let Some(place) = place {
+            place.at += early.len();
+        }
         // Transaction maps precede this script in the head. Region maps follow it in the body.
         if let Some(range) = import_map.filter(|range| range.start >= at) {
             range.start += early.len();

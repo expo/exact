@@ -4,6 +4,7 @@
 //! bound to the final artifact SHA-256 and build-recipe SHA-256. Never embeds
 //! extra bytes into shipped HTML/JS (`hello` stays at `0 B` script / `118 B` Brotli).
 
+use crate::inline_scripts::Site;
 use crate::lowering::{self, Expr};
 use crate::plan::Plan;
 use serde::{Deserialize, Serialize};
@@ -17,12 +18,15 @@ pub fn canonical_artifact_bytes(files: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
     out
 }
 
-fn canonical(files: &BTreeMap<String, Vec<u8>>, mut write: impl FnMut(&[u8])) {
-    for (name, bytes) in files {
-        for field in [name.as_bytes(), bytes] {
-            write(&(field.len() as u64).to_le_bytes());
-            write(field);
-        }
+fn canonical<'a>(site: impl Into<Site<'a>>, mut write: impl FnMut(&[u8])) {
+    let site = site.into();
+    for name in site.files().keys() {
+        write(&(name.len() as u64).to_le_bytes());
+        write(name.as_bytes());
+        let pieces = site.pieces(name).expect("a listed file");
+        let length: usize = pieces.iter().map(|piece| piece.len()).sum();
+        write(&(length as u64).to_le_bytes());
+        pieces.into_iter().for_each(&mut write);
     }
 }
 
@@ -49,18 +53,22 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// Stream-hash a publication's emitted files in canonical order without allocating a
 /// concatenated buffer (`LLP 1243.001` D3).
 pub fn canonical_artifact_digest(files: &BTreeMap<String, Vec<u8>>) -> String {
+    artifact_digest(files.into())
+}
+
+fn artifact_digest(files: Site<'_>) -> String {
     let mut hasher = Sha256::new();
     canonical(files, |chunk| hasher.update(chunk));
     format!("{:x}", hasher.finalize())
 }
 
 /// Build a Stage 3 lowering witness for `plan` bound to `files` (stream-hashed) and `recipe_digest`.
-pub fn build_witness_for_files(
+pub(crate) fn build_witness_for_files(
     plan: &exact_plan::Plan,
-    files: &BTreeMap<String, Vec<u8>>,
+    files: Site<'_>,
     recipe_digest: &str,
 ) -> LoweringWitness {
-    build_witness_with_digest(plan, canonical_artifact_digest(files), recipe_digest)
+    build_witness_with_digest(plan, artifact_digest(files), recipe_digest)
 }
 
 /// Build a Stage 3 lowering witness for `plan` bound to `final_artifact_bytes` and `recipe_digest`.
