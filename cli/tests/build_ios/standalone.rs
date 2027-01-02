@@ -102,8 +102,10 @@ fn frame_health_selects_a_standalone_link_only_for_core() {
                 dmg["findings"][0]["fixes"][0]["action"]["argv"],
                 dmg["receipt"]["argv"]
             );
+            // The app names iOS, whose standalone link takes it. The preview's would not.
+            let strict = exact_cli::run(&["check", "--strict"].map(String::from), dir);
+            assert!(strict.findings.is_empty(), "{:?}", strict.findings);
             for command in [
-                "check --strict",
                 "check ios --host-pack pack",
                 "check ios --release --profile app-store",
                 "build ios --release --profile app-store --plan",

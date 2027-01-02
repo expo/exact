@@ -59,6 +59,17 @@ fn editable(sources: &Sources, unit: usize, root: &Path) -> bool {
             .starts_with(root)
 }
 
+/// `path` as a refusal shows it: from the app's root.
+pub(crate) fn shown_path(app_root: &Path, path: &Path) -> String {
+    let short = |path: &Path| path.strip_prefix(app_root).map(Path::to_path_buf).ok();
+    // The app's own file keeps the path it was given, which may lead through a link.
+    short(path)
+        .or_else(|| short(&path.canonicalize().ok()?))
+        .unwrap_or_else(|| path.to_path_buf())
+        .display()
+        .to_string()
+}
+
 impl Loader<'_, '_> {
     /// The module name for data code alone (`"contract": false`, LLP
     /// 1133.011 D12) that a `use` would bring, if one of `found` is.
@@ -266,14 +277,7 @@ impl Loader<'_, '_> {
 
     /// A unit's path as a refusal shows it: from the app's root.
     pub(super) fn shown(&self, unit: usize) -> String {
-        let path = &self.sources.paths[unit];
-        let short = |path: &Path| path.strip_prefix(self.app_root).map(Path::to_path_buf).ok();
-        // The app's own file keeps the path it was given, which may lead through a link.
-        short(path)
-            .or_else(|| short(&path.canonicalize().ok()?))
-            .unwrap_or_else(|| path.clone())
-            .display()
-            .to_string()
+        shown_path(self.app_root, &self.sources.paths[unit])
     }
 
     /// The specifier that brings unit `to` into unit `from`.
@@ -583,6 +587,26 @@ impl Loader<'_, '_> {
         Ok(())
     }
 
+    /// The files beside those that the loaded `by platform` lines name, which some target reads in
+    /// their place.
+    fn platform_files(&self) -> HashSet<PathBuf> {
+        let mut files = HashSet::new();
+        for (unit, path) in self.units.iter().zip(&self.sources.paths) {
+            let uses = unit.file.uses.iter().filter(|u| u.by_platform);
+            let members = unit.file.components.iter().flat_map(|c| &c.members.lines);
+            let members = members.filter(|line| line.by_platform);
+            let named = (uses.map(|u| &u.path)).chain(members.map(|line| &line.path));
+            for named in named {
+                let dir = path.parent().unwrap_or(Path::new("."));
+                let siblings = crate::MODULE_TARGETS
+                    .iter()
+                    .flat_map(|target| crate::platform_siblings(named, target));
+                files.extend(siblings.filter_map(|file| dir.join(file).canonicalize().ok()));
+            }
+        }
+        files
+    }
+
     /// Load each neighbour of the root that nothing reached and `left_out`
     /// does not name, as a unit no `use` names; for each, the source ids its
     /// load added. One that does not load is put back as it was.
@@ -592,6 +616,7 @@ impl Loader<'_, '_> {
         left_out: &HashSet<PathBuf>,
     ) -> Vec<(PathBuf, std::ops::Range<usize>)> {
         let mut beside = Vec::new();
+        let platform_files = self.platform_files();
         let policy_root = self.cx.policy_root().map(Path::to_path_buf);
         for key in unreached(root_key, policy_root.as_deref(), |key| {
             self.cache.contains_key(key)
@@ -601,7 +626,8 @@ impl Loader<'_, '_> {
             else {
                 continue;
             };
-            if left_out.contains(&key) || self.cache.contains_key(&key) {
+            let passed = left_out.contains(&key) || platform_files.contains(&key);
+            if passed || self.cache.contains_key(&key) {
                 continue;
             }
             let (units, cache) = (self.units.len(), self.cache.clone());

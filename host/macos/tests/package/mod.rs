@@ -7,6 +7,7 @@ mod frame_health;
 mod login_item;
 mod probe;
 mod reminders;
+mod rows;
 
 pub(super) enum WindowMode {
     Offscreen,

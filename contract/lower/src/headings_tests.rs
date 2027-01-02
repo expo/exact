@@ -44,3 +44,15 @@ fn fixed_and_all_present_font_shorthands_omit_implied_heading_weight() {
         vec![Some("-exact-heading-title-weight".to_owned())]
     );
 }
+
+#[test]
+fn a_heading_around_a_link_has_the_style_of_its_level() {
+    let linked = |heading: &str| {
+        format!("component App:\n  view:\n    {heading}:\n      link \"Fair opens\" href=\"https://a.test\"\n")
+    };
+    assert_eq!(
+        font_weight_literals(&linked("h2")),
+        vec![Some("-exact-heading-title-weight".to_owned())]
+    );
+    assert!(font_weight_literals(&linked("column role=\"heading\" aria-level=2")).is_empty());
+}

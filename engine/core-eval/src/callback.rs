@@ -28,7 +28,21 @@ pub fn local(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         .locals
         .get(f.locals_base + i as usize)
         .ok_or_else(|| Trap::BadScope { pc: s.pc, depth: i })?;
-    f.stack.push(value.clone());
+    // Keep outer markers observable. A field just beyond the callback
+    // reads the resulting list.
+    let field = s.operand >> 32;
+    let read = if field != 0 && f.active_callback().is_some_and(|c| f.next < c.end) {
+        let pc = f
+            .steps
+            .get(f.next)
+            .ok_or_else(|| Trap::Malformed { pc: s.pc })?
+            .pc;
+        f.next += 1;
+        super::expressions::record_field(value, (field - 1) as u16, pc)?
+    } else {
+        value.clone()
+    };
+    f.stack.push(read);
     Ok(())
 }
 pub fn drop_local(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {

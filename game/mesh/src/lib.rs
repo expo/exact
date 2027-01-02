@@ -535,10 +535,11 @@ impl Producer for Meshes {
             for part in 0..keeps as u32 {
                 let held = &mut self.models[model as usize];
                 let (tint, payload) = &mut held.materials[part as usize];
-                let bytes = material(&held.model.parts[part as usize].pose, *tint);
+                let mut make =
+                    || out.payload(&material(&held.model.parts[part as usize].pose, *tint));
                 let payload = match self.faults[MeshFault::MaterialEach as usize] {
-                    true => out.payload(&bytes),
-                    false => *payload.get_or_insert_with(|| out.payload(&bytes)),
+                    true => make(),
+                    false => *payload.get_or_insert_with(make),
                 };
                 let words = [u32::from_le_bytes(mesh.tint), model << 16 | part];
                 let draw = Draw::new(key(model, part) | index as u64);

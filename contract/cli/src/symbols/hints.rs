@@ -32,6 +32,9 @@ pub(crate) fn authored_action_hints<E: Into<CompileError>>(
                 }]);
             }
         }
+        if error.id == "type-persist-key" {
+            error.related = other_owner(file, error).into_iter().collect();
+        }
         if matches!(
             error.id.as_str(),
             "type-unknown-name" | "type-unknown-function"
@@ -65,6 +68,25 @@ fn task_call(file: &File, span: Span) -> Option<RelatedLocation> {
             "To give `{}` a fresh timer each time the arm opens, add `key=\"preview\"` to the call that owns the enclosing state.",
             child.declared_name()
         ),
+    })
+}
+
+/// The member that the message names second. Two instances of one store have one declaration, and
+/// their `store` lines are added to every error in it.
+fn other_owner(file: &File, error: &CompileError) -> Option<RelatedLocation> {
+    let root = file.components.first()?;
+    let name = error.message.split('`').nth(3)?;
+    let bindings = root.states.iter().chain(&root.derives);
+    let mut members = (bindings.map(|b| (&b.name, b.span)))
+        .chain(root.resources.iter().map(|r| (&r.name, r.span)))
+        .chain(root.mutations.iter().map(|m| (&m.name, m.span)))
+        .chain(file.routes.iter().map(|r| (&r.slot, r.span)));
+    let (_, span) = members.find(|(n, _)| *n == name)?;
+    let own = (span.source_id, span.line) == (error.span.source_id, error.span.line);
+    (!own).then(|| RelatedLocation {
+        span,
+        file: None,
+        note: format!("`{name}` is declared here"),
     })
 }
 

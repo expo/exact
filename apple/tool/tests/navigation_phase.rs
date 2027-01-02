@@ -1482,19 +1482,7 @@ mod shard_list;
 #[test]
 fn ignored_painted_navigation_shards_cover_the_harness() {
     let command = "cargo test -p exact-apple-tool --test navigation_phase";
-    let covered_elsewhere = [
-        "field_turn::field_echoes_keep_native_input_and_bound_state",
-        "field_turn::field_lifetime::a_change_only_field_keeps_its_return_value_as_the_next_baseline",
-        "field_turn::field_lifetime::committing_a_superseded_marked_draft_keeps_the_assignment",
-        "field_turn::field_lifetime::controlled_field_answer_identity",
-        "field_turn::field_lifetime::focus_checks_the_editor_and_its_authored_ancestors",
-        "field_turn::field_lifetime::marked_field_edits_retire_when_their_posts_drain",
-        "field_turn::field_lifetime::postponed_assignment_follows_the_buffered_candidate",
-        "field_turn::field_lifetime::return_between_unmark_and_settlement_delivers_once",
-        "field_turn::native_keyboard_bursts_keep_the_full_text",
-        "field_turn::native_keyboard_return_reaches_the_authored_submit",
-        "field_turn::return_follows_buffered_text_and_preserves_platform_defaults",
-        "viewport_work::viewport_cover_reads_follow_placed_outlets",
-    ];
+    let mut covered_elsewhere = field_turn::FIELD_CHECKS.to_vec();
+    covered_elsewhere.push("viewport_work::viewport_cover_reads_follow_placed_outlets");
     shard_list::assert_ignored_shards(&root(), command, &covered_elsewhere);
 }

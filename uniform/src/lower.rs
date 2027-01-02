@@ -492,8 +492,10 @@ const TALLEST: f32 = 512.;
 /// sides are in one number of 24 bits.
 pub(crate) const WIDEST: u32 = 4095;
 
-/// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
-pub(crate) const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
+// A tile can be a full signed pixel range away from its place on screen.
+// The bounds stay finite so arithmetic on them is defined on every GPU.
+const PIXEL_SPAN: f32 = u32::MAX as f32;
+pub(crate) const UNCLIPPED: [f32; 4] = [-PIXEL_SPAN, -PIXEL_SPAN, PIXEL_SPAN, PIXEL_SPAN];
 
 /// A position in device pixels, to a 256th of one. At 2.75 of them a point a box that is as wide as
 /// the screen is otherwise a hair narrower, and does not cover it.
