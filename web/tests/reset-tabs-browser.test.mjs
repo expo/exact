@@ -286,6 +286,20 @@ beforeAll(async()=>{
   servers.faded=publish('faded',faded,{web_routes:{client_shell:true,transition:'fade'}});
   servers.beating=publish('beating',beating,{web_routes:{client_shell:true,transition:'fade'}});
   servers.twice=publish('twice',twice);
+  const pages=Array.from({length:7},(_,i)=>'page'+i);
+  const views=['home','login',...pages].map(name=>
+    '      if top(nav).name == "' + name + '":\n'+
+    (name==='login'?'        text "Sign in"\n':'')+
+    Array.from({length:48},(_,i)=>'        text "' + name + ' row ' + i + '"').join('\n')).join('\n');
+  servers.split=publish('split',twice.replace('Home:', 'render=client').replace('Login\n',
+    'render=client\n'+pages.map(name=>'  '+name+' "/'+name+'" render=client\n').join(''))
+    .split('      outlet')[0]+views+'\n',{web_routes:{client_shell:true}});
+  servers.ask=publish('ask',twice.replace('when token != "" else','when guard.join("") != "" else')
+    .replace('component App:', 'source check() -> string[]:\n  origin serving\n  url "/pair?who=guard&token=yes"\ncomponent App:\n  resource guard = check()')
+    .replace('when token != ""\n','when token != "" && top(nav).name == "home"\n')
+    .replace('nav = reset(nav, "/")','nav = reset(nav, "/login")')
+    .replace('      outlet','      text token testId="token"\n      outlet'));
+
   servers.themed=publish('themed',themed,{web_settings:{version:1,slots:{theme:{from:[{key:'old-theme'}]}}}});
   browser=await suiteBrowser('chromium',{needs:['bfcache'],ignoreDefaultArgs:['--disable-back-forward-cache']});
 },120000);
@@ -521,6 +535,139 @@ for(const [what,names] of [['switches to another person',['Bo']],['signs out and
     }finally{await context.close();}
   },30000);
 
+test('a sign-out clears the old view while the script of the next one loads',async()=>{
+  const context=await browser.newContext(),resume=Promise.withResolvers();
+  try{
+    const [first,second]=[await context.newPage(),await context.newPage()];
+    await visit(second,servers.split,'/login');
+    await press(second,'Ann');
+    await shows(second,'rows','ann');
+    await visit(first,servers.split);
+    await shows(first,'rows','ann');
+    const held=Promise.withResolvers();
+    await first.route('**/regions/**',async route=>{
+      const response=await route.fetch();
+      if((await response.text()).includes('Sign in')){
+        held.resolve();
+        await resume.promise;
+      }
+      await route.fulfill({response});
+    });
+    await press(second,'Leave');
+    await held.promise;
+    expect(await first.getByTestId('rows').textContent()).toBe('');
+    resume.resolve();
+    await first.getByText('Sign in',{exact:true}).waitFor();
+  }finally{resume.resolve();await context.close();}
+},15000);
+
+test('a broadcast alone switches people when storage fails and then lags behind',async()=>{
+  const context=await browser.newContext();
+  try{
+    const [first,second]=[await context.newPage(),await context.newPage()];
+    for(const page of [first,second])await visit(page,servers.twice);
+    await press(first,'Ann');
+    for(const page of [first,second])await shows(page,'rows','ann');
+    await first.evaluate(()=>{
+      window.left=true;
+      const read=Storage.prototype.getItem,old={...localStorage};
+      let attempts=0;
+      Storage.prototype.getItem=function(key){
+        if(key.startsWith('exact:af:')){
+          if(++attempts===1)throw Error('Storage is busy');
+          if(attempts===3)Storage.prototype.getItem=read;
+        }
+        return attempts<3&&this===localStorage?old[key]??null:read.call(this,key);
+      };
+    });
+    await press(second,'Bo');
+    await shows(first,'rows','bo');
+    // If the store stays unavailable, the tab must not ask again with Bo's token.
+    await first.evaluate(()=>{
+      const read=Storage.prototype.getItem;
+      Storage.prototype.getItem=function(key){
+        if(this===localStorage)throw Error('Storage is unavailable');
+        return read.call(this,key);
+      };
+    });
+    await press(second,'Ann');
+    await first.getByText('Sign in',{exact:true}).waitFor();
+    await shows(first,'rows','');
+    await second.reload();
+    await shows(second,'rows','ann');
+  }finally{await context.close();}
+},15000);
+
+test('a guard that must ask again sends no request for the old page with the new token',async()=>{
+  const context=await browser.newContext();
+  try{
+    const [first,second]=[await context.newPage(),await context.newPage()];
+    await visit(second,servers.ask,'/login');
+    await press(second,'Ann');
+    await shows(second,'token','ann');
+    await visit(first,servers.ask);
+    await shows(first,'rows','ann');
+    await first.evaluate(()=>{
+      window.left=true;
+      const send=window.fetch;
+      window.asked=[];
+      window.fetch=(url,...args)=>{
+        if(String(url).includes('token=bo'))window.asked.push(String(url));
+        return send(url,...args);
+      };
+    });
+    await press(second,'Bo');
+    await shows(first,'token','bo');
+    expect(await first.evaluate(()=>window.asked)).toEqual([]);
+    expect(new URL(first.url()).pathname).toBe('/login');
+  }finally{await context.close();}
+},15000);
+
+test('an unrelated storage event reads no settings and an abandoned save expires',async()=>{
+  const context=await browser.newContext();
+  try{
+    const page=await context.newPage();
+    await visit(page,servers.plain);
+    await press(page,'Ann');
+    await shows(page,'rows','Oak');
+    const reads=await page.evaluate(()=>{
+      const read=Storage.prototype.getItem,seen=[];
+      Storage.prototype.getItem=function(key){seen.push(key);return read.call(this,key);};
+      const change=key=>dispatchEvent(new StorageEvent('storage',{storageArea:localStorage,key,newValue:localStorage[key]}));
+      const reset=document.documentElement.outerHTML.match(/exact:af:[\w-]+/)[0];
+      change('unrelated');
+      change('exact:saves:'+reset);
+      Storage.prototype.getItem=read;
+      const key=Object.keys(localStorage).find(k=>k.endsWith(':token'));
+      localStorage.setItem('exact:saves:'+reset,Date.now());
+      localStorage.setItem(key,'"bo"');
+      change(key);
+      return seen;
+    });
+    expect(reads).toEqual([]);
+    await shows(page,'token','bo');
+  }finally{await context.close();}
+},15000);
+
+test('a refusal after writing history keeps the saved values and the last reset',async()=>{
+  const context=await browser.newContext();
+  try{
+    const page=await context.newPage();
+    await visit(page,servers.twice);
+    await press(page,'Ann');
+    await shows(page,'rows','ann');
+    const saved=await page.evaluate(()=>{
+      const before={...localStorage};
+      let refused=false;
+      window.scrollTo=()=>{refused=true;throw Error('Scroll refused');};
+      [...document.querySelectorAll('button')].find(button=>button.textContent==='Forget').click();
+      return {refused,before,after:{...localStorage}};
+    });
+    expect(saved.refused).toBe(true);
+    expect(saved.after).toEqual(saved.before);
+  }finally{await context.close();}
+},15000);
+
 test('a tab forgets the values when another forgets them and signs out',async()=>{
   const context=await browser.newContext();
   try{
@@ -530,15 +677,18 @@ test('a tab forgets the values when another forgets them and signs out',async()=
     for(const page of [first,second])await shows(page,'rows','ann');
     // The first tab hears of each step of the sign-out before the next one.
     await second.evaluate(()=>{
+      window.removed=[];
       for(const name of ['setItem','removeItem']){
         const step=Storage.prototype[name];
         Storage.prototype[name]=function(...args){
+          if(name==='removeItem'&&args[0].startsWith('exact:persist:'))window.removed.push(args[0]);
           for(const end=Date.now()+40;Date.now()<end;);
           return step.apply(this,args);
         };
       }
     });
     await press(second,'Forget');
+    expect(await second.evaluate(()=>window.removed.length)).toBe(2);
     for(const page of [second,first]){
       await shows(page,'rows','');
       await page.getByText('Sign in').waitFor();

@@ -201,7 +201,7 @@ let routeAuthGen=routeAfRead()?.g||'0'/*guards{*/,routeFenceBusy=false/*}else{*/
 /*restored{*/let routeRestart=false;function routeEndRestored(){routeRestart=true;
 /*app.restored*/
 }
-/*}else{*//*}restored*//*guards{*/function routeAfOpenBc(){try{const c=new BroadcastChannel(routeAfKey);c.unref?.();c.onmessage=e=>{const d=e.data;if(d&&d.n!==routeTabNonce)/*asks{*/if(d.done)routeFenceDone(d.w||d.done!==routeAuthGen);else/*}else{*//*}asks*/ /*saves{*/if(persistTold(d))/*}else{*//*}saves*/routeFenceSync(d.g,d.u,false/*asks{*/,d.w/*}else{*//*}asks*/);};return c;}catch{return null;}}
+/*}else{*//*}restored*//*guards{*/function routeAfOpenBc(){try{const c=new BroadcastChannel(routeAfKey);c.unref?.();c.onmessage=e=>{const d=e.data;if(d&&d.n!==routeTabNonce)/*asks{*/if(d.done)routeFenceDone(d.w||d.done!==routeAuthGen);else/*}else{*//*}asks*/ /*saves{*/persistTold(d,()=>/*}else{*//*}saves*/routeFenceSync(d.g,d.u,false/*asks{*/,d.w/*}else{*//*}asks*/)/*saves{*/)/*}else{*//*}saves*/;};return c;}catch{return null;}}
 let routeAfBc/*asked{*//*}else{*/=routeAfOpenBc()/*}asked*/,routeCleared;/*}else{*//*}guards*/
 /*asks{*/let routeWaiting=0;
 function routeFenceWait(on){
@@ -231,10 +231,11 @@ function routeFenceCommit(){
   /*asks{*/routeFenceWait(payload.w);/*}else{*//*}asks*/
   routeFenceNext=null;
   routeAuthGen=payload.g;
-  /*saves{*/persistFence(()=>{payload.s=routeAfStore(payload);});/*}else{*/routeAfStore(payload);/*}saves*/
+  /*saves{*/if(typeof $hearReset==='function')$reset=payload.g;
+  persistFence(()=>{payload.s=routeAfStore(payload);});/*}else{*/routeAfStore(payload);/*}saves*/
   /*guards{*/try{routeAfBc?.postMessage(payload);}catch{}/*}else{*//*}guards*/
 }
-/*}else{*//*}local-fence*//*guards{*/function routeFenceSync(gen,url,cleared/*asks{*/,wait/*}else{*//*}asks*/){const cur=Math.max(0,routeAfNum(routeAuthGen)),ng=cleared?Math.max(cur+1,Date.now()):routeAfNum(gen);if(ng<0||(!cleared&&ng<=cur))return;/*restored{*/routeEndRestored();/*}else{*//*}restored*/routeAuthGen=String(ng);/*fresh{*/routeAfTab();/*}else{*//*}fresh*/if(cleared)routeCleared=routeAuthGen;
+/*}else{*//*}local-fence*//*guards{*/function routeFenceSync(gen,url,cleared/*asks{*/,wait/*}else{*//*}asks*/){const cur=Math.max(0,routeAfNum(routeAuthGen)),ng=cleared?/*saves{*/0/*}else{*/Math.max(cur+1,Date.now())/*}saves*/:routeAfNum(gen);if(ng<0||(!cleared&&ng<=cur))return;/*restored{*/routeEndRestored();/*}else{*//*}restored*/routeAuthGen=String(ng);/*fresh{*/routeAfTab();/*}else{*//*}fresh*/if(cleared)routeCleared=routeAuthGen;
   /*asks{*/routeSettled=new Set();routeAsk=wait?'later':'now';routeFenceWait(wait);/*}else{*//*}asks*/
   if(!published||routeFenceBusy)return;
   /*split-blur{*/if(turn.waits){
@@ -244,18 +245,25 @@ function routeFenceCommit(){
   }/*}else{*//*}split-blur*/
   let safeUrl='/';if(typeof url==='string'&&url){try{safeUrl=routeURL(url,true).url;}catch{safeUrl='/';}}const top=routeTop();
   /*stays{*/let stays=false;/*}else{*//*}stays*/
-  if(typeof routeAdmit==='function'&&top&&!cleared){try{
+  /*saves{*/const admit=()=>{
+  /*}else{*//*}saves*/if(typeof routeAdmit==='function'&&top&&!cleared){try{
     if([nav.stack,...(nav.tabs??[]).map(t=>t[1])].every(stack=>stack.every(e=>{
       const {redirected,held}=routeAdmit(routeURL(e[2],true));
       return !redirected&&!held;
     })))/*stays{*/stays=true;/*}else{*/return;/*}stays*/
   }catch{}}
-  routeFenceBusy=true;try{/*saves{*/if(typeof $hearReset==='function')$hearReset();/*}else{*//*}saves*//*client{*/$clientFence/*}else{*/turn/*}client*/((/*client{*/refused/*}else{*//*}client*/)=>{/*saves{*/if(!cleared&&typeof persistHear==='function')persistHear();/*}else{*//*}saves*//*answers{*/$dropAnswers();/*}else{*//*}answers*/
+  /*saves{*/};
+  /*}else{*//*}saves*/routeFenceBusy=true;try{/*client{*/$clientFence/*}else{*/turn/*}client*/((/*client{*/refused/*}else{*//*}client*/)=>{/*saves{*/
+    persistHear(undefined,cleared);
+    if(typeof $hearReset==='function')$hearReset(routeAuthGen);
+    admit();
+    /*}else{*//*}saves*//*answers{*/$dropAnswers();/*}else{*//*}answers*/
     /*refusable-tabs{*/routeRefused=true;/*}else{*//*}refusable-tabs*/
     /*stays{*/if(stays)return;/*}else{*//*}stays*/
     /*client{*/if(refused)return;/*}else{*//*}client*/
     nav=routeMove('open',typeof routeShape==='function'?routeShape({tabs:[],tab:'',next:nav.next}):{stack:[],next:nav.next},safeUrl);
-  });/*restored{*/if(stays)writeRecord({});/*}else{*//*}restored*/}catch{}finally{routeFenceBusy=false;}}
+    /*saves{*//*refusable-tabs{*/routeCleans(published.next);
+    /*}else{*//*}refusable-tabs*//*}else{*//*}saves*/});/*saves{*/if(typeof $forgetAsked==='function')$forgetAsked();/*}else{*//*}saves*//*restored{*/if(stays)writeRecord({});/*}else{*//*}restored*/}catch{}finally{routeFenceBusy=false;}}
 function routeFencePoll(){
   const rec=routeAfRead();
   if(!rec){if(routeAuthGen!=='0'&&routeAuthGen!==routeCleared)routeFenceSync(null,'/',true);}
@@ -333,7 +341,7 @@ let routeStart;
   /*}else{*//*}stamp-skip*//*owner-kept{*/const router=nav,version=keptVersion,kept=keptCopy();/*}else{*//*}owner-kept*/
   writeRecord({/*commit-blur{*//*}else{*//*keep-arrival{*/...arrival,/*}else{*//*}keep-arrival*//*}commit-blur*//*cover{*/...anew&&{focus:void 0,scroll:void 0},/*}else{*//*}cover*/scope:routeScope,router:nav/*stacked{*/,presenters/*}else{*//*}stacked*//*owner-kept{*/,kept/*}else{*//*}owner-kept*/}/*retry-stamp{*/,published&&(url||traversing/*retry-receipt{*/||received/*}else{*//*}retry-receipt*/)/*}else{*//*}retry-stamp*//*commit-blur{*/,arrival/*}else{*//*}commit-blur*/);
   /*cover-place{*/if(stays)/*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/({focus,focusVisit,focusFrame,scroll});
-  /*}else{*//*}cover-place*//*local-fence{*/if(routeFenceNext)routeFenceCommit();/*}else{*//*}local-fence*/
+  /*}else{*//*}cover-place*//*local-fence{*//*saves{*//*}else{*/if(routeFenceNext)routeFenceCommit();/*}saves*//*}else{*//*}local-fence*/
   /*owner-kept{*/if(keptVersion===version){
     keptVersion=0;
     if(nav===router)for(const id in keptRows){

@@ -418,11 +418,6 @@ fn prepare_inner(
         plan.facts.route_options.sheets = sheets.collect();
     }
     census.read_settings(manifest, &mut plan)?;
-    census.web_auth = contract::web_auth(manifest).ok().flatten();
-    census.webpage_origin = manifest["app"]["origin"]
-        .as_str()
-        .or_else(|| manifest["app"]["webpageOrigin"].as_str())
-        .map(str::to_owned);
     if commands::selected(&plan).scheme {
         let id = manifest["app"]["id"]
             .as_str()

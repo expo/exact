@@ -75,54 +75,64 @@ function persistOpen(name) {
   return value;
 }
 /*origin{*//*shares{*/// What another tab has saved since. `named` is the key of an event, whose value can be gone.
-function persistNews(named) {
+function persistNews(named, empty) {
   const news = [];
   /*account{*/if (!persistPartition) return news;
   /*}else{*//*}account*/try {
     for (const row of PERSIST_SLOTS) {
       /*window{*/if (row[4]) continue;/*}else{*//*}window*/
-      const raw = globalThis.localStorage.getItem(row[1]);
+      const raw = empty ? null : globalThis.localStorage.getItem(row[1]);
       /*settings{*/// An imported value is saved under its own key until it changes.
-      if (raw === null && named !== row[1] && globalThis.localStorage.getItem(row[1] + ':import')) continue;
+      if (!empty && raw === null && named !== row[1] && globalThis.localStorage.getItem(row[1] + ':import')) continue;
       /*}else{*//*}settings*/const value = raw === null ? row.initial : persistDecode(row, raw);
       if (value === undefined) continue;
       const next = persistSnapshot(value);
-      if (next !== row.saved) news.push([row, value, next, raw]);
+      if (next !== row.saved) news.push([row, value, next, empty ? undefined : raw]);
     }
-  } catch { return []; }
+  } catch { return null; }
   return news;
 }
 // `heard` keeps `persistSave` from storing the value again. After a refused turn it can be old, so
 // `persistSave` compares it with the storage.
-function persistHear(named) {
-  for (const [row, value, next, raw] of persistNews(named)) {
+function persistHear(named, cleared) {
+  /*views{*/// A guarded page clears the old view while the new one loads.
+  turn.bare = true;
+  /*}else{*//*}views*/const slots = read();
+  for (const [row, value, next, raw] of persistNews(named, cleared) ?? persistNews(named, true)) {
     row.heard = [next, raw];
-    write(row[0], value);
+    slots[row[0]] = value;
   }
+  // The guard reads the slots in this turn, before its queued writes run.
+  restore(slots);
 }
-/*late{*/let persistLate;
-/*}else{*//*}late*/function persistAdopt(body, named) {
-  const run = () => {
-    /*late{*/persistLate = null;
-    /*}else{*//*}late*/persistHear(named);
-    body?.();
-  };
-  /*late{*/// The turn waits for a view. Another that waits takes its place, so the next accepted turn runs it again.
-  if (turn(run) === 'Deferred') persistLate = [body, named];
-  /*}else{*/turn(run);
-  /*}late*/
-}
-function persistChange({storageArea, key}) {
+let persistRetry;
+function persistChange(event, expired) {
+  const {storageArea, key} = event;
   if (hidden || !r.isConnected) return;
+  const saves = 'exact:saves:' + routeAfKey;
+  if (key === saves) {
+    if (!persistRetry || event.newValue !== null) return;
+  } else if (key !== null && !PERSIST_SLOTS.some(row => /*window{*/!row[4] && /*}else{*//*}window*/row[1] === key)) return;
   try {
     if (storageArea !== globalThis.localStorage) return;
-    /*fences{*/// The event of the `reset` itself comes after these values, and takes them together.
-    if (Date.now() - globalThis.localStorage.getItem('exact:saves:' + routeAfKey) < 1000) return;
-    /*}else{*//*}fences*/
+    // The reset follows the values. If the sending tab closes mid-save, try once without its mark.
+    const mark = storageArea.getItem(saves);
+    clearTimeout(persistRetry);
+    persistRetry = 0;
+    if (mark && mark !== expired && Date.now() - mark < 1000) {
+      persistRetry = setTimeout(() => persistChange(event, mark), 1000);
+      return;
+    }
   } catch { return; }
-  /*fences{*/// The storage can be ahead of its events.
-  if (typeof $hearReset === 'function') $hearReset();
-  /*}else{*//*}fences*/if (persistNews(key).length) persistAdopt(null, key);
+  // Storage can be ahead of the reset event.
+  if (typeof $hearReset === 'function') {
+    if (typeof routeFenceSync === 'function') {
+      const rec = routeAfRead();
+      if (rec && routeAfNum(rec.g) > routeAfNum(routeAuthGen)) return routeFenceSync(rec.g, rec.u, false, rec.w);
+    }
+    $hearReset();
+  }
+  if (persistNews(key)?.length) turn(() => persistHear(key));
 }
 /*}else{*/function persistChange({storageArea, key, newValue}) {
   if (/*account{*/!persistPartition || /*}else{*//*}account*/hidden || !r.isConnected) return;
@@ -202,14 +212,24 @@ function persistRemove(index, initial) {
 function persistFence(commit) {
   const saves = 'exact:saves:' + routeAfKey;
   try { globalThis.localStorage.setItem(saves, Date.now()); } catch {}
-  /*forget{*/for (const [run, ...args] of browserCommands ?? []) if (run === persistRemove) run(...args);
-  /*}else{*//*}forget*/persistSave();
-  commit();
+  persistSave();
+  /*forget{*/// Consume the forgets here so the command queue cannot repeat them after the reset.
+  for (let i = 0; i < browserCommands?.length;) {
+    const [run, ...args] = browserCommands[i];
+    if (run === persistRemove) {
+      browserCommands.splice(i, 1);
+      run(...args);
+    } else i++;
+  }
+  /*}else{*//*}forget*/commit();
   try { globalThis.localStorage.removeItem(saves); } catch {}
 }
-// The tab that sent this stored its `reset` beside the values. Without that record they can come later.
-function persistTold(sent) {
-  return !sent.s || routeAfNum(routeAfRead()?.g) >= routeAfNum(sent.g);
+// A broadcast can arrive before any of the writes. Wait for the last one, even across tasks.
+function persistTold(sent, receive, delay = 1) {
+  if (routeAfNum(routeAuthGen) >= routeAfNum(sent.g)) return;
+  if (!sent.s || routeAfNum(routeAfRead()?.g) >= routeAfNum(sent.g)) return receive();
+  if (delay < 1000) setTimeout(() => persistTold(sent, receive, delay * 2), delay);
+  else routeFenceSync(null, '/', true);
 }
 /*}else{*//*}fences*/function persistSave(/*forget{*/rows/*}else{*//*}forget*/) {/*account{*/
   if (!persistPartition) return;/*}else{*//*}account*/
@@ -223,7 +243,8 @@ function persistTold(sent) {
       if (next === undefined || row.saved === next) continue;
       /*shares{*/const heard = row.heard;
       row.heard = undefined;
-      if (heard?.[0] === next && heard[1] === globalThis.localStorage.getItem(key)) {
+      // If the reset reached us without its values, keep the defaults here only.
+      if (heard?.[0] === next && (heard[1] === undefined || heard[1] === globalThis.localStorage.getItem(key))) {
         row.saved = next;
         continue;
       }
@@ -243,9 +264,4 @@ function persistTold(sent) {
       row.lost = 1;
     }
   }
-  /*late{*/if (persistLate) {
-    const late = persistLate;
-    persistLate = null;
-    queueMicrotask(() => persistAdopt(...late));
-  }
-  /*}else{*//*}late*/}
+}

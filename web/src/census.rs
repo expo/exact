@@ -330,6 +330,11 @@ impl Census {
         plan: &mut Plan,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         use crate::{diagnostic::input_error, shortcuts, web_persist};
+        self.web_auth = contract::web_auth(manifest).ok().flatten();
+        self.webpage_origin = manifest["app"]["origin"]
+            .as_str()
+            .or_else(|| manifest["app"]["webpageOrigin"].as_str())
+            .map(str::to_owned);
         self.mounted_refs = manifest["web_mounted_references"] == true;
         plan.facts.mounted_refs = self.mounted_refs;
         self.settings = web_persist::Settings::read(manifest, plan, &self.restored).map_err(
