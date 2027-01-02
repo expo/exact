@@ -60,7 +60,7 @@ This command installs the presenters for collections and accounts beside the cor
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,account,wayland-desktop --bins
 ```
 
-If a presenter lacks a feature that an app needs, `exact dev linux` and `exact build linux` name the feature.
+`exact dev linux` and `exact build linux` name the presenter that is missing, or the feature that an installed one lacks.
 
 An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself, and another one if it has a collection, a document store or signed updates.
 
