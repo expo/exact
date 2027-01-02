@@ -1,8 +1,6 @@
-//! Close a collection after its last window.
+//! How a window ends with its collection.
 use super::*;
-use exact_origin_start::{CloseProgress, Collection};
-
-pub(in crate::desktop) const LIMIT: Duration = Duration::from_secs(10);
+use exact_origin_start::CloseProgress;
 
 pub(in crate::desktop) fn drain<
     E: Collection,

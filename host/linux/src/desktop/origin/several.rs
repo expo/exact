@@ -1,6 +1,5 @@
 //! An app that opens several windows over its collection (LLP 1172.009.001 §2.8). One thread has
 //! the store. The worker of each window has its own engine and sends its edits to that thread.
-use super::ending::closed;
 use super::startup::{Attempt, Notify, Startup};
 use super::*;
 use crate::desktop::windows::{self, grouped, Group};

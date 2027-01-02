@@ -516,8 +516,17 @@ pub fn field_groups(plan: &Plan) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionWindow {
     Commands,
+    /// The window of translations, a clock or embedded facts.
+    #[cfg(feature = "wall-clock")]
+    Timed,
     /// A device-local collection, whose boxes move without a gesture.
     Origin,
+    #[cfg(feature = "script")]
+    OriginScript,
+    #[cfg(feature = "script")]
+    OriginScriptHttp,
+    #[cfg(feature = "data-actor")]
+    OriginScriptActor,
     /// As `Origin`, for an app that signs its person in.
     #[cfg(feature = "account")]
     Account,
@@ -542,10 +551,34 @@ impl MotionWindow {
                 "commands-motion-v4",
                 "exact-linux-commands-motion",
             ),
+            #[cfg(feature = "wall-clock")]
+            Self::Timed => (
+                Provider::TimedCommands,
+                "timed-commands-motion-v1",
+                "exact-linux-timed-commands-motion",
+            ),
             Self::Origin => (
                 Provider::OriginCommands,
                 "origin-motion-v1",
                 "exact-linux-origin-motion",
+            ),
+            #[cfg(feature = "script")]
+            Self::OriginScript => (
+                Provider::OriginScript,
+                "origin-script-motion-v1",
+                "exact-linux-origin-script-motion",
+            ),
+            #[cfg(feature = "script")]
+            Self::OriginScriptHttp => (
+                Provider::OriginScriptHttp,
+                "origin-script-http-motion-v1",
+                "exact-linux-origin-script-http-motion",
+            ),
+            #[cfg(feature = "data-actor")]
+            Self::OriginScriptActor => (
+                Provider::OriginScriptActor,
+                "origin-script-actor-motion-v1",
+                "exact-linux-origin-script-actor-motion",
             ),
             #[cfg(feature = "account")]
             Self::Account => (
@@ -595,6 +628,7 @@ impl MotionWindow {
         }
     }
 
+    /// The presenter of this window, with a player if `motion`.
     pub fn presenter(self, motion: bool) -> Provider {
         if motion {
             Provider::MotionWindow(self)
@@ -693,18 +727,17 @@ impl Provider {
         if self == Self::Providers {
             return true;
         }
-        matches!(self, Self::ScriptActor | Self::OriginScriptActor)
+        matches!(self.still(), Self::ScriptActor | Self::OriginScriptActor)
             || self.base() == Self::Documents
     }
 
     /// Whether the presenter links an outbound HTTP client for app code or `app.ts`.
     #[cfg(any(feature = "script", feature = "app-code"))]
     pub fn app_http(self) -> bool {
-        match self {
+        match self.still() {
             #[cfg(feature = "script")]
             Self::ScriptHttp
             | Self::OriginScriptHttp
-            | Self::MotionWindow(MotionWindow::ScriptHttp)
             | Self::DataTransfer(DataWindow::ScriptHttp) => true,
             #[cfg(feature = "data-actor")]
             Self::ScriptActor | Self::OriginScriptActor => true,
@@ -747,6 +780,14 @@ impl Provider {
                     | Self::Sends
                     | Self::SendsCommands
             ),
+        }
+    }
+
+    /// The same window without a player.
+    pub fn still(self) -> Self {
+        match self {
+            Self::MotionWindow(window) => window.identity().0,
+            provider => provider,
         }
     }
 
@@ -854,7 +895,7 @@ impl Provider {
     /// Whether this presenter puts status items in a panel. Each such presenter also opens
     /// context menus.
     pub fn status_items(self) -> bool {
-        match self {
+        match self.still() {
             #[cfg(feature = "providers")]
             Self::Providers => return true,
             #[cfg(feature = "wall-clock")]
@@ -883,7 +924,7 @@ impl Provider {
         match self.base() {
             Self::Commands => true,
             #[cfg(feature = "wall-clock")]
-            _ if self == Self::TimedCommands => true,
+            _ if self.still() == Self::TimedCommands => true,
             #[cfg(feature = "query-clock")]
             _ if self == Self::QueryCommands => true,
             #[cfg(feature = "script")]
@@ -1076,16 +1117,6 @@ impl Provider {
 }
 
 impl App {
-    /// Whether the app needs the player. No program that the app builds for itself has one.
-    #[cfg(feature = "account")]
-    fn account_moves(&self, plan: &Plan) -> bool {
-        #[cfg(feature = "app-code")]
-        if self.app_code.is_some() {
-            return false;
-        }
-        super::motion::used(plan)
-    }
-
     pub fn provider(&self, plan: &Plan) -> Provider {
         if self.regions.is_some() {
             return Provider::Regions;
@@ -1108,7 +1139,10 @@ impl App {
             Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
             #[cfg(feature = "wall-clock")]
             Some(Payload::Facts(_)) => {
-                return if needs_commands(plan, &self.uses(plan))
+                let uses = self.uses(plan);
+                return if uses.motion {
+                    MotionWindow::Timed.presenter(true)
+                } else if needs_commands(plan, &uses)
                     || pointed_menus(plan)
                     || self.workspace.is_some()
                 {
@@ -1152,14 +1186,16 @@ impl App {
             }
             #[cfg(feature = "script")]
             Some(Payload::DeviceScript(_, module)) => {
-                #[cfg(feature = "data-actor")]
-                if !self.data_actor.is_empty() {
-                    return Provider::OriginScriptActor;
-                }
-                return match super::script::sends(module) {
-                    true => Provider::OriginScriptHttp,
-                    false => Provider::OriginScript,
+                let sends = super::script::sends(module);
+                #[cfg(feature = "app-code")]
+                let sends = sends || self.app_code.as_ref().is_some_and(|code| code.http);
+                let window = match sends {
+                    #[cfg(feature = "data-actor")]
+                    _ if !self.data_actor.is_empty() => MotionWindow::OriginScriptActor,
+                    true => MotionWindow::OriginScriptHttp,
+                    false => MotionWindow::OriginScript,
                 };
+                return window.presenter(super::motion::used(plan));
             }
             Some(Payload::Device(_)) if super::motion::used(plan) => {
                 return MotionWindow::Origin.presenter(true)
@@ -1167,10 +1203,10 @@ impl App {
             Some(Payload::Device(_)) => return Provider::origin(super::origin::window(plan)),
             #[cfg(all(feature = "account", feature = "script"))]
             Some(Payload::Account(a)) if a.module.is_some() => {
-                return MotionWindow::AccountScript.presenter(self.account_moves(plan))
+                return MotionWindow::AccountScript.presenter(super::motion::used(plan))
             }
             #[cfg(feature = "account")]
-            Some(Payload::Account(_)) if self.account_moves(plan) => {
+            Some(Payload::Account(_)) if super::motion::used(plan) => {
                 return MotionWindow::Account.presenter(true)
             }
             #[cfg(feature = "account")]
