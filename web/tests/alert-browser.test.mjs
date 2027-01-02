@@ -18,15 +18,33 @@ component App:
   resource page = exactPage() as shape Page
   state who = "Robin"
   state cancels = 0
+  state draft = ""
   action abandon:
     cancels = cancels + 1
   action rename:
     who = "Sam"
   view:
-    column:${alert('plain', [])}${alert('live', [], '`Remove ${who}?`')}${alert('titled', ['h2 "Remove?"'])}${
+    column accent-color="#245683":${alert('plain', [])}${alert('live', [], '`Remove ${who}?`')}${alert('titled', ['h2 "Remove?"'])}${
   alert('elsewhere', ['if page.platform == "ios":', '  h2 "Remove?"'])}${
   alert('styled', []).replace('role=', 'background-color="#102030" padding=7 role=')}${
   alert('named', ['text "Remove?" id="name"'], '').replace('id="named"', 'id="named" aria-labelledby="name"')}
+      button "Delete…" commandfor="delete" command="show-modal"
+      dialog id="delete" role="alertdialog" aria-label="Delete Folder":
+        text "This will delete the folder and its contents."
+        button "Cancel" commandfor="delete" command="close"
+        button "Delete" -exact-return-presses="default" commandfor="delete" command="close" press=rename destructive=true
+        button "Delete including all shared files" commandfor="delete" command="close" press=rename destructive=true
+      button "Choices" commandfor="choose" command="show-modal"
+      dialog id="choose" role="alertdialog" aria-label="Choose":
+        button "One" commandfor="choose" command="close" press=rename
+        button "Two" commandfor="choose" command="close" press=abandon
+      button "Paint" commandfor="paint" command="show-modal"
+      dialog id="paint" role="alertdialog" aria-label="Remove?":
+        ::backdrop:
+          background-color="#112233"
+        text "Remove?" role="heading"
+        button "Keep" commandfor="paint" command="close"
+        button "Remove" commandfor="paint" command="close" press=rename destructive=true color="#123456" background-color="#abcdef" min-height=53
       button "sheet" testId="open-sheet" commandfor="sheet" command="show-modal"
       dialog id="sheet" testId="sheet" aria-label="Details":
         text "Details"
@@ -37,6 +55,20 @@ component App:
         button "Save" press=rename commandfor="edit" command="close"
         button "Keep name" press=abandon -exact-button-role="cancel" commandfor="edit" command="close"
       text cancels.toString() testId="cancels"
+      text who testId="who"
+      button "Prompt" commandfor="prompt" command="show-modal"
+      dialog id="prompt" role="alertdialog" aria-label="Enter a name":
+        input aria-label="Name" bind=draft
+        button "Cancel" commandfor="prompt" command="close"
+        if draft == "":
+          button "Save" -exact-return-presses="default" press=rename commandfor="prompt" command="close" disabled=true
+        else:
+          button "Save name" -exact-return-presses="default" press=rename commandfor="prompt" command="close"
+      button "Search" commandfor="search" command="show-modal"
+      dialog id="search" role="alertdialog" aria-label="Search":
+        input aria-label="Query" submit=abandon
+        button "Find" -exact-return-presses="default" press=rename commandfor="search" command="close"
+        button "Cancel" commandfor="search" command="close"
 `;
 
 const dir = mkdtempSync(join(tmpdir(), 'exact-alert-'));
@@ -62,7 +94,7 @@ afterAll(() => {
 
 const look = (page, id) => page.getByTestId(id).evaluate(node => {
   const {paddingTop, borderTopWidth, backgroundColor} = getComputedStyle(node);
-  return [paddingTop, borderTopWidth, backgroundColor, node.querySelector('button').offsetHeight >= 40];
+  return [paddingTop, borderTopWidth, backgroundColor, node.querySelector('button').offsetHeight >= 44];
 });
 const question = (page, id) => page.getByTestId(id).evaluate(node => getComputedStyle(node, '::before').content);
 
@@ -81,7 +113,7 @@ for (const engine of engines) for (const mode of ['', '--dev']) {
           const button = node.querySelector('button');
           return ['7px', ''].map(padding => {
             node.style.padding = padding;
-            return button.offsetHeight >= 40;
+            return button.offsetHeight >= 44;
           });
         });
         expect(buttons).toEqual([false, true]);
@@ -129,3 +161,101 @@ test('a screen reader hears the question as the name of the alert and not again 
   expect(heard.map(node => node.role.value)).toEqual(['alertdialog']);
   await page.close();
 }, 30000);
+
+for (const engine of engines) {
+  test(`${engine}: a three-action alert stacks full-width targets and keeps destructive text legible`, async () => {
+    const page = await (await suiteBrowser(engine)).newPage({viewport: {width: 320, height: 568}});
+    await page.goto(`http://127.0.0.1:${server.port}/site/`);
+    await page.getByRole('button', {name: 'Delete…'}).click();
+    const dialog = page.getByRole('alertdialog', {name: 'Delete Folder'});
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({colorScheme});
+      const result = await dialog.evaluate(d => {
+        const paint = document.createElement('canvas').getContext('2d');
+        function pixel(color) {
+          paint.fillStyle = color;
+          paint.fillRect(0, 0, 1, 1);
+          return paint.getImageData(0, 0, 1, 1).data;
+        }
+        function luminance(rgb) {
+          const [r, g, b] = Array.from(rgb, v => v / 255).map(v =>
+            v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+        const surface = getComputedStyle(d).backgroundColor;
+        const dark = luminance(pixel(surface)) < 0.5;
+        const box = d.getBoundingClientRect();
+        const buttons = [...d.querySelectorAll('button')].map(b => {
+          const {backgroundColor, color} = getComputedStyle(b);
+          pixel(surface);
+          const fill = luminance(pixel(backgroundColor));
+          const rgb = pixel(color);
+          const ink = luminance(rgb);
+          const rect = b.getBoundingClientRect();
+          return {
+            label: b.textContent, top: rect.top, bottom: rect.bottom, width: rect.width,
+            fits: rect.height >= 44 && b.scrollWidth <= b.clientWidth,
+            red: rgb[0] > rgb[1] && rgb[0] > rgb[2],
+            contrast: (Math.max(ink, fill) + .05) / (Math.min(ink, fill) + .05),
+          };
+        });
+        return {buttons, dark, modal: d.matches(':modal'), fits: d.scrollWidth <= d.clientWidth,
+          centered: Math.abs(box.left * 2 + box.width - innerWidth) < 2 && Math.abs(box.top * 2 + box.height - innerHeight) < 2,
+          dim: getComputedStyle(d, '::backdrop').backgroundColor};
+      });
+      expect(result.dark).toBe(colorScheme === 'dark');
+      expect(result.centered && result.modal && result.fits).toBe(true);
+      expect(result.dim).toBe('rgba(0, 0, 0, 0.4)');
+      const {buttons} = result;
+      expect(buttons.map(b => b.label)).toEqual(['Cancel', 'Delete', 'Delete including all shared files']);
+      expect(buttons.map(b => b.red)).toEqual([false, true, true]);
+      for (const [i, b] of buttons.entries()) {
+        expect(b.fits).toBe(true);
+        expect(b.contrast).toBeGreaterThanOrEqual(4.5);
+        expect(b.width).toBe(buttons[0].width);
+        if (i) expect(b.top).toBeGreaterThanOrEqual(buttons[i - 1].bottom);
+      }
+    }
+    const preferred = dialog.getByRole('button', {name: 'Delete', exact: true});
+    expect(await preferred.evaluate(b => [document.activeElement === b, getComputedStyle(b).fontWeight,
+      getComputedStyle(b).borderTopColor])).toEqual([true, '700', 'rgb(36, 86, 131)']);
+    await page.keyboard.press('Enter');
+    await dialog.waitFor({state: 'hidden'});
+    expect(await page.getByTestId('who').textContent()).toBe('Sam');
+    await page.getByRole('button', {name: 'Choices'}).click();
+    expect(await page.locator('#choose').evaluate(d => {
+      const [first, second] = d.querySelectorAll('button');
+      return first.offsetTop === second.offsetTop;
+    })).toBe(true);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', {name: 'Paint'}).click();
+    expect(await page.locator('#paint').evaluate(d => {
+      const b = getComputedStyle(d.querySelector('button:last-child'));
+      return [getComputedStyle(d, '::before').content, getComputedStyle(d, '::backdrop').backgroundColor,
+        b.color, b.backgroundColor, b.minHeight];
+    })).toEqual(['none', 'rgb(17, 34, 51)', 'rgb(18, 52, 86)', 'rgb(171, 205, 239)', '53px']);
+    await page.close();
+  });
+}
+
+for (const engine of engines) for (const mode of engine === 'chromium' ? ['', '--dev'] : ['']) {
+  test(`${engine}${mode}: Return presses the enabled default unless the field submits`, async () => {
+    const page = await (await suiteBrowser(engine)).newPage();
+    await page.goto(`http://127.0.0.1:${server.port}/site${mode}/`);
+    await page.getByRole('button', {name: 'Prompt'}).click();
+    const field = page.getByRole('textbox');
+    await page.keyboard.press('Enter');
+    expect(await field.isVisible()).toBe(true);
+    await field.fill('Sam');
+    await field.dispatchEvent('keydown', {key: 'Enter', isComposing: true});
+    expect(await field.isVisible()).toBe(true);
+    await page.keyboard.press('Enter');
+    await field.waitFor({state: 'hidden'});
+    expect(await page.getByTestId('who').textContent()).toBe('Sam');
+    await page.getByRole('button', {name: 'Search'}).click();
+    await page.keyboard.press('Enter');
+    expect(await field.isVisible()).toBe(true);
+    expect(await page.getByTestId('cancels').textContent()).toBe('1');
+    await page.close();
+  });
+}

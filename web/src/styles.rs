@@ -227,7 +227,16 @@ impl super::Page {
         self.dialog_display |= dialog && display(true);
         if dialog && props::literal(plan, site, AccessibilityRole).as_deref() == Some("alertdialog")
         {
-            add_alert_rules(plan);
+            // The compiler infers closerequest from the same rows as a native alert.
+            let custom = crate::plan::bindings(plan, &node).any(|b| {
+                b.kind == exact_plan::BindingKind::Style
+                    && b.written
+                    && super::nodes::keep_style("dialog", b.id, true)
+            });
+            add_alert_rules(
+                plan,
+                !custom && props::direct(plan, site, Closedby) == Some("closerequest"),
+            );
         }
         if !props::has_prop(plan, site, Popover) {
             return;
@@ -241,9 +250,20 @@ impl super::Page {
     }
 }
 
-pub(crate) fn add_alert_rules(plan: &crate::plan::Plan) {
-    let rules = include_str!("alert.css").lines().skip(1).collect();
-    plan.facts.part_rules.borrow_mut().insert(rules);
+pub(crate) fn add_alert_rules(plan: &crate::plan::Plan, confirmation: bool) {
+    let (common, card) = include_str!("alert.css")
+        .split_once("/* Confirmation */")
+        .unwrap();
+    let mut rules = plan.facts.part_rules.borrow_mut();
+    rules.insert(common.lines().skip(1).collect());
+    if confirmation {
+        let card = crate::routes::select_template(
+            card,
+            "preferred",
+            crate::press_keys::ALERT_DEFAULT.selected(plan),
+        );
+        rules.insert(card.lines().collect());
+    }
 }
 
 pub(crate) const CSS_WIDE_KEYWORDS: [&str; 5] =

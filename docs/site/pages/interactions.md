@@ -483,13 +483,15 @@ component Notes:
       button "Delete" command="show-modal" commandfor="confirm"
       dialog id="confirm" role="alertdialog" aria-label="Delete the note?":
         text "This can't be undone."
-        button "Delete" press=remove commandfor="confirm" command="close"
+        button "Delete" press=remove commandfor="confirm" command="close" destructive=true
         button "Cancel" commandfor="confirm" command="close"
       if deleted:
         text "Deleted" role="status"
 ```
 
-The web draws the alert itself and shows the `aria-label` above the texts, unless the alert has a heading. Write the question once, as the `aria-label`, and it shows once on every platform. An alert gets a plain look in both themes. Once you style the `dialog`, its box and its buttons look as you write them.
+On the web, the alert shows its `aria-label` above the message unless you give it a heading. Write the question once in `aria-label`. The alert follows the light or dark theme and stacks its buttons in the order you wrote them. Each button is at least 44 CSS pixels tall. Use `destructive=true` for an action such as Delete. It gets a red label and a tinted background. You can style individual buttons or the `::backdrop`. Styling the `dialog` itself gives you control of the whole layout.
+
+On iOS, macOS and the web, put `-exact-return-presses="default"` on one alert button to give it Return. A disabled default leaves the alert open. On the web, a prompt keeps focus in its field and Return presses the default unless you gave the field a `submit` action. If you move focus to a button, Return presses that button. Escape still cancels.
 
 Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
 

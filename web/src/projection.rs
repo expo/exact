@@ -700,6 +700,9 @@ pub(crate) fn project_plan<'p>(
     crate::text_fit::SCRIPT.publish(plan, &mut page, context.census);
     crate::hint_fit::SCRIPT.publish(plan, &mut page, context.census);
     let fits = crate::view_that_fits::SCRIPT.publish(plan, &mut page, context.census);
+    if crate::press_keys::ALERT_DEFAULT.selected(plan) {
+        crate::press_keys::ALERT_DEFAULT.publish(plan, &mut page, context.census);
+    }
     crate::autofocus::publish(plan, &mut page, context.census);
     let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
@@ -733,7 +736,7 @@ pub(crate) fn project_plan<'p>(
     }
     page.animation_style = crate::keyframes::stylesheet(plan, exits);
     if crate::webmcp::confirms(plan) {
-        styles::add_alert_rules(plan);
+        styles::add_alert_rules(plan, false);
     }
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
     page.part_style.push_if(swipes, crate::swipes::RULE);

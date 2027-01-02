@@ -28,12 +28,14 @@ pub(crate) fn mentions_accent(text: &str) -> bool {
     text.contains("AccentColor")
 }
 
-/// Whether an `accent-color` colours text and fills too: the design has an accent, or the app sets
-/// one and reads the role. Other apps pay no bytes for the variables.
+/// Publish the accent variables for a design accent, or when a role or
+/// preferred alert button reads a local `accent-color`.
 pub(crate) fn enabled(plan: &Plan) -> bool {
     let sets = |b: BindingsRow| b.kind == BindingKind::Style && b.id == StyleId::AccentColor as u16;
     value(plan).is_some()
-        || plan.bindings.iter().any(sets) && plan.strings.iter().any(mentions_accent)
+        || plan.bindings.iter().any(sets)
+            && (plan.strings.iter().any(mentions_accent)
+                || crate::press_keys::ALERT_DEFAULT.selected(plan))
 }
 
 /// The document's rules, empty for a design without an accent whose app publishes none of its own.

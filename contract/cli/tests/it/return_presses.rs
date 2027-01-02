@@ -87,7 +87,7 @@ fn only_one_visible_alert_button_can_take_return() {
 }
 
 #[test]
-fn only_apple_alerts_admit_an_explicit_default() {
+fn apple_and_web_alerts_admit_an_explicit_default() {
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, DISCARD).unwrap();
     let mut session = contract::CompileSession::new();
@@ -96,7 +96,7 @@ fn only_apple_alerts_admit_an_explicit_default() {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let saved = contract::check_plan_target(&plan, host, None, path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "ios" | "macos") {
+        if matches!(host, "ios" | "macos" | "web") {
             built.unwrap();
             saved.unwrap();
             checked.unwrap();

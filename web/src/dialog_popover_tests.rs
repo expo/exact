@@ -65,6 +65,31 @@ fn published_with(
 }
 
 #[test]
+fn only_a_preferred_alert_action_needs_return_handling() {
+    let alert = r#"component App:
+  view:
+    dialog id="ask" role="alertdialog" aria-label="Ready?":
+      text "Continue to the next page?"
+      button "OK" commandfor="ask" command="close"
+"#;
+    let plain = published(alert, false, None);
+    assert!(plain.contains("attr(aria-label)"));
+    assert!(!plain.contains("data-exact-default"));
+    assert!(!plain.contains("<script"));
+    assert!(plain.contains("44px"));
+    for attr in [r#"closedby="any""#, r##"background-color="#123456""##] {
+        let custom = alert.replace("dialog id", &format!("dialog {attr} id"));
+        assert!(!published(&custom, false, None).contains("44px"));
+    }
+    let sheet = published(&alert.replace(r#" role="alertdialog""#, ""), false, None);
+    assert!(!sheet.contains("attr(aria-label)"));
+    let preferred = alert.replace(r#""OK""#, r#""OK" -exact-return-presses="default""#);
+    let html = published(&preferred, false, None);
+    assert!(html.contains(" data-exact-default"));
+    assert!(html.contains("addEventListener('keydown'"));
+}
+
+#[test]
 fn dialogs_need_a_name_even_with_a_heading() {
     let source = r#"component App:
   view:
