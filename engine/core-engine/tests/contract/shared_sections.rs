@@ -451,26 +451,29 @@ fn windowed_rows_that_a_call_supplies_keep_their_swipes() {
     }
 }
 
-/// A press that changes the region around a call and the rows in it keeps both in step.
+/// One press changes the region around a call and the rows in it, which keep their number.
 #[test]
 fn swiped_rows_in_a_loop_or_a_choice_act_as_their_copies() {
-    let row =
-        "row delete=drop(day) height=44 testId=`del-$name-${day}`:\n  text `${days.length} ${day}`";
+    let row = "row delete=drop(day) height=44 testId=`del-$name-${day}`:\n  text (open ? `Open ${day}` : `Shut ${day}`)";
     let steps = [
+        ("flip", None),
         ("del-one-2-delete", None),
         ("list-two", Some(400.)),
+        ("flip", None),
         ("del-two-9-delete", None),
         ("list-two", Some(0.)),
         ("del-one-3-delete", None),
     ];
-    let source = swiped("listStyle=\"none\"", [row, row]);
+    let source = swiped("listStyle=\"none\"", [row, row]).replacen(
+        "  action drop(",
+        "  state open = true\n  action flip:\n    open = !open\n  action drop(",
+        1,
+    );
     let (app, rest) = source.split_once("      Feed(").unwrap();
     let (calls, components) = rest.split_once("component Feed").unwrap();
-    for guard in [
-        "if days.length > 0:\n        text `${days.length}`",
-        "for left in [days.length] key=0:\n        text `${left}`",
-    ] {
-        let calls = nest(&format!("      Feed({calls}"), 2);
+    for guard in ["if days.length > 0:", "for left in [1] key=left:"] {
+        let button = "button (open ? \"On\" : \"Off\") press=flip testId=\"flip\"";
+        let calls = nest(&format!("{button}\n      Feed({calls}"), 2).replacen("  ", "        ", 1);
         let guarded = format!("{app}      {guard}\n{calls}component Feed{components}");
         let last = compare(&guarded, 2, &steps);
         assert!(
