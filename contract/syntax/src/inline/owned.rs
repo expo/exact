@@ -627,7 +627,8 @@ impl Ctx<'_> {
                         }
                     }
                     Node::Children { .. } | Node::Slot { .. } => match around {
-                        Some(Some(fill)) if mounts => {
+                        // Each place of a fill with a `localId` needs an id of its own.
+                        Some(Some(fill)) if mounts && !fill.local_ids => {
                             let outer = fill.outer.as_deref().filter(|fill| !fill.unknown);
                             let lists = fill.named.values().chain([&fill.nodes]);
                             pending

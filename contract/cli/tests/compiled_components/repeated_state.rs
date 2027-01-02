@@ -1,6 +1,6 @@
 //! Wrappers that draw a fill with state at several places hold that fill once.
 
-use super::{boot, pressable_views, same, Event, Plan};
+use super::{boot, pressable_views, same, snap_tree, Event, NodeSnap, Plan};
 use std::fmt::Write;
 
 /// The plans of `src` with shared bodies and with every call expanded.
@@ -271,4 +271,74 @@ fn random_wrappers_keep_the_state_that_their_copies_keep() {
         parts.into_iter().map(|part| part.join().unwrap()).sum()
     });
     assert!(owning > PROGRAMS / 4, "{owning} pages own state in a fill");
+}
+
+fn ids(nodes: &[NodeSnap], found: &mut Vec<String>) {
+    for node in nodes {
+        found.extend(node.props.get("Id").cloned());
+        ids(&node.children, found);
+    }
+}
+
+/// A wrapper that forwards its fill cannot hold one that names its own elements: each place needs
+/// an id of its own.
+#[test]
+fn a_forwarded_local_id_differs_at_each_place() {
+    for (entry, call) in [
+        (
+            "  state n = 0\n  action edit:\n    n = n + 1",
+            "Entry(title=\"A\")",
+        ),
+        ("  action edit:", "Entry(title=\"A\")"),
+        ("  state n = 0\n  action edit:\n    n = n + 1", "Helper()"),
+    ] {
+        let src = format!(
+            r#"component App:
+  state mode = 0
+  action flip:
+    mode = 1 - mode
+  view:
+    column:
+      button "flip" press=flip
+      Outer(mode=mode):
+        {call}
+component Outer(mode: number):
+  slot
+  view:
+    column:
+      text "outer"
+      Wrap(mode=mode):
+        children
+component Wrap(mode: number):
+  slot
+  view:
+    column:
+      row:
+        children
+      if mode == 1:
+        children
+component Helper:
+  view:
+    row:
+      Entry(title="A")
+component Entry(title: string):
+  derive fieldID = localId("field")
+{entry}
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label=title
+      button "Edit" press=edit
+"#
+        );
+        for plan in plans(&src) {
+            let mut runner = boot(plan).unwrap();
+            let flip = pressable_views(&runner)[0];
+            runner.dispatch(flip, Event::Press).unwrap();
+            let mut found = Vec::new();
+            ids(&snap_tree(&runner), &mut found);
+            assert_eq!(found.len(), 2, "{found:?}\n{src}");
+            assert_ne!(found[0], found[1], "{src}");
+        }
+    }
 }

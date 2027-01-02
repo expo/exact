@@ -70,7 +70,8 @@ ${indent(arms(i, 'children'), 4)}
 `).join('') : ''}${tally}
 `;
 
-// What a reader can tell about the page, and which elements are new since the last reading.
+// What a reader can tell about the page, which elements are new since the last reading, and in
+// development the keys of the rows around each button.
 const reading = page => page.evaluate(async () => {
   for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
   const nodes = [...document.querySelectorAll('button, p')].map(node => {
@@ -78,7 +79,9 @@ const reading = page => page.evaluate(async () => {
     node.seen = true;
     return [node.textContent, x, y, width, height, old === true];
   });
-  return [document.activeElement?.textContent, nodes];
+  const sites = new Set(Array.from(document.querySelectorAll('button[data-site]'), node => +node.dataset.site));
+  const rows = document.body.sessionHost?.mounted([...sites]).map(node => node.keys);
+  return [document.activeElement?.textContent, nodes, rows];
 });
 const nth = (name, at) => page => page.getByRole('button', {name}).nth(at).click();
 const steps = [
