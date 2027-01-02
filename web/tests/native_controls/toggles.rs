@@ -182,7 +182,7 @@ fn only_an_app_with_a_switch_carries_its_look() {
   action add:
     more = true
   view:
-    column gap=12 padding=12 align-items="flex-start":
+    column gap=12 padding=12 align-items="flex-start" background-color="light-dark(#ffffff, #1c1c1e)":
       input type="checkbox" switch checked=on change=set aria-label="Plain" testId="plain"
       input type="checkbox" switch checked=true accent-color="#cc4411" aria-label="Own" testId="own"
       column accent-color="#ffdd00":

@@ -311,8 +311,9 @@ const SUMMARY: &str = "[data-exact-layout=s]{display:inline}[data-exact-layout=c
 /// The thumb is as wide as the track is high, and the columns beside it move it, so a size or a
 /// direction of the author needs no other rule. Where the author's `display` is no grid, the margin
 /// moves it. The grey of the track has a contrast of 3:1 with a light page, a dark page and the
-/// white thumb. Layout containment keeps the larger target of a finger out of the scrollable area
-/// around the switch.
+/// white thumb. A browser that does not know the system's accent takes the light side of Exact's own,
+/// because an unknown keyword would leave the track clear. Layout containment keeps the larger target
+/// of a finger out of the scrollable area around the switch.
 const SWITCH: &str = "input[switch]{margin:0;flex-shrink:0}\
 @supports not ((hanging-punctuation:first) and (font:-apple-system-body) and (color:light-dark(red,red))){\
 input[switch]{appearance:none;box-sizing:border-box;position:relative;contain:layout;\
@@ -321,7 +322,9 @@ input[switch]:checked{grid-template-columns:1fr auto 0fr;background:var(--exact-
 input[switch]:disabled{opacity:.5}\
 input[switch]:focus-visible{outline-offset:2px}\
 input[switch]::before{content:'';display:block;grid-column:2;height:100%;aspect-ratio:1;border-radius:99px;background:#fff}\
-input[switch]:checked::before{margin-inline-start:auto;background:var(--exact-accent-text,#fff)}\
+input[switch]:checked::before{margin-inline-start:auto;background:var(--exact-accent-text,AccentColorText)}\
+@supports not (color:AccentColor){input[switch]:checked{background:var(--exact-accent,#0b66d6)}\
+input[switch]:checked::before{background:var(--exact-accent-text,#fff)}}\
 @media(pointer:coarse){input[switch]::after{content:'';position:absolute;inset:-11px 0}}\
 @media(prefers-reduced-motion:no-preference){input[switch]{transition:.15s;transition-property:background-color,grid-template-columns}}\
 @media(forced-colors:active){input[switch]{forced-color-adjust:none;background:Canvas;border:1px solid ButtonText;padding:2px}\
