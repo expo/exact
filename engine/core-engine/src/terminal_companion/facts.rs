@@ -246,9 +246,9 @@ pub(super) fn presentation<const SPARSE: bool>(
     meta.white_space = style.white_space();
     meta.text_overflow = style.text_overflow();
     // A field needs the type for its placeholder and editor. An empty run can give its
-    // paragraph the line height, and a paragraph of runs its wrapping. A box that underlines
-    // the text inside it places that line.
-    let typed = typed || style.text_decoration_line() & 1 != 0;
+    // paragraph the line height, and a paragraph of runs its wrapping. A box that draws
+    // a line on the text inside it places that line.
+    let typed = typed || style.text_decoration_line() != 0;
     if let Some(layout) = row
         .layout
         .filter(|l| !SPARSE || typed || row.text != "" || l.parent.is_none() && l.text.directed())

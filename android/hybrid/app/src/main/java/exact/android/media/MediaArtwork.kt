@@ -54,7 +54,8 @@ internal class MediaArtwork {
         } else if (wanted.contains("://")) {
             ImageDecoder.createSource(ByteBuffer.wrap(fetch(wanted) ?: return null))
         } else {
-            ImageDecoder.createSource(context.assets, normalizeBundledAssetPath(wanted, TYPES) ?: return null)
+            val path = normalizeBundledAssetPath(wanted, TYPES) ?: return null
+            context.pictureFiles(context.assets).pictureSource(path) ?: return null
         }
         val side = 320f * context.resources.displayMetrics.density
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->

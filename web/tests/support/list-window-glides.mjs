@@ -223,6 +223,28 @@ export function registerGlides({ cli, engine }) {
   test('a smooth reveal rests on its row with reduced motion', () =>
     lands('element', 'release', { reducedMotion: 'reduce' }));
 
+  test('a stalled glide retries with the current motion preference', () =>
+    visit('element', 'release', open => open(async page => {
+      await rest(page);
+      await page.clock.install({ time: 0 });
+      await page.clock.pauseAt(1000);
+      const list = page.getByTestId('rows');
+      await list.evaluate(port => {
+        // Lose the first request so the list retries after ten still frames.
+        const scroll = port.scrollTo.bind(port);
+        port.requests = [];
+        port.scrollTo = options => {
+          port.requests.push(options.behavior);
+          if (port.requests.length > 1) scroll(options);
+        };
+      });
+      await press(page, 'down-start');
+      expect(await list.evaluate(port => port.requests)).toEqual(['smooth']);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.clock.runFor(320);
+      expect(await list.evaluate(port => port.requests[1])).toBe('instant');
+    }), { reducedMotion: 'no-preference' }));
+
   const midway = page => page.waitForFunction(() => {
     const list = document.querySelector('[data-testid=rows]');
     return Math.max(list.scrollTop, scrollY) > 300;

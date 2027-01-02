@@ -942,14 +942,13 @@ pub(super) fn provider_windows<'a>(
             entry,
             dev,
             |options, images| {
-                let calls = connected(options);
-                if let Ok(calls) = &calls {
-                    calls.install_decoders(images);
-                }
-                let (answers, nav) = (answers.clone(), nav.clone());
-                Some(Box::new(move |plan, input| {
-                    let mut calls = calls?;
-                    let _actor = answers.link(&mut calls, plan, nav, true)?;
+                let calls = connected(options).and_then(|mut calls| {
+                    let answers = answers.clone();
+                    let actor = answers.link(&mut calls, &plan, nav.clone(), true, images)?;
+                    Ok((calls, actor))
+                });
+                Some(Box::new(move |_, input| {
+                    let (calls, _actor) = calls?;
                     let calls = script::CollectionCalls::linked(calls, input);
                     #[cfg(feature = "script-actor")]
                     if let Some(actor) = _actor {

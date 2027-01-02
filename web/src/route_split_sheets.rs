@@ -110,10 +110,10 @@ pub(crate) fn back_script(plan: &Plan, loads: BackLoads) -> String {
     if !listens {
         return press + &go;
     }
-    let back = "turn(()=>{nav=routeMove('back',nav);})";
+    let back = crate::leave::asks(plan, "turn(()=>{nav=routeMove('back',nav);})".into());
     let back = match plan.facts.route_options.slide {
         true => format!("routeSlide(()=>{back})"),
-        false => back.into(),
+        false => back,
     };
     let unless = pick(named, "if(!routeBackPress(page))");
     // A page that held the key while it loaded calls `routeEscape` without an event.
@@ -344,6 +344,7 @@ pub(crate) fn sheet_runtime(plan: &Plan) -> String {
     let runtime = sheet_template(plan, &runtime)
         .replace("$asksOnTop", &asks)
         .replace("$asksAt", &initial);
+    let runtime = crate::leave::asks(plan, runtime);
     format!("const routeSheets={specs};{runtime}")
 }
 

@@ -72,6 +72,39 @@ struct AppleShareDecoder {
   }
 }
 
+extension AppleShareDecoder.Request {
+  /// Keep the PNG in the provider so an interrupted transfer leaves no file behind.
+  func png(_ data: Data, index: Int) -> NSItemProvider {
+    let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.newlines)
+    let trim = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "."))
+    var name = ""
+    for scalar in title.unicodeScalars {
+      if forbidden.contains(scalar) || scalar.properties.generalCategory == .control
+        || scalar.properties.isBidiControl
+      {
+        continue
+      }
+      name.unicodeScalars.append(scalar)
+      if name.utf8.count > 220 {
+        name.removeLast()
+        break
+      }
+    }
+    name = name.trimmingCharacters(in: trim)
+    if name.lowercased().hasSuffix(".png") { name.removeLast(4) }
+    name = name.trimmingCharacters(in: trim)
+    if name.isEmpty { name = "Image" }
+    if index > 0 { name += " \(index + 1)" }
+    let provider = NSItemProvider()
+    provider.suggestedName = name + ".png"
+    provider.registerDataRepresentation(forTypeIdentifier: "public.png", visibility: .all) {
+      $0(data, nil)
+      return nil
+    }
+    return provider
+  }
+}
+
 extension Snapshot {
   /// What draws a box that has no view, in the order of `order`. A child with a view draws its
   /// own subtree. `paint` gives what a node draws beside its view, such as a border or a shadow.

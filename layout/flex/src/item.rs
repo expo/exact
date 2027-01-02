@@ -1332,6 +1332,7 @@ pub(crate) fn natural_fragment_matches(
 /// Whether a height that a row gets later leaves the width of an item with a ratio that the row
 /// stretches. The least width of an image that is as wide as its style gives follows that height,
 /// but counts only in a line that shrinks the image, which is looked at there.
+/// `try_patch_prev_flex` has no other sign of such a width than the proof.
 pub(crate) fn keeps_width_at_a_height(s: &BoxStyle, sized: bool, basis_definite: bool) -> bool {
     let as_given = sized && s.leaf_sizing.is_replaced() && s.flex_basis.is_auto();
     basis_definite && (as_given || !s.automatic_content_minimum(0))

@@ -862,6 +862,14 @@ impl Lowerer<'_> {
                 self.record_host_call(action, asm, *span);
                 if shares {
                     self.record_share_files(action, asm, args[3]);
+                    if let Some(preview) = args[5] {
+                        check_pictures(&root.view, std::slice::from_ref(preview), "preview")?;
+                        if let Some(sites) = &mut self.sites {
+                            sites
+                                .share_previews
+                                .insert((action, asm.position() as usize), preview.span());
+                        }
+                    }
                 }
                 if motion {
                     if let (Some(sites), [_, Some(Expr::Str(canvas, _))]) =
