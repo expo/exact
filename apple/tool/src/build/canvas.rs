@@ -160,6 +160,7 @@ impl Configuration {
             || image_load
             || crate::selection::field_selection(plan)
             || crate::selection::inline_cancel(plan)
+            || crate::selection::list_search(plan)
             || crate::selection::marked_input(plan)
             || crate::selection::composition(plan)
             || field_handles(Blur)

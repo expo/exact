@@ -928,7 +928,7 @@ final class SessionView: UIView {
     #if FIELD
       endLeavingField()
       for case (let id, let input as TextInputView) in views {
-        input.textInputRetireDelegate()
+        if listSearchContainer(self, input) === input { input.textInputRetireDelegate() }
         retireField(id, input)
       }
       fieldValues.removeAll()
@@ -940,7 +940,7 @@ final class SessionView: UIView {
     #endif
     detachAllGestureBridges()
     disposeAccess(self)
-    views.values.forEach { $0.removeFromSuperview() }
+    for view in views.values { listSearchContainer(self, view).removeFromSuperview() }
     (views, bodyFont, typographyCache, recyclePool, inkCache) = ([:], nil, nil, nil, [:])
     (mountedRoots, entryByNode, accessCustom, containerAccess, paintOrderNodes) = (
       [], [:], [], [], []
@@ -1236,3 +1236,5 @@ private func moveIntersections(_: some UIView, _: UInt32?) {}
 @inline(__always) private func disposeSuggestions<T>(_: T) {}
 
 @MainActor private func resumeCanvasLaunch(_: some UIView) {}
+
+private func listSearchContainer(_: some UIView, _ view: UIView) -> UIView { view }

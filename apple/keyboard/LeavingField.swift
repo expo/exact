@@ -37,15 +37,16 @@ import UIKit
 @MainActor func keepsLeavingField(_ host: SessionView, _ view: UIView) -> Bool {
   guard let leaving = host.leavingField, leaving.editor.isDescendant(of: view) else { return false }
   // A replacement can already own this node when the old editor resigns.
+  let container = listSearchContainer(host, view)
   if view === leaving.editor {
     leaving.editor.clearWindowEditing()
-    leaving.editor.textInputRetireDelegate()
+    if container === view { leaving.editor.textInputRetireDelegate() }
     (view as? UITextField)?.removeTarget(host, action: nil, for: .allEvents)
   }
   // Zero alpha excludes touches. Disabling interaction makes UIKit resign immediately.
-  view.alpha = 0
-  view.accessibilityElementsHidden = true
-  leaving.views.append(view)
+  container.alpha = 0
+  container.accessibilityElementsHidden = true
+  leaving.views.append(container)
   return true
 }
 
@@ -74,3 +75,5 @@ extension SessionView {
     for view in leaving.views { view.removeFromSuperview() }
   }
 }
+
+private func listSearchContainer(_: some UIView, _ view: UIView) -> UIView { view }

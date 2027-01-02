@@ -1647,7 +1647,7 @@ action open(name: string):
   nav = push(nav, path("recipe"))
 ```
 
-iOS and Android bring the stack of screens back after the system has ended the app in the background, and the web opens the address again on a reload. An ordinary `state` starts from its declared value. `chosen` is then empty under a screen that needs it, so a line such as "Opening recipe…" stays for good. macOS brings the screens back only in an app with [`restore` state](data.md#keep-a-value-with-its-window), and Linux and Windows start at the first screen, so a try on those hosts does not show the fault.
+On iOS (except with an account collection) and Android, the stack of screens comes back after the system has ended the app in the background, and the web opens the address again on a reload. An ordinary `state` starts from its declared value. `chosen` is then empty under a screen that needs it, so a line such as "Opening recipe…" stays for good. When you open a built app again on macOS, Linux or Windows, its screens return only if the app has [`restore` state](data.md#keep-a-value-with-its-window). Without it, reopening the app on those hosts does not show the fault.
 
 With the name in the path, the screen returns with its item, and a link can open it too. Look the item up from `name`, and say so when it no longer exists. For a value that belongs to the window and not to the address, such as an unsaved filter, write `restore` on the state. To test the return, start a [test](testing.md) with `at "/recipes/Ramen"` and expect the name on the screen.
 

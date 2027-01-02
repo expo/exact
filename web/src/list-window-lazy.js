@@ -28,12 +28,11 @@ function windowKeysMoved(state,before,rows,changed,direct,prior){
 function windowStubs(length,make){
   const rows=Object.create(Array.prototype);
   rows.length=length;
-  return new Proxy(rows,{get(out,k){
-    if(k in out||typeof k!=='string')return out[k];
-    const i=Number(k);
-    if(!Number.isInteger(i)||i<0||i>=length)return;
-    return out[i]=make(i);
-  }});
+  // Array methods such as `some` and `map` skip a position that `in` denies.
+  const holds=k=>typeof k==='string'&&Number.isInteger(+k)&&+k>=0&&+k<length;
+  return new Proxy(rows,{has:(out,k)=>k in out||holds(k),get:(out,k)=>
+    k in out||!holds(k)?out[k]:out[k]=make(+k)
+  });
 }
 function windowEach(src,keyFn,emitFn,site,nodeKey,regionId,itemOnly/*row-content{*/,inputs/*}else{*//*}row-content*//*section-gaps{*/,labelled/*}else{*//*}section-gaps*/){
   /*pages{*/if(src.chain)return /*section-gaps{*/Object.assign(/*}else{*//*}section-gaps*/windowPageRows(src,keyFn,emitFn,site,nodeKey,regionId/*row-content{*/,inputs/*}else{*//*}row-content*/)/*section-gaps{*/,{labelled})/*}else{*//*}section-gaps*/;/*}else{*//*}pages*/const parentKey=site[0]||'';
