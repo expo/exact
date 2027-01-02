@@ -261,8 +261,10 @@ impl Hand {
         }
     }
 
-    /// Wait for the next frame. A change of the page moves its boxes only then.
+    /// Wait for the next frame. A change of the page moves its boxes only then, and GTK follows a
+    /// motion that the display server has told it of.
     pub async fn drawn(&self) {
+        WidgetExt::display(&self.0).sync();
         let clock = self.0.frame_clock().unwrap();
         let frame = clock.frame_counter();
         self.0.queue_draw();

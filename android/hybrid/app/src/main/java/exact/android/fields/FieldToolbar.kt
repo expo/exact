@@ -150,7 +150,7 @@ internal fun ExactFieldHost.waitForBatch(binding: ExactFieldHost.FieldBinding, r
 
 internal fun ExactFieldHost.replaceRange(id: Int, value: String, first: Int, last: Int, mode: Int) {
     val node = scene.nodes[id] ?: return
-    val binding = bindings[id]?.takeIf { it.generation == node.generation } ?: return
+    val binding = editor(id)?.takeIf { it.generation == node.generation } ?: return
     if (!isSurfaceActive() || node.inert || node.isCovered || node.isDisabled || node.isReadonlyField) return
     if (waitForBatch(binding) { replaceRange(id, value, first, last, mode) }) return
     val edit = binding.view

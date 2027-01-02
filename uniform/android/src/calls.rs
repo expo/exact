@@ -14,7 +14,7 @@ use exact_scene::{Array, Fill, Header, Placed, Revision};
 use exact_uniform::{Card, LetterKey, Scheme};
 use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray, JObject, JString};
 use jni::sys::{JNIEnv as RawEnv, jboolean, jfloat, jint, jintArray, jlong, jobject, jstring};
-use jni::{Env, EnvUnowned, errors::LogErrorAndDefault};
+use jni::{Env, EnvUnowned, NativeMethod, errors::LogErrorAndDefault, jni_str};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::{
     cell::UnsafeCell,
@@ -45,8 +45,7 @@ struct Open {
     view: UnsafeCell<View>,
 }
 
-/// A view that the host opened while its shaders were compiled, by its address, what tells that they are, and
-/// [`Open::refused`].
+/// A view that the host opened, by its address, what tells that its shaders are compiled, and [`Open::refused`].
 type Compiles = (jlong, Receiver<()>, Arc<AtomicBool>);
 
 static COMPILES: Mutex<Vec<Compiles>> = Mutex::new(vec![]);
@@ -130,14 +129,24 @@ pub extern "system" fn Java_exact_android_UniformNative_apply(_: EnvUnowned, _: 
     apply as *const () as jlong
 }
 
-/// Begins to open what [`Java_exact_android_UniformNative_open`] waits for, on any thread.
+/// Begins what [`Java_exact_android_UniformNative_open`] opens, on any thread.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_exact_android_UniformNative_prepare(
     mut env: EnvUnowned,
-    _: JClass,
+    class: JClass,
     cache: JString,
 ) {
-    let cache = env.with_env(|env| cache.try_to_string(env));
+    let cache = env.with_env(|env| {
+        // Else Android looks it up when it is first called, and waits with that while the GPU's library loads.
+        let (name, types) = (jni_str!("open"), jni_str!("(Ljava/lang/String;FZ[I)J"));
+        let open = Java_exact_android_UniformNative_open as *mut c_void;
+        // SAFETY: The function takes and gives these types.
+        unsafe {
+            let open = NativeMethod::from_raw_parts(name, types, open);
+            env.register_native_methods(&class, &[open])
+        }?;
+        cache.try_to_string(env)
+    });
     View::prepare(cache.resolve::<LogErrorAndDefault>().into());
 }
 
@@ -153,7 +162,6 @@ pub extern "system" fn Java_exact_android_UniformNative_compiled(
     let at = all.iter().position(|(of, ..)| *of == view);
     let compiles = at.map(|at| all.swap_remove(at));
     drop(all);
-    // `open` has waited for any other.
     compiles.is_none_or(|(_, compiled, refused)| {
         let can = compiled.recv().is_ok();
         refused.store(!can, Ordering::Relaxed);
@@ -199,8 +207,7 @@ pub extern "system" fn Java_exact_android_UniformNative_open(
                 refused: refused.clone(),
                 view: UnsafeCell::new(view),
             })) as jlong;
-            let compiles = compiled.map(|compiled| (open, compiled, refused));
-            COMPILES.lock().unwrap().extend(compiles);
+            COMPILES.lock().unwrap().push((open, compiled, refused));
             open
         }
         Err(why) => {

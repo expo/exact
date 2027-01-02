@@ -227,6 +227,76 @@ fn chrome_nominates_lone_native_root_scroll_and_refuses_drop_seed() -> Result<()
     sim.delete()
 }
 
+const STACK_DEFINES: &[&str] = &[
+    "NAV_CHROME",
+    "BACK_GUARDS",
+    "NATIVE_HINTS",
+    "VIEWPORT",
+    "RESIDENT",
+    "DEVELOPMENT",
+];
+
+fn stack_sources(dir: &Path, probe: PathBuf) -> Result<Vec<PathBuf>> {
+    let r = root();
+    let helpers = super::applier_helpers::extract_applier_animation_helpers(include_str!(
+        "../../../swift/Applier.swift"
+    ));
+    let animation = dir.join("Animation.swift");
+    fs::write(&animation, helpers).map_err(|e| e.to_string())?;
+    Ok(vec![
+        r.join("apple/swift/Navigation.swift"),
+        r.join("apple/swift/Chrome.swift"),
+        r.join("apple/swift/ModalPresent.swift"),
+        probe,
+        r.join("apple/tool/tests/navigation/BackTransition.swift"),
+        r.join("apple/panes/SplitHost.swift"),
+        animation,
+        r.join("apple/swift/BackStack.swift"),
+        r.join("apple/swift/HistoryPop.swift"),
+        r.join("apple/native-views/WidgetBack.swift"),
+        r.join("modules/apple-runtime/ExactAppModules.swift"),
+        r.join("apple/tool/tests/navigation/BarStandIns.swift"),
+        r.join("apple/title/NoBackTitle.swift"),
+    ])
+}
+
+#[test]
+#[ignore = "checks list link selection through UIKit sheet retries, returns and recycling"]
+fn route_row_follows_the_presented_visit() -> Result<()> {
+    let sdk = sdk_tool(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    let source = include_str!("PrePushAndInsetProbe.swift");
+    let (host, _) = source.split_once("@main").unwrap();
+    let mut probe = vec![dir.join("RouteRowProbe.swift")];
+    fs::write(
+        &probe[0],
+        [
+            host,
+            include_str!("../../../list-placement/RouteRow.swift"),
+            include_str!("RouteRowProbe.swift"),
+        ]
+        .join("\n"),
+    )?;
+    build::link_moments(dir, &mut probe)?;
+    let mut files = stack_sources(dir, probe.remove(0))?;
+    files.extend(probe);
+    let bin = dir.join("route-row");
+    let refs: Vec<_> = files.iter().map(PathBuf::as_path).collect();
+    compile_sim_swift(&sdk, &refs, STACK_DEFINES, &bin)?;
+    let mut sim = Simulator::named("route-rows")?;
+    let runs = ["motion", "reduce"]
+        .map(|setting| simctl(&["spawn", &sim.id, bin.to_str().unwrap(), setting]));
+    sim.delete()?;
+    let output = runs.into_iter().collect::<Result<Vec<_>>>()?.join("\n");
+    eprintln!("{output}");
+    assert_eq!(output.matches("Route rows passed").count(), 2, "{output}");
+    Ok(())
+}
+
 #[test]
 #[ignore = "exercises pre-push chrome bar items, disabled Back binding, and cover inset layout on an iOS simulator"]
 fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result<()> {
@@ -240,37 +310,13 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
     let chrome_src =
         fs::read_to_string(r.join("apple/swift/Chrome.swift")).map_err(|e| e.to_string())?;
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let helpers = super::applier_helpers::extract_applier_animation_helpers(include_str!(
-        "../../../swift/Applier.swift"
-    ));
-    let animation = tmp.path().join("Animation.swift");
-    fs::write(&animation, helpers).map_err(|e| e.to_string())?;
-    let files = [
-        nav_path.clone(),
-        r.join("apple/swift/Chrome.swift"),
-        r.join("apple/swift/ModalPresent.swift"),
+    let files = stack_sources(
+        tmp.path(),
         r.join("apple/tool/tests/navigation/PrePushAndInsetProbe.swift"),
-        r.join("apple/tool/tests/navigation/BackTransition.swift"),
-        r.join("apple/panes/SplitHost.swift"),
-        animation,
-        r.join("apple/swift/BackStack.swift"),
-        r.join("apple/swift/HistoryPop.swift"),
-        r.join("apple/native-views/WidgetBack.swift"),
-        r.join("modules/apple-runtime/ExactAppModules.swift"),
-        r.join("apple/tool/tests/navigation/BarStandIns.swift"),
-        r.join("apple/title/NoBackTitle.swift"),
-    ];
-    let defines = [
-        "NAV_CHROME",
-        "BACK_GUARDS",
-        "NATIVE_HINTS",
-        "VIEWPORT",
-        "RESIDENT",
-        "DEVELOPMENT",
-    ];
+    )?;
     let bin = tmp.path().join("pre_push_probe");
     let refs: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-    compile_sim_swift(&sdk, &refs, &defines, &bin)?;
+    compile_sim_swift(&sdk, &refs, STACK_DEFINES, &bin)?;
 
     let seeds = [
         (
@@ -437,7 +483,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "omit-history",
-            "historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }",
+            "historyPops[id] = history",
             "historyPops[id] = nil",
             "history delivered the wrong traversal for selected",
         ),
@@ -621,7 +667,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         seed_files[index] = seed_path;
         let seed_refs: Vec<&Path> = seed_files.iter().map(PathBuf::as_path).collect();
         let mutant = tmp.path().join(format!("pre_push_{name}"));
-        compile_sim_swift(&sdk, &seed_refs, &defines, &mutant)?;
+        compile_sim_swift(&sdk, &seed_refs, STACK_DEFINES, &mutant)?;
         mutants.push((name, mutant, failure));
     }
 
