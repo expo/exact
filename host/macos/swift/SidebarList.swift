@@ -329,13 +329,16 @@ extension UserDefaults {
       pressed = nil
     }
     let next = selection.selected
+    // A key reveals its target immediately. A queued reveal could undo the next key
+    // before the worker publishes that selection.
+    let keyPress = pressed?.row == next
     if next != selected { pressed = nil }
     selected = next
     let row = next.flatMap { host.views[$0] as? SceneControlView }
     // A fixed-height row can move when earlier rows or sections grow.
-    if let row, resized || plate.row !== row {
+    if let row, resized || (!keyPress && plate.row !== row) {
       DispatchQueue.main.async { [weak self, weak scroll, weak row] in
-        guard let scroll, let row, self?.plate.row === row,
+        guard let scroll, let row, self?.plate.row === row, self?.pressed == nil,
           let target = scroll.sidebarTarget(row)
         else { return }
         scroll.revealPosition(target)
