@@ -1,7 +1,6 @@
 use super::*;
 use alloc::rc::Weak;
 use core::any::Any;
-use exact_core::SmallSort;
 use exact_plan::SlotsId;
 
 // Only a plan with conditional mutations links the observer index.
@@ -1411,6 +1410,7 @@ book! {
 
     #[cfg(not(exact_core_no_std))]
     fn canonical_encode(&self, omit_cached: bool, out: &mut Vec<u8>) -> BTreeMap<u64, u64> {
+        use exact_core::SmallSort;
         let mut ticket_map = BTreeMap::new();
         out.extend_from_slice(&(self.resources.len() as u64).to_le_bytes());
         for row in &self.resources {
