@@ -198,7 +198,7 @@ impl Server {
             binding_only, member_collection, local_rows, member_version, visit_resource_inputs,
             binding_instances, own_instances, leaf_slots, leaf_row_slots, binding_graph,
             keeps_records, passive_lists, hatch_bindings, derive_functions, shared_derives,
-            shared_fns, shared_lists, printed_fns, component_derives, action_functions, view, name_guards,
+            shared_fns, shared_lists, printed_fns, component_derives, action_functions, view, own_nodes, name_guards,
             route_handlers, excluded_def_arms, route_arms, late_popovers, undrawn_routes,
             route_selections, cold_region, route_href, fragment_href, route_encode,
             embed_non_doc, href_writes, reached, local_slots, conditional_mutations, writable,
@@ -211,7 +211,7 @@ impl Server {
             mounted_turn, live_length, dead_length_arms, height_drag, disabled_fieldsets,
             has_press_haptic, emitted_press_haptic, transition_css, local_insets,
             container_units, action_bodies, multiple_handlers, transactional, keyed_resources,
-            input_gates, bound_split, split_navigation, joined, keyed_stack, keys_match,
+            bound_split, split_navigation, joined, keyed_stack, keys_match,
             has_tabpanel, page_in_flow, pane_frames, covering_css, route_ops, scroll_retention,
             indexed, url_input, viewport_reads, wake_door, tx_split, variable_address,
             scroll_keys, keeps_static, tx_constant_derives, image_sources, live_images

@@ -324,6 +324,46 @@ fn development_pages_share_a_script() {
     assert!(cache.hits >= 5, "{} hits", cache.hits);
 }
 
+/// A worker waits for a script that another one prints, or for room to print its own.
+#[test]
+fn waiting_for_a_script_is_counted_apart_from_printing_it() {
+    let compiled = contract::compile(&guide(1)).unwrap();
+    let plan = Plan::new(&compiled);
+    let key = |n: usize| {
+        let mut key = ActivationCache::key(&plan, &mut Page::default(), &mut Census::default());
+        key.fragment_mode = Some(n.to_string());
+        key
+    };
+    for wanted in [0, 1] {
+        let cache = SharedActivationCache::for_check();
+        let mut claim = cache.output(key(0)).err().unwrap();
+        let second = key(wanted);
+        std::thread::scope(|scope| {
+            let second = scope.spawn(|| cache.output(second).is_ok());
+            while cache.lock().waiting == 0 {
+                std::thread::yield_now();
+            }
+            claim.output = Some(ActivationOutput::default());
+            drop(claim);
+            assert_eq!(second.join().unwrap(), wanted == 0);
+        });
+        let Spent {
+            printed,
+            waiting,
+            held,
+            ..
+        } = cache.spent();
+        let (own, other) = if wanted == 0 {
+            (waiting, held)
+        } else {
+            (held, waiting)
+        };
+        assert_eq!(printed, 1 + wanted);
+        assert!(!own.is_zero());
+        assert!(other.is_zero(), "{other:?}");
+    }
+}
+
 /// A worker whose script fails, or that panics, lets a waiting worker compute it.
 #[test]
 fn a_failed_script_wakes_the_waiting_workers() {

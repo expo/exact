@@ -292,21 +292,32 @@ fn omitted_branches_of_a_client_shell_report_their_own_places() {
     check_reports_places(false, true);
 }
 
+/// A development build knows what a document takes when it has made the first one. A release starts
+/// with all its workers, so those of a large plan stay at two.
 #[test]
-fn large_plans_use_two_workers_for_checks_and_publication() {
-    let (_temp, mut request) = fixture(&site(32, false));
-    request.development = true;
-    let workers = [(true, true), (true, false), (false, true)].map(|(check_only, large)| {
+fn large_plans_use_the_workers_that_fit_in_free_memory() {
+    let (_temp, mut request) = fixture(&site(41, false));
+    let mut workers = |development, check_only, large, free| {
+        request.development = development;
         let mut census = crate::census::Census::default();
         census.check_only = check_only;
         let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
         work.available_threads = Some(8);
         work.large_plan = large;
-        crate::prepare_recorded(&request, &mut census).unwrap();
+        work.free_memory = Some(free);
+        let site = crate::prepare_recorded(&request, &mut census).unwrap();
         let threads = census.publication_work.projection_threads.borrow();
-        threads.len()
-    });
-    assert_eq!(workers, [2, 8, 2]);
+        (threads.len(), site.files)
+    };
+    let (ample, none) = (1 << 50, 0);
+    for check_only in [false, true] {
+        let few = workers(true, check_only, true, none);
+        let many = workers(true, check_only, true, ample);
+        assert_eq!((few.0, many.0), (2, 8), "check_only: {check_only}");
+        assert!(few.1 == many.1, "the number of workers changed a file");
+        assert_eq!(workers(true, check_only, false, none).0, 8);
+    }
+    assert_eq!(workers(false, false, true, ample).0, 2);
 }
 
 /// The page of `Item` is projected again to keep its early presses. The refusal that this finds

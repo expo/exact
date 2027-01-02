@@ -527,7 +527,7 @@ fn projection_workers_share_style_analysis() {
         ptr.unwrap()
     };
     let mut rewritten = Plan::new(&raw);
-    rewritten.facts.view = page.facts.view.of_page();
+    rewritten.facts.view = crate::plan::ViewIndex::of_page(&page);
     assert_ne!(body(&page), body(&rewritten));
     assert_eq!(body(&page), body(&first));
     assert_eq!(body(&first), body(&second));
@@ -552,10 +552,10 @@ fn large_plans_limit_projection_workers() {
     std::rc::Rc::get_mut(&mut census.publication_work)
         .unwrap()
         .available_threads = Some(8);
-    assert_eq!(census.projection_workers(16_384), 8);
-    assert_eq!(census.projection_workers(16_385), 2);
+    assert_eq!(census.projection_workers(16_384).count, 8);
+    assert_eq!(census.projection_workers(16_385).count, 2);
     census.jobs.limit = std::num::NonZeroUsize::new(1);
-    assert_eq!(census.projection_workers(16_385), 1);
+    assert_eq!(census.projection_workers(16_385).count, 1);
 }
 
 #[test]

@@ -84,6 +84,10 @@ pub(crate) struct PublicationWork {
     pub(crate) row_label_scans: std::cell::Cell<usize>,
     pub(crate) timer_guard_reads: std::cell::RefCell<std::collections::BTreeMap<String, usize>>,
     pub(crate) data_plans: std::cell::Cell<usize>,
+    /// The plans prepared for pages that select data of their own.
+    pub(crate) data_pages: std::cell::Cell<usize>,
+    /// Scans that read the nodes, or the code, of all pages.
+    pub(crate) whole_walks: std::cell::Cell<usize>,
     pub(crate) press_sorts: std::cell::Cell<usize>,
     pub(crate) route_modules: std::cell::Cell<usize>,
     pub(crate) activation_bytes: std::cell::Cell<usize>,
@@ -107,6 +111,8 @@ pub(crate) struct PublicationWork {
     pub(crate) available_threads: Option<usize>,
     /// Choose the workers as for a plan over `LARGE_PLAN` nodes.
     pub(crate) large_plan: bool,
+    /// The free memory of the machine, in bytes.
+    pub(crate) free_memory: Option<u64>,
     pub(crate) projection_threads:
         std::cell::RefCell<std::collections::HashSet<std::thread::ThreadId>>,
     /// Seed: the data split admits a read whose request reads only local state.

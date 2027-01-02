@@ -16,6 +16,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 /// Complete key of every input `resource::script` reads across documents of one publication.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -132,12 +133,47 @@ struct Bounded {
     longest: Option<usize>,
 }
 
+/// What the workers spent on scripts, each counted for itself.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Spent {
+    printed: usize,
+    printing: Duration,
+    /// Waiting for a script that another worker printed.
+    waiting: Duration,
+    /// Waiting for the other workers of a check to finish theirs, so that all fit in `CHECK_BYTES`.
+    held: Duration,
+}
+
+impl Spent {
+    fn print(&mut self, began: Instant) {
+        self.printed += 1;
+        self.printing += began.elapsed();
+    }
+}
+
+impl Census {
+    /// For the end of the progress phase `web_views`: its workers and what they spent on scripts.
+    pub(crate) fn work(&self, workers: usize) -> [(&'static str, usize); 5] {
+        let cache = self.activation_cache.as_ref();
+        let spent = cache.map(|cache| cache.spent()).unwrap_or_default();
+        let ms = |spent: Duration| spent.as_millis() as usize;
+        [
+            ("workers", workers),
+            ("scripts", spent.printed),
+            ("script_ms", ms(spent.printing)),
+            ("script_wait_ms", ms(spent.waiting)),
+            ("script_memory_wait_ms", ms(spent.held)),
+        ]
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ActivationCache {
     /// `None` while a worker computes the script.
     entries: HashMap<ActivationInput, Option<Arc<ActivationOutput>>>,
     /// The limits of a check, which keeps no document that could hold the scripts as well.
     bounded: Option<Bounded>,
+    spent: Spent,
     #[cfg(test)]
     pub(crate) hits: usize,
     #[cfg(test)]
@@ -157,12 +193,14 @@ pub(crate) struct SharedActivationCache {
 struct Claim<'a> {
     cache: &'a SharedActivationCache,
     key: ActivationInput,
+    began: Instant,
     output: Option<ActivationOutput>,
 }
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
         let mut cache = self.cache.lock();
+        cache.spent.print(self.began);
         if let Some(output) = self.output.take() {
             #[cfg(test)]
             {
@@ -200,6 +238,10 @@ impl SharedActivationCache {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub(crate) fn spent(&self) -> Spent {
+        self.lock().spent
+    }
+
     /// Release cached activation payloads once all route projections have completed,
     /// before `cache_session` / `tx_lazy` / `region_tx` allocate their own copies.
     pub(crate) fn clear_entries(&self) {
@@ -214,7 +256,7 @@ impl SharedActivationCache {
     fn output(&self, key: ActivationInput) -> Result<Arc<ActivationOutput>, Claim<'_>> {
         let mut cache = self.lock();
         loop {
-            match cache.entries.get(&key) {
+            let printed_now = match cache.entries.get(&key) {
                 Some(Some(output)) => {
                     let output = Arc::clone(output);
                     #[cfg(test)]
@@ -224,19 +266,26 @@ impl SharedActivationCache {
                     return Ok(output);
                 }
                 None if cache.can_print() => break,
-                _ => {}
-            }
+                entry => entry.is_some(),
+            };
             #[cfg(test)]
             {
                 cache.waiting += 1;
             }
+            let began = Instant::now();
             let woken = self.ready.wait(cache);
             cache = woken.unwrap_or_else(PoisonError::into_inner);
+            if printed_now {
+                cache.spent.waiting += began.elapsed();
+            } else {
+                cache.spent.held += began.elapsed();
+            }
         }
         cache.entries.insert(key.clone(), None);
         Err(Claim {
             cache: self,
             key,
+            began: Instant::now(),
             output: None,
         })
     }
@@ -336,9 +385,15 @@ impl ActivationCache {
     pub(crate) fn run(plan: &Plan, page: &mut Page, census: &mut Census) -> Result<(), String> {
         census.press_rules.clear();
         let cache = census.activation_cache.clone();
-        let Some(cache) = cache.filter(|_| Self::eligible(plan, census)) else {
+        let eligible = Self::eligible(plan, census);
+        let Some(cache) = cache.as_ref().filter(|_| eligible) else {
             census.taken_scripts.last = Weak::new();
-            return crate::resource::script(plan, page, census);
+            let began = Instant::now();
+            let printed = crate::resource::script(plan, page, census);
+            if let Some(cache) = cache {
+                cache.lock().spent.print(began);
+            }
+            return printed;
         };
         let key = Self::key(plan, page, census);
         let mut claim = match cache.output(key) {

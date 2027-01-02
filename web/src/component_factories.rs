@@ -149,7 +149,7 @@ pub(crate) fn parallel_preemit_defs(
     split: bool,
     emit_body: fn(&Plan, exact_plan::ArmsId, &mut Census, &Scope, bool) -> Result<String, String>,
 ) -> Result<(), String> {
-    let threads = census.projection_workers(plan.nodes.len());
+    let threads = census.projection_workers(plan.nodes.len()).count;
     if threads <= 1 {
         return Ok(());
     }

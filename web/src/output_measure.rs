@@ -44,17 +44,49 @@ pub struct CheckJobs {
     pub counts: Option<std::sync::Arc<std::sync::Mutex<Vec<(&'static str, usize)>>>>,
 }
 
+/// How many threads work at once, and what keeps the number from being higher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Workers {
+    pub(crate) count: usize,
+    pub(crate) limit: &'static str,
+}
+
+impl Workers {
+    /// The lower of the two. Of equal limits the first one counts.
+    pub(crate) fn min(self, count: usize, limit: &'static str) -> Self {
+        if count < self.count {
+            Self { count, limit }
+        } else {
+            self
+        }
+    }
+}
+
+/// The workers for a plan over `LARGE_PLAN` nodes before the size of a document is known. Each
+/// keeps its own lowering state.
+pub(crate) const LARGE_WORKERS: usize = 2;
+
 impl crate::census::Census {
-    pub(crate) fn projection_workers(&self, nodes: usize) -> usize {
+    /// The threads that this build can use.
+    pub(crate) fn workers(&self) -> Workers {
         let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         #[cfg(test)]
         let available = self.publication_work.available_threads.unwrap_or(available);
-        let large = nodes > crate::build_prepare::LARGE_PLAN;
+        self.jobs.workers(available)
+    }
+
+    pub(crate) fn large_plan(&self, nodes: usize) -> bool {
         #[cfg(test)]
-        let large = large || self.publication_work.large_plan;
-        let workers = self.jobs.workers(available);
-        if large {
-            workers.min(2)
+        if self.publication_work.large_plan {
+            return true;
+        }
+        nodes > crate::build_prepare::LARGE_PLAN
+    }
+
+    pub(crate) fn projection_workers(&self, nodes: usize) -> Workers {
+        let workers = self.workers();
+        if self.large_plan(nodes) {
+            workers.min(LARGE_WORKERS, "memory")
         } else {
             workers
         }
@@ -62,12 +94,15 @@ impl crate::census::Census {
 }
 
 impl CheckJobs {
-    pub(crate) fn workers(&self, available: usize) -> usize {
+    pub(crate) fn workers(&self, available: usize) -> Workers {
         #[cfg(feature = "worker-counts")]
         let available = if self.counts.is_some() { 8 } else { available };
-        available
-            .min(8)
-            .min(self.limit.map_or(available, std::num::NonZeroUsize::get))
+        let workers = Workers {
+            count: available,
+            limit: "processors",
+        };
+        let jobs = self.limit.map_or(usize::MAX, std::num::NonZeroUsize::get);
+        workers.min(8, "maximum").min(jobs, "jobs")
     }
 
     #[cfg(feature = "worker-counts")]
@@ -98,7 +133,7 @@ pub(crate) fn in_parallel<T: Sync, R: Send>(
         done
     };
     let mut results = std::thread::scope(|scope| {
-        let workers = 1..jobs.workers(threads).min(items.len());
+        let workers = 1..jobs.workers(threads).count.min(items.len());
         let workers: Vec<_> = workers.map(|_| scope.spawn(run)).collect();
         #[cfg(feature = "worker-counts")]
         if !items.is_empty() {

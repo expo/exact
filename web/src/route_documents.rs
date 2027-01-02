@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::control_emission::pick;
+use crate::output_measure::Workers;
 use exact_plan::RenderPolicy;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -75,6 +76,8 @@ pub(crate) type Modules = BTreeMap<String, Arc<String>>;
 /// What projecting routes publishes, merged in route order.
 #[derive(Default)]
 pub(crate) struct Out {
+    /// The threads that project the documents.
+    pub(crate) workers: usize,
     pub(crate) files: BTreeMap<String, Vec<u8>>,
     pub(crate) statuses: BTreeMap<String, u16>,
     pub(crate) request_keys: BTreeMap<String, tab_keys::Selection>,
@@ -267,17 +270,18 @@ pub(crate) fn project_first(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
-    threads: usize,
+    workers: Workers,
     alone: Alone<'_, '_>,
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
     let findings = census.findings.clone();
     findings.before_documents(census, plan, shared.map, shared.app)?;
     let docs = findings.select(shared.routes, shared.drops_documents);
-    let threads = threads.min(docs.len() / 4);
-    if threads > 1 {
-        project_parallel(shared, plan, census, &docs, threads, out)?;
+    let workers = workers.min((docs.len() / 4).max(1), "pages");
+    if workers.count > 1 {
+        project_parallel(shared, plan, census, &docs, workers, out)?;
     } else {
+        out.works(census, workers, None);
         project(shared, plan, census, &docs, alone, out)?;
     }
     if docs.len() < shared.routes.len() {
@@ -1035,7 +1039,7 @@ pub(crate) fn project_early(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
-    threads: usize,
+    workers: Workers,
     snapshot: Option<&snapshot::Snapshot>,
     without_drawing: Option<&plan::Plan<'_>>,
     out: &mut Out,
@@ -1069,8 +1073,8 @@ pub(crate) fn project_early(
     census.keeps_early = true;
     census.css_sheet.resume();
     let mut again = Out::default();
-    if threads > 1 {
-        project_parallel(shared, plan, census, &routes, threads, &mut again)?;
+    if workers.count > 1 {
+        project_parallel(shared, plan, census, &routes, workers, &mut again)?;
     } else {
         let alone = Alone {
             snapshot,
@@ -1171,12 +1175,13 @@ pub(crate) fn project_again(
 }
 
 /// Only independent documents can run on different threads.
-pub(crate) fn threads(
+pub(crate) fn workers(
     plan: &plan::Plan<'_>,
     census: &census::Census,
     shared: &Shared<'_>,
     alone: &Alone<'_, '_>,
-) -> usize {
+) -> Workers {
+    let one = |limit| Workers { count: 1, limit };
     // The seeds that rebuild routing state count it in the publication's own cells.
     #[cfg(test)]
     if census.publication_work.rebuild_router
@@ -1186,28 +1191,61 @@ pub(crate) fn threads(
         || census.scan_route_patterns
         || census.omit.is_some()
     {
-        return 1;
+        return one("test");
     }
-    let sequential = shared.routes.len() < 16
-        || shared.edit_measure
+    let embeds = shared.options.fragment.is_some() || census.embed.is_some();
+    let edits = shared.edit_measure
         || shared.options.development && !census.shares_view()
-        || shared.options.fragment.is_some()
-        || census.embed.is_some()
-        || alone.snapshot.is_some()
-        || !alone.readers.is_empty()
         || census.edit_scripts.is_some()
         || census.paint.is_some()
-        || census.shadow_edit.is_some()
-        || census.shared_region_url
-        || census.data_regions
-        || plan.facts.drawings.enabled()
-        || shared.viewport_meta.is_err();
-    if sequential {
-        return 1;
+        || census.shadow_edit.is_some();
+    let sequential = [
+        (shared.routes.len() < 16, "pages"),
+        (embeds, "embed"),
+        (edits, "edit"),
+        (alone.snapshot.is_some(), "snapshot"),
+        (!alone.readers.is_empty(), "row_readers"),
+        (
+            census.shared_region_url || census.data_regions,
+            "shared_modules",
+        ),
+        (plan.facts.drawings.enabled(), "drawings"),
+        (shared.viewport_meta.is_err(), "viewport"),
+    ];
+    if let Some((_, limit)) = sequential.into_iter().find(|(holds, _)| *holds) {
+        return one(limit);
     }
     census
         .projection_workers(plan.nodes.len())
-        .min(shared.routes.len() / 4)
+        .min(shared.routes.len() / 4, "pages")
+}
+
+/// What one document of a large plan took, and the free memory of the machine, in bytes.
+#[derive(Clone, Copy)]
+struct Room {
+    document: u64,
+    free: u64,
+}
+
+impl Room {
+    /// `before` is the process's memory before the first document.
+    fn measure(before: Option<u64>, nodes: usize) -> Option<Self> {
+        // The document can take pages that the allocator kept from an earlier step, which this
+        // does not see. The state of a worker grows with the plan.
+        const NODE_BYTES: u64 = 1024;
+        let grown = exact_diag::memory::bytes()?.saturating_sub(before?);
+        Some(Self {
+            document: grown.max(nodes as u64 * NODE_BYTES),
+            free: exact_diag::memory::available()?,
+        })
+    }
+
+    /// The workers that may run. Those after the first two take at most a quarter of the free
+    /// memory, so documents of four times the size still fit.
+    fn workers(self) -> usize {
+        let more = self.free / 4 / self.document.max(1);
+        crate::output_measure::LARGE_WORKERS + usize::try_from(more).unwrap_or(usize::MAX)
+    }
 }
 
 /// The stack of a projection thread: Rust's 2 MiB default, or more when `RUST_MIN_STACK`
@@ -1219,18 +1257,21 @@ fn projection_stack() -> usize {
     asked.unwrap_or(0).max(2 << 20)
 }
 
-/// Projects the routes on `threads` threads, each over a contiguous run of routes.
+/// Projects the routes on several threads, each over a contiguous run of routes.
 pub(crate) fn project_parallel(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
     routes: &[(String, String)],
-    threads: usize,
+    mut workers: Workers,
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
     // The first development document supplies the sites and inspector for every script.
     let first = usize::from(shared.options.development);
-    if first != 0 {
+    if first == 0 {
+        out.works(census, workers, None);
+    } else {
+        let before = exact_diag::memory::bytes();
         let mut project_run = |docs, census: &mut census::Census| {
             let alone = Alone {
                 snapshot: None,
@@ -1241,8 +1282,29 @@ pub(crate) fn project_parallel(
         };
         project_run(&routes[..first], census)?;
         if census.inspector.is_none() {
-            return project_run(&routes[first..], census);
+            let alone = Workers {
+                count: 1,
+                limit: "inspector",
+            };
+            project_run(&routes[first..], census)?;
+            out.works(census, alone, None);
+            return Ok(());
         }
+        let room = (workers.limit == "memory")
+            .then(|| Room::measure(before, plan.nodes.len()))
+            .flatten();
+        #[cfg(test)]
+        let room = room.map(|room| Room {
+            free: census.publication_work.free_memory.unwrap_or(room.free),
+            ..room
+        });
+        if let Some(room) = room {
+            workers = census
+                .workers()
+                .min(routes.len() / 4, "pages")
+                .min(room.workers(), "memory");
+        }
+        out.works(census, workers, room);
     }
     let routes = &routes[first..];
     let facts = plan.facts.worker();
@@ -1257,7 +1319,7 @@ pub(crate) fn project_parallel(
         .checked(plan);
     #[cfg(all(test, debug_assertions))]
     let work = &census.publication_work.routing;
-    let chunk = routes.len().div_ceil(threads);
+    let chunk = routes.len().div_ceil(workers.count);
     let stack = projection_stack();
     let results = std::thread::scope(|scope| {
         let handles = routes
@@ -1335,6 +1397,21 @@ fn forget_scripts(
 }
 
 impl Out {
+    /// Notes how many workers project the documents, and reports why it is not more.
+    fn works(&mut self, census: &census::Census, workers: Workers, room: Option<Room>) {
+        self.workers = workers.count;
+        if !census.jobs.progress && !contract_syntax::progress::asked() {
+            return;
+        }
+        let Workers { count, limit } = workers;
+        let mut row = format!(r#""workers":{count},"limited_by":"{limit}""#);
+        if let Some(Room { document, free }) = room {
+            let (document, free) = (document >> 20, free >> 20);
+            row += &format!(r#","document_mib":{document},"free_mib":{free}"#);
+        }
+        contract_syntax::progress::write(&row);
+    }
+
     fn finish_styles(&mut self, census: &mut census::Census) {
         census.css_sheet.finalize_files(
             &self.document_files,
