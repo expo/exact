@@ -160,7 +160,7 @@ impl Word {
     }
 
     pub fn selected(&self) -> bool {
-        self.state & state::SELECTED != 0
+        recovery::chosen(self.role, self.state)
     }
 
     /// Whether `widget` can stay the widget of this word.

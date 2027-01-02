@@ -444,9 +444,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 })
                 .is_some();
         }
+        let reached = self.displayed(target, accepts).is_some();
         // The scene marks no text or box with only an address as a control. A press follows the address.
         #[cfg(all(exact_dynamic_host, not(exact_native)))]
-        if matches!(input, Event::Press { .. } | Event::MousePress { .. })
+        if !reached
+            && matches!(input, Event::Press { .. } | Event::MousePress { .. })
             && self.has_address(target.node)
         {
             return self
@@ -461,7 +463,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .is_some();
         }
         let _ = input;
-        self.displayed(target, accepts).is_some()
+        reached
     }
 
     /// Whether an element has an `href` with something in it.

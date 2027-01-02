@@ -195,6 +195,13 @@ impl Places {
         self.order.replace(Rc::new(order));
     }
 
+    /// Whether a control asks Tab to pass over it.
+    pub(super) fn skips(&self, control: &Widget) -> bool {
+        let order = self.order.borrow();
+        let mut skipped = order.iter().filter(|spot| !spot.stops);
+        skipped.any(|spot| native::front(&spot.widget) == control)
+    }
+
     /// The control of the page that has the focus.
     fn read(&self, window: &Window) -> Option<Place> {
         let focus = GtkWindowExt::focus(window)?;
@@ -349,7 +356,8 @@ impl Groups {
         } else if let Some(place) = start.filter(|_| focus.is_none()) {
             [before, after] = place.cut(&nodes(&order));
         }
-        let passed = self.passed(window);
+        let (passed, entries) = self.passed(window);
+        let tabs = (&passed[..], &entries[..]);
         let elsewhere = self.elsewhere();
         let enter = |spot: &Spot| {
             let mut groups = elsewhere.iter().filter(|_| spot.widget.is_mapped());
@@ -380,8 +388,8 @@ impl Groups {
                 };
                 let on = focus.as_ref().map(|w| (w, step == 0));
                 return match back {
-                    true => walk(spots.iter().rev(), &order, direction, &passed, on, enter),
-                    false => walk(spots.iter(), &order, direction, &passed, on, enter),
+                    true => walk(spots.iter().rev(), &order, direction, tabs, on, enter),
+                    false => walk(spots.iter(), &order, direction, tabs, on, enter),
                 };
             }
             let Some(area) = areas[at].as_ref().filter(|area| *area != page) else {
@@ -404,13 +412,14 @@ impl Groups {
 }
 
 /// Give the focus to the first of `spots` that takes it, which are some of those of the `page`.
-/// `on` has the focus, and whether the walk leaves it or comes back to it around the window. `enter`
-/// ends the walk at a group where the engine finds the item.
+/// `passed` and `entries` are those of [`Groups::passed`]. `on` has the focus, and whether the walk
+/// leaves it or comes back to it around the window. `enter` ends the walk at a group where the
+/// engine finds the item.
 fn walk<'a>(
     spots: impl Iterator<Item = &'a Spot>,
     page: &[Spot],
     direction: DirectionType,
-    passed: &[Widget],
+    (passed, entries): (&[Widget], &[Widget]),
     on: Option<(&Widget, bool)>,
     enter: impl Fn(&Spot) -> bool,
 ) -> bool {
@@ -419,7 +428,7 @@ fn walk<'a>(
         if enter(spot) {
             return true;
         }
-        if !spot.stops {
+        if !spot.stops && !entries.contains(native::front(&spot.widget)) {
             continue;
         }
         let Spot { widget, holds, .. } = spot;

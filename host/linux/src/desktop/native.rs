@@ -649,7 +649,10 @@ impl Native {
             let text = self.widget.downcast_ref::<inline::Paragraph>();
             text.is_some_and(|text| text.has_words())
         };
-        self.content.is_some() || self.scroll.is_some() || self.widget.is::<Fixed>() || words()
+        self.content.is_some()
+            || self.scroll.is_some()
+            || self.widget.is::<Fixed>()
+            || self.kind == Kind::Text && words()
     }
 
     /// Whether it is a list that paints its rows without a widget for each.

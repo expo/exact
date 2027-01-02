@@ -64,13 +64,18 @@ fn member(kind: Kind, presses: bool) -> bool {
 }
 
 pub(super) fn selected(c: &Control) -> bool {
+    chosen(c.written, c.state)
+}
+
+/// Whether the state of an element with this role makes it the chosen one of its group.
+pub(super) fn chosen(role: Role, state: u32) -> bool {
     use exact_scene::state;
-    let mask = if c.written == Role::Radio {
+    let mask = if role == Role::Radio {
         state::CHECKED
     } else {
         state::SELECTED
     };
-    c.state & mask != 0
+    state & mask != 0
 }
 
 /// Whether the keys of a group pass over the control.
@@ -167,7 +172,7 @@ pub(super) fn read(
                 }
             } else if let Some((target, role, passed)) = native::member(&widget) {
                 if widget.is_sensitive() && group.accepts(role, Kind::Text, true, true) {
-                    let chosen = !group.radio() && selected(target);
+                    let chosen = selected(target);
                     let place = place.child(target.node, role, chosen, || sides(target, &widget));
                     group.add(place, target.node, target, hidden || passed);
                 }

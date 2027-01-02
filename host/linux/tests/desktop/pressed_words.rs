@@ -782,6 +782,164 @@ component Home:
         });
     }
 
+    /// As on the web, `tabindex=-1` chooses where Tab enters a toolbar first. Afterwards the last
+    /// member is its stop.
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_toolbar_stays_a_stop_when_its_last_word_asks_for_none() {
+        const APP: &str = r#"component App:
+  state count = 0
+  action run:
+    count = count + 1
+  view:
+    column width=300 gap=8:
+      button "Before"
+      row role="toolbar" aria-label="Tools":
+        text:
+          text "ask" role="button" tabindex=-1 press=run
+          text " or "
+          text "help" role="link" press=run
+      button "Between"
+      row role="toolbar" aria-label="More":
+        text:
+          text "See "
+          text "alone" role="button" tabindex=-1 press=run
+      button "After"
+"#;
+        let name = "worker::tests::pressed_words::hand::a_toolbar_stays_a_stop_when_its_last_word_asks_for_none";
+        in_window(name, contract::compile(APP).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            hand.key("Tab").await;
+            focused(&hand, "help").await;
+            hand.key("Left").await;
+            focused(&hand, "ask").await;
+            hand.key("Tab").await;
+            hand.focused("Between").await;
+            hand.key("shift+Tab").await;
+            focused(&hand, "ask").await;
+            hand.key("Tab").await;
+            hand.focused("Between").await;
+            hand.key("Tab").await;
+            focused(&hand, "alone").await;
+            hand.key("Tab").await;
+            hand.focused("After").await;
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn tab_enters_a_radio_group_at_its_checked_word() {
+        const APP: &str = r#"component App:
+  state size = "large"
+  action pick(name: string):
+    size = name
+  view:
+    column width=300 gap=8:
+      button "Before"
+      row role="radiogroup" aria-label="Size":
+        text:
+          text "small" role="radio" aria-checked=(size == "small") press=pick("small")
+          text " or "
+          text "large" role="radio" aria-checked=(size == "large") press=pick("large")
+      text `Now ${size}.`
+"#;
+        let name =
+            "worker::tests::pressed_words::hand::tab_enters_a_radio_group_at_its_checked_word";
+        in_window(name, contract::compile(APP).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            hand.key("Tab").await;
+            focused(&hand, "large").await;
+            hand.key("Left").await;
+            focused(&hand, "small").await;
+            hand.shows("Now small.").await;
+            hand.0.close();
+        });
+    }
+
+    #[cfg(feature = "origin")]
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_link_with_an_action_keeps_the_focus_beside_a_collection() {
+        const APP: &str = r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column width=300 gap=8:
+      text `Count ${count}.`
+      text:
+        text "Read "
+        text "about" role="link" href="https://example.com" press=add
+        text " the "
+        text "rules" role="link" href="https://example.com" press=add
+      button "After"
+"#;
+        let name = "worker::tests::pressed_words::hand::a_link_with_an_action_keeps_the_focus_beside_a_collection";
+        crate::desktop::forms::tests::beside_a_collection(name, APP, async {
+            let hand = Hand::opened("Count 0.").await;
+            find(&hand, "rules").await.grab_focus();
+            focused(&hand, "rules").await;
+            for count in ["Count 1.", "Count 2."] {
+                hand.key("Return").await;
+                hand.shows(count).await;
+                focused(&hand, "rules").await;
+            }
+            hand.key("Tab").await;
+            hand.focused("After").await;
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_word_hears_a_drag_and_its_end() {
+        const APP: &str = r#"component App:
+  state log = "Log"
+  state moved = ""
+  action tell(name: string, e: PointerEvent):
+    log = `${log} ${name}:${e.target}`
+  action move(e: PointerEvent):
+    if e.buttons == 1:
+      moved = `Moved ${e.target}.`
+  action open(e: PointerEvent):
+    showModal("card")
+  view:
+    column width=300 gap=8:
+      text:
+        text "Drag the "
+        text "handle" id="handle" pointerdown=tell("down") pointermove=move pointerup=tell("up") pointercancel=tell("lost")
+        text " or the "
+        text "card" id="opens" pointerdown=open pointerup=tell("up") pointercancel=tell("lost")
+      text log
+      text moved
+      dialog id="card" aria-label="Card":
+        text "Inside"
+"#;
+        let name = "worker::tests::pressed_words::hand::a_word_hears_a_drag_and_its_end";
+        in_window(name, contract::compile(APP).unwrap(), async {
+            let hand = Hand::opened("Log").await;
+            let handle = find(&hand, "handle").await;
+            hand.over(&handle, 0.3, &["mousedown", "1"]).await;
+            hand.shows("Log down:handle").await;
+            hand.over(&handle, 0.7, &[]).await;
+            hand.shows("Moved handle.").await;
+            hand.run(&["mouseup", "1"]).await;
+            hand.shows("Log down:handle up:handle").await;
+            // A dialog that opens ends the press.
+            let opens = find(&hand, "card").await;
+            hand.over(&opens, 0.5, &["mousedown", "1"]).await;
+            hand.shows("Inside").await;
+            hand.shows("Log down:handle up:handle lost:opens").await;
+            hand.run(&["mouseup", "1"]).await;
+            hand.0.close();
+        });
+    }
+
     #[test]
     #[ignore = "requires an isolated X11 display with xdotool"]
     fn a_word_whose_text_turns_off_leaves_the_focus_to_its_neighbour() {

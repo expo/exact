@@ -312,14 +312,15 @@ impl WindowState {
             if !popup || panel() {
                 spots.insert(target.node, spot);
             }
-            let text = native.widget.downcast_ref::<inline::Paragraph>();
+            let text = || native.widget.downcast_ref::<inline::Paragraph>();
+            let text = inline::words(&c).next().and_then(|_| text());
             for word in text.map(|text| text.words()).unwrap_or_default() {
                 let Some(target) = native::target(&word) else {
                     continue;
                 };
-                // A text that gets another widget gives its words new ones.
+                // A word gets a new widget with its text, and also alone, as when its link changes.
                 let kept = focused.is_some_and(|old| groups::node(old) == groups::node(target));
-                if !reuse && !modal_changed && kept && word.is_sensitive() {
+                if kept && !modal_changed && !word.has_focus() && word.is_sensitive() {
                     focus = Some(word.clone());
                 }
                 let spot = places::Spot {

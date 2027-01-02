@@ -122,21 +122,25 @@ impl Shown {
         order.find(stays)
     }
 
-    /// Where Tab enters the group.
-    fn stop(&self, focus: Option<&Widget>) -> Option<usize> {
+    /// Where Tab enters the group. The first time, one that `skips` names comes after the others.
+    fn stop(&self, focus: Option<&Widget>, skips: impl Fn(&Widget) -> bool) -> Option<usize> {
         let focused = focus.and_then(|f| self.stops.iter().position(|w| w == f));
         let last = || self.last.and_then(|at| self.position(at));
         let stop = focused.or(self.group.entry()).or_else(last);
         // A member can hide after the frame that showed it.
         let shows = |i: &usize| !native::concealed(&self.stops[*i]);
-        let first = || (0..self.stops.len()).find(shows);
+        let first = || {
+            let mut shown = (0..self.stops.len()).filter(shows);
+            let any = shown.clone().next();
+            shown.find(|i| !skips(&self.stops[*i])).or(any)
+        };
         stop.filter(shows).or_else(first)
     }
 
     /// Whether only a row that is not mounted can have an item for Tab.
     fn elsewhere(&self) -> bool {
         let more = self.items.as_ref().is_some_and(|items| items.more());
-        more && !self.behind && self.stop(None).is_none()
+        more && !self.behind && self.stop(None, |_| false).is_none()
     }
 }
 
@@ -459,12 +463,14 @@ impl Groups {
         self.going_on.set(false);
     }
 
-    /// The members that Tab passes over.
-    pub(super) fn passed(&self, window: &Window) -> Vec<Widget> {
+    /// The members that Tab passes over, and the one of each group where it stops, also when its
+    /// own `tabindex` is negative.
+    pub(super) fn passed(&self, window: &Window) -> (Vec<Widget>, Vec<Widget>) {
         let focus = GtkWindowExt::focus(window);
-        let mut passed = Vec::new();
+        let (mut passed, mut entries) = (Vec::new(), Vec::new());
         for group in self.shown.borrow().iter() {
-            let stop = group.stop(focus.as_ref());
+            let stop = group.stop(focus.as_ref(), |w| self.places.skips(w));
+            entries.extend(stop.map(|i| group.stops[i].clone()));
             let others = group
                 .stops
                 .iter()
@@ -472,7 +478,7 @@ impl Groups {
                 .filter(|(i, _)| Some(*i) != stop);
             passed.extend(others.map(|(_, w)| w).chain(&group.hidden).cloned());
         }
-        passed
+        (passed, entries)
     }
 
     /// GTK moves the focus past the members that are no Tab stop. They keep `can-focus` otherwise,
@@ -495,7 +501,7 @@ impl Groups {
         if self.tab(window, page, direction) {
             return true;
         }
-        let mut passed = self.passed(window);
+        let (mut passed, _) = self.passed(window);
         passed.retain(|w| w.can_focus() && Some(w) != focus.as_ref());
         if passed.is_empty() {
             return false;
