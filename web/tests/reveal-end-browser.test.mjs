@@ -131,7 +131,7 @@ component Far:
 `;
 
 // The sheet stays modal while its exit plays.
-const sheets = `keyframes leave:
+const sheets = inert => `keyframes leave:
   from opacity=1
   to opacity=0
 component App:
@@ -156,15 +156,16 @@ ${['row', 'mark', 'inside', 'open', 'closed'].map(name => `      button "${name}
         for i in range(80) key=\`r\${i}\`:
           box height=60
             text i.toString()
-      scroll testId="box" height=100:
-        box height=900 flex-shrink=0
-        box id="mark" height=40 flex-shrink=0
-        box height=900 flex-shrink=0
-      dialog id="sheet" testId="sheet" aria-label="Sheet" -exact-exit-animation="leave 400ms linear":
-        scroll height=100 width=100:
+      column inert=${inert}:
+        scroll testId="box" height=100:
           box height=900 flex-shrink=0
-          box id="inside" height=40 flex-shrink=0
+          box id="mark" height=40 flex-shrink=0
           box height=900 flex-shrink=0
+        dialog id="sheet" testId="sheet" aria-label="Sheet" -exact-exit-animation="leave 400ms linear":
+          scroll height=100 width=100:
+            box height=900 flex-shrink=0
+            box id="inside" height=40 flex-shrink=0
+            box height=900 flex-shrink=0
 `;
 
 // The card's only state is its mutation, which belongs to the card because its view reads it.
@@ -331,8 +332,22 @@ test('a target that leaves the page on the way is removed', async () => {
   await page.close();
 });
 
+test('a reveal moves an inert box even though the target counts as removed', async () => {
+  const page = await open(sheets(true));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const modal of [false, true]) {
+    if (modal) await press(page, 'open');
+    expect(await page.evaluate(() => !!document.querySelector('dialog:modal'))).toBe(modal);
+    await press(page, 'mark');
+    await answers(page, modal ? 'mark removed, mark removed, ' : 'mark removed, ');
+    expect(await page.getByTestId('box').evaluate(box => box.scrollTop)).toBe(900);
+    await page.getByTestId('box').evaluate(box => { box.scrollTop = 0; });
+  }
+  await page.close();
+});
+
 test('a dialog that opens on the way removes the target behind it', async () => {
-  const page = await open(sheets);
+  const page = await open(sheets(false));
   let said = '';
   for (const [name, port] of [['row', 'rows'], ['mark', 'box']]) {
     await press(page, name);
