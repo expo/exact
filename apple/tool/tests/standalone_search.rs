@@ -4,62 +4,15 @@
 //! Mutations omit the search hint, field padding or local draft.
 
 use exact_apple_tool::{root, simulator::Simulator};
-use std::{fs, path::Path, process::Command};
+use std::process::Command;
 
 #[path = "fields/list_search.rs"]
 mod list_search;
 
-fn sim_sdk() -> String {
-    let out = Command::new("xcrun")
-        .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
-        .output()
-        .expect("xcrun --sdk iphonesimulator --show-sdk-path");
-    assert!(out.status.success());
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
+#[path = "fields/search_compile.rs"]
+mod search_compile;
 
-fn sim_target() -> String {
-    let arch = std::env::consts::ARCH;
-    let swift_arch = if arch == "aarch64" { "arm64" } else { "x86_64" };
-    format!("{swift_arch}-apple-ios16.0-simulator")
-}
-
-fn compile_swift(header: &Path, files: &[&Path], defines: &[&str], out_bin: &Path) {
-    let sdk = sim_sdk();
-    let triple = sim_target();
-    let mut args = vec![
-        "swiftc".to_owned(),
-        "-parse-as-library".to_owned(),
-        "-sdk".to_owned(),
-        sdk,
-        "-target".to_owned(),
-        triple,
-        "-swift-version".to_owned(),
-        "5".to_owned(),
-        "-import-objc-header".to_owned(),
-        header.to_str().unwrap().to_owned(),
-    ];
-    for def in defines {
-        args.push("-D".to_owned());
-        args.push((*def).to_owned());
-    }
-    for file in files {
-        args.push(file.to_str().unwrap().to_owned());
-    }
-    args.push("-o".to_owned());
-    args.push(out_bin.to_str().unwrap().to_owned());
-    let out = Command::new("xcrun")
-        .args(&args)
-        .output()
-        .expect("run swiftc");
-    assert!(
-        out.status.success(),
-        "swiftc failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-const HARNESS_SWIFT: &str = r#"
+const FIELD_HARNESS: &str = r#"
 import Foundation
 import ObjectiveC
 import UIKit
@@ -212,6 +165,7 @@ final class Snapshot {
   var placeholderBuffers: [UInt32: (UnsafeMutablePointer<UInt8>, Int)] = [:]
   let hasModal = false
   var list = ""
+  var effects: [UInt32: ExactSceneEffect] = [:]
   var inertIds = Set<UInt32>()
 
   init() {
@@ -246,6 +200,7 @@ final class Snapshot {
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .effect: return effects[id] as? T
     case .fieldhints: return hints[id] as? T
     case .textcolour: return colours[id] as? T
     case .fieldinsets: return insets[id] as? T
@@ -266,6 +221,7 @@ extension SessionView {
   ) -> Bool {
     if kind == .key { keys.append(target.node) }
     if kind == .selectionchange { selections.append(value) }
+    if kind == .markedinput { events.append("marked " + value) }
     if kind == .compositionstart { events.append("start") }
     if kind == .compositionend { events.append("end \(request) \(value)") }
     if kind == .requestclose {
@@ -412,6 +368,11 @@ struct Runner {
       imp_implementationWithBlock(send), "v@::@@")
   }
 
+}
+"#;
+
+const FIELD_CASES: &str = r#"
+extension Runner {
   // UIKit asks before it inserts, marks or pastes. The harness follows the order it uses.
   static func limits(_ window: UIWindow, _ field: UITextField) {
     let host = SessionView(frame: window.bounds)
@@ -1202,81 +1163,8 @@ struct Runner {
 #[test]
 #[ignore = "runs its harness on a dedicated iOS simulator"]
 fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_edits() {
-    let swift = root().join("apple/swift");
     let tmp = tempfile::tempdir().unwrap();
-    let header = tmp.path().join("Scene.h");
-    let scene = tmp.path().join("Scene.swift");
-    let hooks = tmp.path().join("SearchHooks.swift");
-    let harness = tmp.path().join("Harness.swift");
-    fs::write(&header, exact_scene::NATIVE_C_HEADER).unwrap();
-    fs::write(&scene, exact_scene::NATIVE_SWIFT).unwrap();
-    fs::write(&harness, HARNESS_SWIFT).unwrap();
-    let compile = |label: &str, padded: bool, mutation: Option<(&str, &str)>| {
-        let mut defines = vec![
-            "FIELD",
-            "NATIVE_HINTS",
-            "FIELD_POLICY",
-            "FIELD_INPUT",
-            "FIELD_CHANGE",
-            "CAPTURED_SHOWN",
-        ];
-        let mut source = exact_apple_tool::build::standalone_search_hooks(padded);
-        source.push_str(include_str!("../../controls/FieldLength.swift"));
-        source.push_str(include_str!("../../controls/FieldLimit.swift"));
-        source.push_str(include_str!("../../controls/FieldPaste.swift"));
-        source.push_str(include_str!("../../controls/FieldCompletionReturn.swift"));
-        source.push_str(include_str!("../../scene/ComposedDraft.swift"));
-        source.push_str(include_str!("../../swift/CompositionStart.swift"));
-        source.push_str(include_str!("../../swift/CompositionEnd.swift"));
-        source.push_str(include_str!("../../search/SearchField.swift"));
-        source.push_str(include_str!("../../controls/HintSize.swift"));
-        source.push_str(&include_str!("../../search/InlineSearch.swift").replace(
-            "UIAccessibility.post(notification: .layoutChanged, argument: nil)",
-            "textInputHost?.layouts.append(cancelBar != nil)",
-        ));
-        let (offsets, _) = include_str!("../../search/SearchTokens.swift")
-            .split_once("@MainActor func searchQueryRange")
-            .unwrap();
-        source.push_str(offsets);
-        source.push_str(include_str!("../../keyboard/FieldKeys.swift"));
-        source.push_str("\nextension KeyWindow { func routeSearchKey(_ field: UITextField) { route(SearchKey(), from: field, on: ScreenController()) } }\n");
-        source.push_str(include_str!("../../swift/FieldFocus.swift"));
-        source.push_str(include_str!("../../swift/TakeFocus.swift"));
-        source.push_str(include_str!("../../swift/FieldAutofocus.swift"));
-        source.push_str(include_str!("../../swift/TextAreaSelection.swift"));
-        source.push_str(include_str!("../../selection/TextReplacement.swift"));
-        source.push_str(include_str!("../../swift/ReplaceText.swift"));
-        source.push_str(include_str!("../../search/FieldSuggestions.swift"));
-        source.push_str(include_str!("../../keyboard/KeyboardActions.swift"));
-        source.push_str(include_str!("../../swift/SelectEditorText.swift"));
-        source.push_str(include_str!("../../swift/FieldRangeUIKit.swift"));
-        source.push_str(include_str!("../../swift/RangeFrames.swift"));
-        let field = tmp.path().join("Field.swift");
-        let mut editor = include_str!("../../swift/Field.swift").to_owned();
-        let font = root().join("apple/search/SearchFont.swift");
-        let insets = swift.join("InsetTextField.swift");
-        let mut files: Vec<&Path> = vec![&scene, &field, &font, &hooks, &harness];
-        if padded {
-            files.push(&insets);
-            source.push_str(include_str!("../../search/InsetSearchTextField.swift"));
-        } else {
-            defines.push("UNPADDED");
-        }
-        if let Some((from, to)) = mutation {
-            let file = if source.contains(from) {
-                &mut source
-            } else {
-                &mut editor
-            };
-            assert_eq!(file.matches(from).count(), 1, "{label}");
-            *file = file.replacen(from, to, 1);
-        }
-        fs::write(&field, editor).unwrap();
-        fs::write(&hooks, source).unwrap();
-        let bin = tmp.path().join(label);
-        compile_swift(&header, &files, &defines, &bin);
-        bin
-    };
+    let compile = search_compile::compiler(&tmp, false);
     let padded = compile("padded", true, None);
     let plain = compile("plain", false, None);
     let skip_restore = ("attributedPlaceholder != hint", "false");

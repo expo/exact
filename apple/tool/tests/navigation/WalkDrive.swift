@@ -343,6 +343,16 @@ extension FrameObserver {
           bar.delegate?.searchBarSearchButtonClicked?(bar)
           if field.isFirstResponder { failures.append("Return") }
           _ = field.becomeFirstResponder()
+          if let scene = h.snapshot {
+            h.applyInputGates([id], scene, { _ in true }, { _ in true })
+            if header.isUserInteractionEnabled || field.isFirstResponder || bar.showsCancelButton {
+              failures.append("inert search bar")
+            }
+            h.applyInputGates([id], scene, { _ in false }, { _ in false })
+            if !header.isUserInteractionEnabled || !field.becomeFirstResponder() {
+              failures.append("search bar stayed inert")
+            }
+          }
           holdLeavingField(h, false, [], [id])
           h.remove(id)
           if header.superview != nil && header.alpha != 0 {

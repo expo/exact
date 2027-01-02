@@ -1108,10 +1108,23 @@ fn list_search_stays_in_the_scroll_content() {
     let grouped = source
         .replace("list width", "list listStyle=\"grouped\" width")
         .replace("      text", "      section:\n        row:\n          text");
-    for example in [source, &grouped] {
+    let inset = grouped.replace("grouped", "inset-grouped");
+    for example in [source, &grouped, &inset] {
         let path = app("", "", example);
         for host in ["ios", "macos", "web"] {
-            contract::compile_path_ported_for_target(&path, host).unwrap();
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&path, host).unwrap()
+            else {
+                unreachable!()
+            };
+            if example != source {
+                assert!(
+                    plan.strings
+                        .iter()
+                        .any(|s| s == "-exact-grouped-section-top-first"),
+                    "{host} {example}"
+                );
+            }
         }
     }
     for invalid in [

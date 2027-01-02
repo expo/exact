@@ -1,37 +1,41 @@
 import UIKit
 
-final class SearchWindow: UIWindow { override var isKeyWindow: Bool { true } }
+final class SceneBox: UIView { weak var host: SessionView? }
+final class SceneScroll: UIScrollView { weak var host: SessionView? }
+func applyTextAreaGate(_: SessionView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
+extension SessionView {
+  var layers: [UInt32: CALayer] { [:] }
+  func isNonInteractiveTextView(_: UIView) -> Bool { false }
+}
 
-@main final class SessionView: UIView, UITextFieldDelegate {
-  var views: [UInt32: UIView] = [:]
-  var queries: [String] = []
-  var editable = true
-  var allowReturn = false
-
-  func textFieldShouldReturn(_ field: UITextField) -> Bool { allowReturn }
-
-  func textInputPermitsEdit(_ field: UITextField, replacing: (NSRange, String)? = nil) -> Bool {
-    editable
-  }
-  func textInputDidBegin(_ field: UITextField) {}
-  func textInputDidEnd(_ field: UITextField) {}
-  func edit(_ field: UITextField) { queries.append(field.text!) }
-
+extension Runner {
   static func main() {
     let window = SearchWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
     window.isHidden = false
+    let toolbar = UIToolbar()
+    let label = UILabel()
+    label.text = "Abbrechen"
+    label.font = .systemFont(ofSize: 30)
+    toolbar.addSubview(label)
+    check(
+      labelledSearchActionWidth(toolbar, within: 320) >= label.intrinsicContentSize.width + 24,
+      "clipped Cancel title")
     let host = SessionView(frame: window.bounds)
     window.addSubview(host)
     let list = UIScrollView(frame: host.bounds)
     host.addSubview(list)
-    var hints = ExactSceneFieldHints()
-    hints.editor_events = 1 << 18
+    let scene = host.snapshot!
+    let flags = SceneFlag.editable | SceneFlag.fieldPolicy | SceneFlag.fieldInput
+    scene.nodes[1] = makeNode(1, flags: flags)
+    scene.hints[1] = makeHints(1, keyboard: 7, returnkey: 4, search: 1)
+    scene.hints[1]!.editor_events = (1 << 18) | 256
     func mount() -> ListSearch {
-      let header = listSearchType(host, hints)!.init() as! ListSearch
+      let header = listSearchType(host, scene.hints[1]!)!.init() as! ListSearch
       let field = listSearchEditor(host, header, 1) as! UISearchTextField
+      field.tag = 1
       host.views[1] = field
       list.addSubview(listSearchContainer(host, field))
-      precondition(header.superview === list)
+      check(header.superview === list, "mount")
       header.frame = CGRect(x: 0, y: 0, width: 1024, height: 56)
       header.layoutIfNeeded()
       return header
@@ -39,53 +43,80 @@ final class SearchWindow: UIWindow { override var isKeyWindow: Bool { true } }
     let header = mount()
     let bar = header.bar
     let field = bar.searchTextField
-    let wide = bar.directionalLayoutMargins.leading
-    precondition(wide == header.readableContentGuide.layoutFrame.minX)
-    precondition(field.becomeFirstResponder())
-    // A probe has no UIApplication to dispatch the bar’s editing events.
-    header.searchBarTextDidBeginEditing(bar)
-    if header.traitCollection.userInterfaceIdiom == .pad {
-      precondition(header.subviews.contains { $0 is UIToolbar })
-    } else {
-      precondition(bar.showsCancelButton)
+    // A probe has no UIApplication to dispatch the bar's editing events.
+    func focus() {
+      check(field.becomeFirstResponder(), "focus")
+      header.searchBarTextDidBeginEditing(bar)
     }
-    field.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0))
-    header.searchBar(bar, textDidChange: "にほん")
+    func mark(_ text: String) {
+      field.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+      header.searchBar(bar, textDidChange: field.text!)
+    }
+    var queries: [String] { host.postedTexts.map { $0.1 } }
+    let wide = bar.directionalLayoutMargins.leading
+    check(wide == header.readableContentGuide.layoutFrame.minX, "wide margin")
+    focus()
+    if header.traitCollection.userInterfaceIdiom == .pad {
+      check(header.subviews.contains { $0 is UIToolbar }, "iPad Cancel")
+    } else {
+      check(bar.showsCancelButton, "phone Cancel")
+    }
+    mark("にほん")
     header.frame.size.width = 360
     header.layoutIfNeeded()
-    precondition(bar.directionalLayoutMargins.leading < wide)
-    precondition(field.markedTextRange != nil && host.queries.isEmpty)
+    check(bar.directionalLayoutMargins.leading < wide, "narrow margin")
+    check(field.markedTextRange != nil && queries.isEmpty, "premature commit")
     field.unmarkText()
-    let limit = Date(timeIntervalSinceNow: 3)
-    while host.queries.isEmpty && Date() < limit {
-      RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
-    }
-    precondition(host.queries == ["にほん"])
-    field.setMarkedText("語", selectedRange: NSRange(location: 1, length: 0))
-    header.searchBar(bar, textDidChange: "にほん語")
+    wait { !queries.isEmpty }
+    check(queries == ["にほん"], "missing commit")
+    scene.hints[1]!.editor_events |= 10 | (1 << 16)
+    mark("語")
+    check(host.events == ["start", "marked にほん語"], "composition \(host.events)")
     header.searchBarCancelButtonClicked(bar)
-    precondition(host.queries == ["にほん", ""] && field.text == "")
+    check(queries == ["にほん", ""] && field.text == "", "Cancel must clear once")
     header.searchBarTextDidEndEditing(bar)
-    precondition(!field.isFirstResponder && !bar.showsCancelButton)
+    check(!host.awaitingCommit(field) && host.composingFields.isEmpty, "stale composition")
+    check(host.events.suffix(2) == ["end 0 ", "cancel"], "Cancel order \(host.events)")
+    check(!field.isFirstResponder && !bar.showsCancelButton, "Cancel must resign")
     list.contentOffset.y = 100
-    precondition(header.convert(header.bounds, to: host).maxY < 0)
-    header.searchBarTextDidBeginEditing(bar)
-    host.editable = false
+    check(header.convert(header.bounds, to: host).maxY < 0, "bar stayed visible")
+    focus()
+    scene.nodes[1]!.flags |= SceneFlag.fieldReadonly
     bar.text = "locked"
-    precondition(!header.searchBarShouldBeginEditing(bar))
+    check(!header.searchBarShouldBeginEditing(bar), "read-only edit")
     header.searchBarCancelButtonClicked(bar)
-    precondition(field.text == "locked" && host.queries.count == 2)
-    host.editable = true
-    precondition(field.becomeFirstResponder())
-    header.searchBarTextDidBeginEditing(bar)
+    check(
+      !field.isFirstResponder && field.text == "locked" && host.cancels == [1, 1],
+      "read-only Cancel")
+    scene.nodes[1]!.flags = flags
+    focus()
+    field.returnKeyType = .next
     header.searchBarSearchButtonClicked(bar)
-    precondition(field.isFirstResponder)
-    host.allowReturn = true
+    check(field.isFirstResponder, "Next must retain focus")
+    field.returnKeyType = .search
     header.searchBarSearchButtonClicked(bar)
-    precondition(!field.isFirstResponder)
+    check(!field.isFirstResponder, "Search must resign")
+    var effect = ExactSceneEffect()
+    effect.interactive = 1
+    scene.effects[1] = effect
+    host.applyNativeAppearance(1)
+    check(header.alpha == 0 && field.alpha == 1, "opacity must cover the whole bar once")
+    scene.effects[1] = nil
+    host.applyNativeAppearance(1)
+    for disabled in [true, false] {
+      focus()
+      if disabled { scene.nodes[1]!.flags |= SceneFlag.disabled } else { scene.inertIds.insert(1) }
+      host.applyNativeAppearance(1)
+      check(!field.isFirstResponder && !header.isUserInteractionEnabled, "blocked bar")
+      check(listSearchList(host, [field]).count == 1 && !bar.showsCancelButton, "stale Cancel")
+      scene.nodes[1]!.flags = flags
+      scene.inertIds = []
+      host.applyNativeAppearance(1)
+      check(header.isUserInteractionEnabled, "bar did not recover")
+    }
     header.removeFromSuperview()
     let next = mount()
     header.searchBar(bar, textDidChange: "late")
-    precondition(host.queries.count == 2 && !next.bar.showsCancelButton)
+    check(queries.count == 2 && !next.bar.showsCancelButton, "stale event")
   }
 }

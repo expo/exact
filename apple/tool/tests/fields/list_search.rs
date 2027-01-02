@@ -30,18 +30,7 @@ fn list_header_links_the_editor_without_navigation_search() {
 #[ignore = "uses an iOS simulator"]
 fn list_header_commit_cancel_and_replacement() {
     let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("list-search");
-    let header = dir.path().join("Scene.h");
-    fs::write(&header, exact_scene::NATIVE_C_HEADER).unwrap();
-    compile_swift(
-        &header,
-        &[
-            &root().join("apple/search/ListSearch.swift"),
-            &root().join("apple/tool/tests/fields/ListSearchProbe.swift"),
-        ],
-        &[],
-        &bin,
-    );
+    let bin = search_compile::compiler(&dir, true)("list-search", false, None);
     let mut sim = Simulator::named(&format!("list-search-{}", std::process::id())).unwrap();
     let output = sim.run_probe(&bin).unwrap();
     sim.delete().unwrap();

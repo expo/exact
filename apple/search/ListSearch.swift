@@ -44,6 +44,20 @@ import UIKit
   elements.flatMap { listSearchActions(host, $0) ?? [$0] }
 }
 
+@MainActor func gateListSearch(_: SessionView, _ view: UIView, _ enabled: Bool) {
+  guard let header = listSearchBar(view), header.isUserInteractionEnabled != enabled else { return }
+  header.isUserInteractionEnabled = enabled
+  if !enabled {
+    header.bar.searchTextField.resignFirstResponder()
+    if header.cancelAction != nil || header.bar.showsCancelButton { header.showCancel(false) }
+  }
+}
+
+extension SessionView {
+  @inline(__always) func reportMarkedSearch<T>(_ field: T) {}
+  @inline(__always) func endListComposition<T>(_ field: T, _ id: UInt32, _ value: String) {}
+}
+
 final class ListSearch: UIView, UISearchBarDelegate {
   weak var host: SessionView?
   let bar = UISearchBar()
@@ -53,7 +67,7 @@ final class ListSearch: UIView, UISearchBarDelegate {
 
   // A standalone iPad search bar can report showsCancelButton while UIKit
   // leaves the field at full width and presents no button.
-  private func showCancel(_ visible: Bool) {
+  fileprivate func showCancel(_ visible: Bool) {
     defer { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
     guard traitCollection.userInterfaceIdiom == .pad else {
       bar.setShowsCancelButton(visible, animated: true)
@@ -85,7 +99,9 @@ final class ListSearch: UIView, UISearchBarDelegate {
       }, completion: { _ in previous?.removeFromSuperview() })
   }
 
-  @objc private func cancel() { searchBarCancelButtonClicked(bar) }
+  @objc private func cancel(_ sender: UIBarButtonItem) {
+    if sender === cancelAction?.items?.first { searchBarCancelButtonClicked(bar) }
+  }
 
   override func layoutSubviews() {
     super.layoutSubviews()
@@ -96,14 +112,7 @@ final class ListSearch: UIView, UISearchBarDelegate {
     let right = max(0, bounds.maxX - readable.maxX)
     var trailing = rtl ? left : right
     if let action = cancelAction {
-      let width: CGFloat
-      if #available(iOS 26, *) {
-        width = 56
-      } else {
-        let font = UIFont.preferredFont(forTextStyle: .body)
-        let title = action.items?.first?.title as NSString?
-        width = max(80, ceil(title?.size(withAttributes: [.font: font]).width ?? 80) + 32)
-      }
+      let width = searchActionWidth(action, within: readable.width)
       let x = rtl ? readable.minX : readable.maxX - width
       action.frame = CGRect(x: x, y: 0, width: width, height: bounds.height)
       trailing += width
@@ -146,7 +155,12 @@ final class ListSearch: UIView, UISearchBarDelegate {
     if bar.searchTextField.markedTextRange == nil {
       stopObserving()
       owner.edit(bar.searchTextField)
-    } else if composition == nil {
+    } else {
+      let field = bar.searchTextField
+      guard owner.textInputPermitsEdit(field) else { return }
+      owner.observeMarkedRange(field as TextInputView)
+      owner.reportMarkedSearch(field)
+      guard composition == nil else { return }
       // Accepting a candidate can remove the mark without changing the text.
       composition = CFRunLoopObserverCreateWithHandler(
         nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
@@ -170,13 +184,22 @@ final class ListSearch: UIView, UISearchBarDelegate {
 
   func searchBarCancelButtonClicked(_ bar: UISearchBar) {
     let field = bar.searchTextField
-    guard !cancelled, let owner, owner.textInputPermitsEdit(field) else { return }
+    let id = UInt32(clamping: tag)
+    guard !cancelled, let owner, isUserInteractionEnabled, field.isEnabled,
+      let scene = owner.snapshot, !scene.fieldInert(id),
+      let node = scene.node(id), node.flags & SceneFlag.disabled == 0
+    else { return }
     cancelled = true
     stopObserving()
-    field.unmarkText()
-    bar.text = ""
-    owner.edit(field)
-    if self.owner === owner { dispatchListCancel(owner, UInt32(clamping: tag)) }
+    let editable = owner.textInputPermitsEdit(field)
+    owner.discardSearchDraft(field, id)
+    owner.endListComposition(field as TextInputView, id, editable ? "" : field.textInputText)
+    if editable {
+      field.unmarkText()
+      bar.text = ""
+      owner.edit(field)
+    }
+    if self.owner === owner { dispatchListCancel(owner, id) }
     field.resignFirstResponder()
   }
 
@@ -184,7 +207,9 @@ final class ListSearch: UIView, UISearchBarDelegate {
     let field = bar.searchTextField
     guard let owner, field.markedTextRange == nil else { return }
     commit()
-    if (owner as UITextFieldDelegate).textFieldShouldReturn?(field) != false {
+    if (owner as UITextFieldDelegate).textFieldShouldReturn?(field) != false,
+      field.returnKeyType != .next
+    {
       field.resignFirstResponder()
     }
   }
