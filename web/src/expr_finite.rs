@@ -1041,14 +1041,19 @@ pub(super) fn lazy_derive_entry(
     option: bool,
 ) -> Checked<Option<Entry>> {
     if !scope.lazy_conditions
-        || !plan.facts.derive_cache.get()
-        || scope.component_def.is_some()
+        || scope.component_def.is_none() && !plan.facts.derive_cache.get()
         || capture_thunk(plan, &plan.derives[id as usize])
     {
         return Ok(None);
     }
     if (scope.string_choices || scope.finite_items) && is_const_derive(plan, id as usize) {
-        return Ok(constant_scalar(plan, id));
+        let value = constant_scalar(plan, id);
+        let kind = plan.type_(plan.derives[id as usize].ty).kind;
+        // A number, string or boolean without a value traps, so its reader calls it.
+        if value.is_some() || !matches!(kind, TypeKind::Bool | TypeKind::Number | TypeKind::String)
+        {
+            return Ok(value);
+        }
     }
     let d = &plan.derives[id as usize];
     // A direct Boolean alias retains the condition identity of its source.
@@ -1061,6 +1066,14 @@ pub(super) fn lazy_derive_entry(
         )
     {
         return Ok(None);
+    }
+    if scope.component_def.is_some() {
+        let call = super::component_derives::call(plan, id, scope, traps)?;
+        return Ok(call.map(|call| Entry {
+            condition_key: scope.string_choices.then(|| call.js.clone()),
+            lazy_derive: Some((id, d.owner)),
+            ..call
+        }));
     }
     let js = crate::derive::call(plan, id, scope)?;
     *traps |= crate::derive::read_may_refuse(plan, id)

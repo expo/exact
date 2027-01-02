@@ -47,6 +47,26 @@ impl Scope {
         }
     }
 
+    /// The scope of a derive's own function, which prints the same for every reader.
+    pub(super) fn derive_function(&self) -> Self {
+        Self {
+            in_derive_function: true,
+            shares_fns: true,
+            ordered: self.ordered,
+            turns: self.turns,
+            gesture: self.gesture,
+            initializing: self.initializing,
+            flat: self.flat,
+            instances: self.instances,
+            qualified_keys: self.qualified_keys,
+            guarded_resource: self.guarded_resource,
+            component_def: self.component_def,
+            frames: self.frames.clone(),
+            shift: self.shift,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn with_command_args(&self, args: exact_plan::ArgsRange) -> Self {
         Self {
             command_args: Some(args),
