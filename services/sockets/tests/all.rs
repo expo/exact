@@ -247,3 +247,59 @@ fn websocket_admission_enforces_grants_headers_subprotocols_close_codes_and_ssrf
         Sec-WebSocket-Extensions: permessage-deflate\r\n\r\n";
     assert!(parse_handshake_response(bad_ext, "dGhlIHNhbXBsZSBub25jZQ==", &[]).is_err());
 }
+
+#[test]
+fn a_resolved_address_follows_the_grants() {
+    let dials = |grants: &str, url: &str, ips: &[&str]| {
+        let origin = exact_grants::origin_of(url).unwrap();
+        let ips: Vec<IpAddr> = ips.iter().map(|ip| ip.parse().unwrap()).collect();
+        check_ws_resolved_ips(&session_with(grants), APP_PRINCIPAL, &origin, &ips)
+            .map(|ips| ips.iter().map(ToString::to_string).collect::<Vec<_>>())
+    };
+    let every = "net.websocket wss:\nnet.websocket local-network development";
+
+    // Every admitted address is a fallback.
+    let public = ["1.1.1.1", "2606:4700::1"];
+    assert_eq!(dials(every, "wss://feed.test", &public).unwrap(), public);
+
+    // Plain `ws://` keeps the addresses of the place that the name belongs to.
+    for host in ["localhost", "app.localhost"] {
+        let url = format!("ws://{host}:9000");
+        let grants = format!("net.websocket {url}");
+        let loopback = ["::1", "127.0.0.1"];
+        assert_eq!(dials(&grants, &url, &loopback).unwrap(), loopback);
+        let mixed = ["127.0.0.1", "1.1.1.1"];
+        assert_eq!(dials(&grants, &url, &mixed).unwrap(), ["127.0.0.1"]);
+    }
+    assert!(matches!(
+        dials(every, concat!("ws://printer", ".local"), &["127.0.0.1"]),
+        Err(SocketError::Transport(_))
+    ));
+
+    // Admission checks an address in the URL itself, which also covers a connection that a proxy
+    // makes for the app.
+    for host in ["127.0.0.1", "[fd00::7]", "169.254.169.254"] {
+        let session = session_with("net.websocket wss:");
+        let url = format!("wss://{host}/live");
+        let admitted = admit_websocket(&session, APP_PRINCIPAL, &url, vec![], vec![]);
+        assert!(matches!(admitted, Err(SocketError::Denied(_))), "{host}");
+    }
+
+    // No grant admits a metadata address, in any form that carries it.
+    for ip in [
+        "::ffff:169.254.169.254",
+        "::169.254.169.254",
+        "64:ff9b::a9fe:a9fe",
+        "2002:a9fe:a9fe::1",
+        "64:ff9b::6464:64c8",
+    ] {
+        let exact = format!("{every}\nnet.websocket wss://[{ip}]");
+        assert!(
+            matches!(
+                dials(&exact, "wss://feed.test", &[ip]),
+                Err(SocketError::Denied(_))
+            ),
+            "{ip}"
+        );
+    }
+}

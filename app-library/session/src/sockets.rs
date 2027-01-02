@@ -66,25 +66,11 @@ fn message(frame: WsFrame) -> (u8, Option<exact_library_carrier::Table>) {
 
 impl SocketsBackend {
     pub fn validate_grants(grants: &str) -> Result<(), String> {
-        let ws_lines: Vec<_> = grants
-            .lines()
-            .filter(|line| line.split_whitespace().next() == Some("net.websocket"))
-            .collect();
-        let policy = exact_grants::policy::AppGrantPolicy {
-            app: exact_grants::GrantSet::parse(&ws_lines.join("\n"))?,
-            ..exact_grants::policy::AppGrantPolicy::empty()
-        };
-        policy
-            .resolve(&Default::default())
-            .map(|_| ())
-            .map_err(|why| why.join("; "))
+        Self::authority(grants).map(|_| ())
     }
 
-    pub fn new(
-        grants: &str,
-        make_client: Arc<MakeSocketClient>,
-        replies: Replies,
-    ) -> Result<(Self, SocketCloses), String> {
+    /// The authority of the `net.websocket` lines of `grants`.
+    pub fn authority(grants: &str) -> Result<CapSecSession, String> {
         let ws_lines: Vec<_> = grants
             .lines()
             .filter(|line| line.split_whitespace().next() == Some("net.websocket"))
@@ -94,10 +80,32 @@ impl SocketsBackend {
             ..exact_grants::policy::AppGrantPolicy::empty()
         };
         let policy = policy.resolve(&Default::default());
-        let session = CapSecSession::new(Arc::new(policy.map_err(|why| why.join("; "))?));
+        Ok(CapSecSession::new(Arc::new(
+            policy.map_err(|why| why.join("; "))?,
+        )))
+    }
+
+    pub fn new(
+        grants: &str,
+        make_client: Arc<MakeSocketClient>,
+        replies: Replies,
+    ) -> Result<(Self, SocketCloses), String> {
+        Ok(Self::with_authority(
+            Self::authority(grants)?,
+            make_client,
+            replies,
+        ))
+    }
+
+    /// For a client that checks the addresses it dials by the same authority.
+    pub fn with_authority(
+        session: CapSecSession,
+        make_client: Arc<MakeSocketClient>,
+        replies: Replies,
+    ) -> (Self, SocketCloses) {
         let state = Arc::<Mutex<State>>::default();
         let closes = SocketCloses(state.clone());
-        Ok((
+        (
             Self {
                 session,
                 make_client,
@@ -105,7 +113,7 @@ impl SocketsBackend {
                 state,
             },
             closes,
-        ))
+        )
     }
 
     pub fn handle_op(&mut self, op: ServiceOp) {

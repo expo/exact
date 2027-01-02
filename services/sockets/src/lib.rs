@@ -7,13 +7,14 @@
 pub mod rfc6455;
 
 use exact_grants::policy::APP_PRINCIPAL;
-use exact_grants::{is_cloud_metadata, is_local_network, origin_of, Grant, Operation, Origin};
+use exact_grants::{is_local_network, origin_of, Grant, Operation, Origin};
 use exact_service_authority::{
     sanitize_summary, BudgetDebit, BudgetLease, CapSecSession, DenialReason, DenialRecord,
 };
+use exact_service_http::{is_disallowed_metadata_ip, is_globally_routable_ip, is_localhost};
 use std::collections::BTreeSet;
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 use std::sync::Arc;
 use url::Url;
 
@@ -449,14 +450,14 @@ pub fn admit_websocket(
     })
 }
 
-/// Validate connect-time resolved IPs for a WebSocket against cloud-metadata and local-network
-/// grants, returning the preferred address.
+/// Check every address that the name of `origin` resolved to, and return those to dial, in the
+/// order given. Dial these and do not look the name up again, because a second answer can differ.
 pub fn check_ws_resolved_ips(
     session: &CapSecSession,
     principal: &str,
     origin: &Origin,
     ips: &[IpAddr],
-) -> Result<IpAddr, SocketError> {
+) -> Result<Vec<IpAddr>, SocketError> {
     if ips.is_empty() {
         return Err(SocketError::Transport(
             "DNS resolution returned no addresses".into(),
@@ -480,7 +481,7 @@ pub fn check_ws_resolved_ips(
             return Err(SocketError::Denied(denial));
         }
     }
-    choose_ws_address(origin, ips)
+    ws_addresses_in_place(origin, ips)
 }
 
 fn check_ws_host_without_dns(
@@ -489,13 +490,7 @@ fn check_ws_host_without_dns(
     origin: &Origin,
 ) -> Result<(), SocketError> {
     let bare = origin.host.trim_matches(['[', ']']);
-    let is_localhost_name = {
-        let name = bare.trim_end_matches('.');
-        name.eq_ignore_ascii_case("localhost")
-            || (name.len() > ".localhost".len()
-                && name[name.len() - ".localhost".len()..].eq_ignore_ascii_case(".localhost"))
-    };
-    if is_localhost_name {
+    if is_localhost(bare) {
         // Explicit `net.websocket ws://localhost:<port>` (or `wss://localhost:<port>`) was already
         // authorized by `session.authorize_at_epoch` against the exact `origin`, so do not reject
         // it when only `localhost` (and not `127.0.0.1`) is listed in `app.json`.
@@ -535,13 +530,7 @@ fn check_ws_resolved_ip(
         grants.iter().any(|g| match g {
             Grant::WebSocket(o) => {
                 o == &ip_origin
-                    || (ip.is_loopback() && o == req_origin && {
-                        let n = req_origin.host.trim_end_matches('.');
-                        n.eq_ignore_ascii_case("localhost")
-                            || (n.len() > ".localhost".len()
-                                && n[n.len() - ".localhost".len()..]
-                                    .eq_ignore_ascii_case(".localhost"))
-                    })
+                    || (ip.is_loopback() && o == req_origin && is_localhost(&req_origin.host))
             }
             Grant::WebSocketLocalNetwork { loopback } => {
                 matches!(ip_origin.scheme.as_str(), "ws" | "wss")
@@ -562,19 +551,26 @@ fn check_ws_resolved_ip(
     Ok(())
 }
 
-fn choose_ws_address(origin: &Origin, ips: &[IpAddr]) -> Result<IpAddr, SocketError> {
+/// Plain `ws://` reaches only the place that its name belongs to: this device or the local network
+/// (LLP 1133.036 D5).
+fn ws_addresses_in_place(origin: &Origin, ips: &[IpAddr]) -> Result<Vec<IpAddr>, SocketError> {
+    if origin.scheme != "ws" {
+        return Ok(ips.to_vec());
+    }
     let place = |host: &str| is_local_network(host, true).then(|| is_local_network(host, false));
-    let named = place(&origin.host);
-    let allowed =
-        |ip: &&IpAddr| origin.scheme != "ws" || named.is_some() && named == place(&host_of(**ip));
-    let link = |ip: &&IpAddr| matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local());
-    let ip = ips.iter().filter(allowed).min_by_key(link);
-    ip.copied().ok_or_else(|| {
-        SocketError::Transport(format!(
+    let named = match is_localhost(&origin.host) {
+        true => Some(false),
+        false => place(&origin.host),
+    };
+    let mut kept = ips.to_vec();
+    kept.retain(|ip| named.is_some() && named == place(&host_of(*ip)));
+    if kept.is_empty() {
+        return Err(SocketError::Transport(format!(
             "Use WSS for {} at {}. Plain WS needs a local name and a local address",
             origin.host, ips[0]
-        ))
-    })
+        )));
+    }
+    Ok(kept)
 }
 
 fn needs_local_network(origin: &Origin, ip: IpAddr) -> bool {
@@ -616,118 +612,4 @@ fn host_of(ip: IpAddr) -> String {
         IpAddr::V4(v4) => v4.to_string(),
         IpAddr::V6(v6) => format!("[{v6}]"),
     }
-}
-
-fn is_disallowed_metadata_ip(ip: IpAddr) -> bool {
-    const CGNAT_METADATA: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 200);
-    let ip_host = match ip {
-        IpAddr::V4(v4) => {
-            if v4 == CGNAT_METADATA {
-                return true;
-            }
-            v4.to_string()
-        }
-        IpAddr::V6(v6) => {
-            if v6.to_ipv4_mapped() == Some(CGNAT_METADATA)
-                || ipv4_compatible_v6(v6) == Some(CGNAT_METADATA)
-            {
-                return true;
-            }
-            if let Some(v4) = ipv4_compatible_v6(v6) {
-                if is_cloud_metadata(&v4.to_string()) {
-                    return true;
-                }
-            }
-            format!("[{v6}]")
-        }
-    };
-    is_cloud_metadata(&ip_host)
-}
-
-fn ipv4_compatible_v6(v6: Ipv6Addr) -> Option<Ipv4Addr> {
-    let s = v6.segments();
-    if s[0..6] == [0; 6] && (s[6] != 0 || s[7] > 1) {
-        let o = v6.octets();
-        Some(Ipv4Addr::new(o[12], o[13], o[14], o[15]))
-    } else {
-        None
-    }
-}
-
-fn is_globally_routable_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_globally_routable_v4(v4),
-        IpAddr::V6(v6) => is_globally_routable_v6(v6),
-    }
-}
-
-fn is_globally_routable_v4(v4: Ipv4Addr) -> bool {
-    let [a, b, c, _] = v4.octets();
-    if a == 0 {
-        return false;
-    }
-    if v4.is_private()
-        || v4.is_loopback()
-        || v4.is_link_local()
-        || v4.is_multicast()
-        || v4.is_broadcast()
-        || v4.is_documentation()
-        || v4.is_unspecified()
-    {
-        return false;
-    }
-    if a == 100 && (64..=127).contains(&b) {
-        return false;
-    }
-    if a == 192 && b == 0 && c == 0 {
-        return false;
-    }
-    if a == 192 && b == 88 && c == 99 {
-        return false;
-    }
-    if a == 198 && matches!(b, 18 | 19) {
-        return false;
-    }
-    if a >= 240 {
-        return false;
-    }
-    true
-}
-
-fn is_globally_routable_v6(v6: Ipv6Addr) -> bool {
-    if v6.is_unspecified() || v6.is_loopback() || v6.is_multicast() {
-        return false;
-    }
-    if let Some(v4) = v6.to_ipv4_mapped() {
-        return is_globally_routable_v4(v4);
-    }
-    if ipv4_compatible_v6(v6).is_some() {
-        return false;
-    }
-    let s = v6.segments();
-    if s[0] == 0x0064 && s[1] == 0xff9b {
-        if s[2..6] == [0, 0, 0, 0] {
-            let v4 = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
-            return is_globally_routable_v4(v4);
-        }
-        if s[2] == 1 {
-            return false;
-        }
-    }
-    if s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0 {
-        return false;
-    }
-    if s[0] == 0x2001 && (s[1] == 0x0db8 || (s[1] == 0x0002 && s[2] == 0) || s[1] < 0x0020) {
-        return false;
-    }
-    if s[0] == 0x2002 {
-        return false;
-    }
-    if s[0] == 0x3fff && s[1] < 0x1000 {
-        return false;
-    }
-    if (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80 || (s[0] & 0xffc0) == 0xfec0 {
-        return false;
-    }
-    (s[0] & 0xe000) == 0x2000
 }

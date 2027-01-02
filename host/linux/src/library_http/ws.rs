@@ -8,6 +8,7 @@
 //! kinds, and credit-gated TCP backpressure.
 
 use super::ws_dial::{dial_tcp, ConnectedSock};
+use exact_service_authority::CapSecSession;
 use exact_service_sockets::{
     rfc6455::{self, DecodedFrame, FrameDecoder, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT},
     AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsErrorKind, WsEvent, WsFailure, WsFrame,
@@ -242,6 +243,7 @@ impl Waker {
 }
 
 struct Shared {
+    authority: CapSecSession,
     cmd_tx: Mutex<Option<mpsc::Sender<Cmd>>>,
     waker: Waker,
     closed: AtomicBool,
@@ -260,16 +262,19 @@ pub struct DesktopWsClient {
 }
 
 /// Opens a desktop WebSocket pool using the host OS's system TLS trust store and proxy settings.
-pub fn open_ws_client() -> Result<Arc<dyn AsyncWebSocketClient>, String> {
-    open_ws_with_options(None, None).map(|c| c as Arc<dyn AsyncWebSocketClient>)
+/// `authority` holds the `net.websocket` grants that every resolved address is checked against.
+pub fn open_ws_client(authority: CapSecSession) -> Result<Arc<dyn AsyncWebSocketClient>, String> {
+    open_ws_with_options(authority, None, None).map(|c| c as Arc<dyn AsyncWebSocketClient>)
 }
 
 /// Opens a desktop WebSocket pool with optional exclusive test root CA DER and proxy override.
 pub fn open_ws_with_options(
+    authority: CapSecSession,
     ca_der: Option<&[u8]>,
     proxy_override: Option<String>,
 ) -> Result<Arc<DesktopWsClient>, String> {
     open_ws_with_timeouts(
+        authority,
         ca_der,
         proxy_override,
         DEFAULT_CONNECT_TIMEOUT,
@@ -279,6 +284,7 @@ pub fn open_ws_with_options(
 
 /// Opens a desktop WebSocket pool with configurable connect and close handshake timeouts.
 pub fn open_ws_with_timeouts(
+    authority: CapSecSession,
     ca_der: Option<&[u8]>,
     proxy_override: Option<String>,
     connect_timeout: Duration,
@@ -288,6 +294,7 @@ pub fn open_ws_with_timeouts(
     let waker = Waker::new().map_err(|e| format!("cannot create WebSocket waker: {e}"))?;
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let shared = Arc::new(Shared {
+        authority,
         cmd_tx: Mutex::new(Some(cmd_tx)),
         waker,
         closed: AtomicBool::new(false),
@@ -727,7 +734,7 @@ fn start_connect(
         },
     );
     let shared_bg = shared.clone();
-    let url = req.url;
+    let (url, origin) = (req.url, req.origin);
     let protocols = req.protocols;
     let proxy_override = shared.proxy_override.clone();
     let connect_timeout = shared.connect_timeout;
@@ -736,6 +743,8 @@ fn start_connect(
         .spawn(move || {
             let res = dial_tcp(
                 &url,
+                &origin,
+                &shared_bg.authority,
                 handshake_req,
                 key,
                 protocols,

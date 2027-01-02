@@ -4503,6 +4503,7 @@ version = "0.1.0"
 dependencies = [
  "exact-grants",
  "exact-service-authority",
+ "exact-service-http",
  "url",
 ]
 
