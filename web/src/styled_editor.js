@@ -530,8 +530,11 @@ function styledEditor(){
     if(run)tick(run);
   });
 /*}else{*//*}task*/  n.addEventListener('paste',e=>{
-    if(e.defaultPrevented||composing||!e.clipboardData)return;
-    e.preventDefault();insert(/*atoms{*/(n._atoms&&e.clipboardData.getData(atomSourceType)||/*}else{*//*}atoms*/e.clipboardData.getData('text/plain')/*atoms{*/)/*}else{*//*}atoms*/.replace(/\r\n?/g,'\n'),'insertFromPaste');
+    const data=e.clipboardData;
+    if(e.defaultPrevented||composing||!data)return;
+    e.preventDefault();
+    const text=/*atoms{*/n._atoms&&data.getData(atomSourceType)||/*}else{*//*}atoms*/data.getData('text/plain');
+    if(text)insert(text.replace(/\r\n?/g,'\n'),'insertFromPaste');
   });
   // The browser deletes dragged text before it inserts it. In a drop on this field the deletion
   // waits for the insertion, because it would replace the elements at the drop.
