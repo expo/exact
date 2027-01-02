@@ -1,5 +1,7 @@
 //! Plays a game of `worlds` in `app.json` on a canvas (LLP 1231.000 D11), through the entry
 //! points that an Android app calls too (LLP 1225.001 D1).
+#[cfg(feature = "sound")]
+use crate::Again;
 use crate::{game_text::Text, store::SaveStore, DeviceEvent};
 use exact_game_core::PointerPhase;
 use exact_game_host::{
@@ -84,6 +86,7 @@ impl Playing {
         game: &Game,
         shaders: &[u8],
         capabilities: Capabilities,
+        #[cfg(feature = "sound")] wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self, Refusal> {
         // A game without a renderer has no shaders.
         let shaders = (!shaders.is_empty()).then_some(shaders);
@@ -104,7 +107,7 @@ impl Playing {
             unsaved: false,
             last: wall(),
             #[cfg(feature = "sound")]
-            sound: world.audio_output().map(crate::sound::controller),
+            sound: (world.audio_output()).map(|mix| crate::sound::controller(mix, wake)),
             world,
         })
     }
@@ -217,6 +220,21 @@ impl Playing {
             _ => return,
         };
         self.take(Input::Device { at, event });
+    }
+
+    /// When the canvas that began a frame at `began` draws again. A game that rests still looks for an
+    /// output.
+    #[cfg(feature = "sound")]
+    pub fn again(&self, again: Again, began: u64) -> Again {
+        let wait = self
+            .sound
+            .as_ref()
+            .and_then(|sound| sound.next_retry_delay());
+        match (again, wait.map(|wait| began + wait.as_nanos() as u64)) {
+            (Again::Rest, Some(retry)) => Again::At(retry),
+            (Again::At(at), Some(retry)) => Again::At(at.min(retry)),
+            (again, _) => again,
+        }
     }
 
     /// Adds the next batch of an overlay that one submission could not hold.

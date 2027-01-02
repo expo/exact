@@ -4,7 +4,7 @@
 use exact_game_host::{AudioPull, Refusal, ViewFacts, PAUSE_OS_AUDIO};
 use exact_game_hosted::HostedWorld;
 use exact_game_web::WebGame;
-use exact_linux_surface::{ffi::Row, games::Game, Canvas};
+use exact_linux_surface::{ffi::Row, games::Game, Again, Canvas};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -104,14 +104,25 @@ fn a_game_is_heard_while_it_is_shown() {
     }]);
     let mut canvas = Canvas::open(rows, "arena", Arc::new(|| ())).unwrap();
     canvas.show(true).unwrap();
-    let mut time = 0;
+    // As a window does, this draws only when the canvas asks.
+    let start = Instant::now();
+    let mut due = Some(0);
     let mut frame = |canvas: &mut Canvas| {
-        time += PERIOD;
-        canvas.frame([320, 200], 1.0, time, PERIOD).unwrap();
+        let began = start.elapsed().as_nanos() as u64;
+        if due.is_some_and(|due| due <= began) {
+            let (_, again) = canvas.frame([320, 200], 1.0, began, PERIOD).unwrap();
+            due = match again {
+                Again::Rest => None,
+                Again::Frame => Some(began + PERIOD),
+                Again::At(at) => Some(at),
+            };
+        }
+        due
     };
-    for _ in 0..3 {
-        frame(&mut canvas);
-    }
+    until("the game does not rest", || {
+        let now = start.elapsed().as_nanos() as u64;
+        frame(&mut canvas).is_none_or(|due| due > now + 2 * PERIOD)
+    });
     assert_eq!(TONE.active_sample_rate(), 0, "an output opened");
     std::fs::write(&file, settings).unwrap();
     until("the game opens no output that comes later", || {

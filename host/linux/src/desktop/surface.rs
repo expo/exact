@@ -339,6 +339,9 @@ fn wait(ended: Vec<Ended>) {
     }
 }
 
+/// The surfaces whose canvas is gone, by name.
+pub(super) type Closing = Rc<RefCell<Vec<(Arc<str>, Ended)>>>;
+
 /// The surfaces of one window.
 #[derive(Default)]
 pub(super) struct App {
@@ -346,8 +349,8 @@ pub(super) struct App {
     /// Where the games keep their saves.
     folder: Option<PathBuf>,
     live: RefCell<Vec<Rc<Live>>>,
-    /// The surfaces whose canvas is gone.
-    closing: RefCell<Vec<(Arc<str>, Ended)>>,
+    /// Those of the other windows of the launch too, because they share the saves.
+    closing: Closing,
 }
 impl Drop for App {
     fn drop(&mut self) {
@@ -361,6 +364,10 @@ impl Drop for App {
 }
 impl App {
     pub fn new(app: &super::api::App) -> Self {
+        Self::beside(app, Closing::default())
+    }
+
+    pub fn beside(app: &super::api::App, closing: Closing) -> Self {
         Self {
             surfaces: app.surfaces.clone(),
             folder: app.surfaces.as_ref().and_then(|_| {
@@ -369,7 +376,7 @@ impl App {
                 Some(folder.ok()?.join("games"))
             }),
             live: RefCell::default(),
-            closing: RefCell::default(),
+            closing,
         }
     }
 
@@ -420,6 +427,13 @@ impl App {
         view
     }
 
+    /// The surfaces of this name that may still write their save.
+    fn before(&self, name: &str) -> Vec<Ended> {
+        let mut closing = self.closing.borrow_mut();
+        let before = closing.extract_if(.., |(closed, _)| **closed == *name);
+        before.map(|(_, ended)| ended).collect()
+    }
+
     fn open(&self, key: Key, packet: &Packet, app: &Sender<Action>, runs: bool) -> Rc<Live> {
         let inbox = Arc::<Inbox>::default();
         let name: Arc<str> = packet.name.as_str().into();
@@ -440,9 +454,7 @@ impl App {
         } else {
             inbox.push(Input::Args(packet.args.clone()));
             let (surfaces, inbox) = (self.surfaces.clone(), inbox.clone());
-            let mut closing = self.closing.borrow_mut();
-            let before = closing.extract_if(.., |(closed, _)| *closed == name);
-            let before: Vec<_> = before.map(|(_, ended)| ended).collect();
+            let before = self.before(&name);
             let (ends, waits) = channel::<()>();
             ended = Some(waits);
             std::thread::spawn(move || {

@@ -187,6 +187,8 @@ impl Canvas {
             format!("surface {name:?} has no drawer. Name its Rust type under \"surfaces\", or its game under \"worlds\", in app.json.")
         })?;
         report.reason = "refused";
+        #[cfg(all(feature = "sound", target_os = "linux"))]
+        let lost = signal.clone();
         let wake = NoticeWake::with_signal(move || signal());
         let (mut drawer, adapter) = match &row.kind {
             Kind::Surface(make) => {
@@ -200,7 +202,14 @@ impl Canvas {
             #[cfg(all(feature = "games", target_os = "linux"))]
             Kind::Game(game) => {
                 let (adapter, granted) = games::adapter().inspect_err(|_| report.no_adapter())?;
-                let playing = games::Playing::open(row.name(), game, row.shaders, granted);
+                let playing = games::Playing::open(
+                    row.name(),
+                    game,
+                    row.shaders,
+                    granted,
+                    #[cfg(feature = "sound")]
+                    lost,
+                );
                 (Drawer::Game(Box::new(playing.map_err(why)?)), adapter)
             }
         };
@@ -373,6 +382,11 @@ impl Canvas {
             Next::Rest => Again::Rest,
             Next::Sleep(at) => Again::At(at.0),
             Next::Frame => Again::Frame,
+        };
+        #[cfg(all(feature = "sound", target_os = "linux"))]
+        let again = match &self.drawer {
+            Drawer::Game(game) => game.again(again, began),
+            Drawer::Surface(_) => again,
         };
         Ok((answer.picture.map(|_| self.pixels.as_slice()), again))
     }

@@ -149,6 +149,7 @@ fn mixes_sound(root: &Path, manifest: &Path) -> Result<bool> {
         .args(["tree", "--edges=normal", "--prefix=none", "--format={p}"])
         .arg("--manifest-path")
         .arg(manifest)
+        .env_remove("CARGO_BUILD_TARGET")
         .stderr(Stdio::inherit())
         .output()
         .map_err(|e| format!("cannot run cargo to read what the app's games link: {e}"))?;
