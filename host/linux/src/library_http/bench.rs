@@ -6,7 +6,7 @@
 //!   cargo test --offline --release -p exact-linux --features app-code-http,http-tls --lib \
 //!     library_http::bench -- --ignored --nocapture
 
-use super::ws;
+use super::{loopback_authority, ws};
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use exact_grants::{HttpMethod, Origin};
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -712,7 +712,8 @@ fn bench_direct_ureq(port: u16) {
 }
 
 fn bench_exact_ws(port: u16) {
-    let client = ws::open_ws_with_options(Some(CA_DER), None).expect("open ws TLS client");
+    let client = ws::open_ws_with_options(loopback_authority(), Some(CA_DER), None)
+        .expect("open ws TLS client");
     let ws_url = format!("wss://127.0.0.1:{port}/ws");
 
     // 10,000 small WSS messages each way.

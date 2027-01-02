@@ -1,8 +1,10 @@
 //! Off-loop cancellable DNS/SSRF validation, RFC 8305 Happy Eyeballs dialing, and system/env HTTP
 //! `CONNECT` proxy tunneling for desktop WebSockets (LLP 1279 step 5b).
 
-use exact_service_http::{b64_encode, is_disallowed_metadata_ip, is_globally_routable_ip};
-use exact_service_sockets::{WsErrorKind, WsFailure};
+use exact_grants::{policy::APP_PRINCIPAL, Origin};
+use exact_service_authority::CapSecSession;
+use exact_service_http::b64_encode;
+use exact_service_sockets::{check_ws_resolved_ips, WsErrorKind, WsFailure};
 use std::{
     io::{self, ErrorKind, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs},
@@ -26,6 +28,8 @@ pub(super) struct ConnectedSock {
 
 pub(super) fn dial_tcp(
     url: &str,
+    origin: &Origin,
+    authority: &CapSecSession,
     handshake_req: Vec<u8>,
     expected_key: String,
     protocols: Vec<String>,
@@ -53,6 +57,8 @@ pub(super) fn dial_tcp(
 
     let (stream, prefetched) =
         if let Some(proxy_spec) = resolve_ws_proxy(&host, secure, proxy_override) {
+            // The proxy resolves a name, so there is no address to check here. Admission has already
+            // checked an address that the URL itself names.
             dial_via_http_connect(&proxy_spec, &host, port, deadline, cancel)?
         } else {
             let addrs: Vec<SocketAddr> = (host.as_str(), port)
@@ -70,8 +76,7 @@ pub(super) fn dial_tcp(
                     format!("DNS returned no addresses for {host}"),
                 ));
             }
-            check_dial_ips(&host, &addrs)?;
-            let ordered = interleave_happy_eyeballs(addrs);
+            let ordered = interleave_happy_eyeballs(admitted(authority, origin, addrs)?);
             let sock = connect_happy_eyeballs(&ordered, deadline, cancel)?;
             (sock, Vec::new())
         };
@@ -94,27 +99,18 @@ pub(super) fn dial_tcp(
     })
 }
 
-fn check_dial_ips(host: &str, addrs: &[SocketAddr]) -> Result<(), WsFailure> {
-    let is_literal_ip = host.parse::<IpAddr>().is_ok();
-    let lower = host.trim_end_matches('.').to_ascii_lowercase();
-    let is_local_name =
-        lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local");
-    for addr in addrs {
-        let ip = addr.ip();
-        if is_disallowed_metadata_ip(ip) {
-            return Err(WsFailure::new(
-                WsErrorKind::RefusedByGrant,
-                format!("WebSocket target {host} resolved to blocked metadata address {ip}"),
-            ));
-        }
-        if !is_literal_ip && !is_local_name && !is_globally_routable_ip(ip) {
-            return Err(WsFailure::new(
-                WsErrorKind::RefusedByGrant,
-                format!("WebSocket target {host} resolved to non-public address {ip}"),
-            ));
-        }
-    }
-    Ok(())
+/// The addresses that the grants let a connection to `origin` dial. Filtering the socket addresses
+/// keeps the interface of a link-local IPv6 address.
+fn admitted(
+    authority: &CapSecSession,
+    origin: &Origin,
+    mut addrs: Vec<SocketAddr>,
+) -> Result<Vec<SocketAddr>, WsFailure> {
+    let ips: Vec<IpAddr> = addrs.iter().map(SocketAddr::ip).collect();
+    let ips = check_ws_resolved_ips(authority, APP_PRINCIPAL, origin, &ips)
+        .map_err(|refusal| refusal.to_failure())?;
+    addrs.retain(|addr| ips.contains(&addr.ip()));
+    Ok(addrs)
 }
 
 pub(super) fn interleave_happy_eyeballs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
@@ -456,15 +452,22 @@ fn write_all_retry(stream: &mut TcpStream, mut data: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod address_tests {
     use super::*;
+    use exact_grants::origin_of;
+    use exact_library_session::sockets::SocketsBackend;
 
-    fn dials(host: &str, ip: &str) -> bool {
-        check_dial_ips(host, &[SocketAddr::new(ip.parse().unwrap(), 443)]).is_ok()
+    fn dials(grants: &str, url: &str, ips: &[&str]) -> Result<Vec<SocketAddr>, WsFailure> {
+        let origin = origin_of(url).unwrap();
+        let socket = |ip: &&str| SocketAddr::new(ip.parse().unwrap(), origin.port);
+        let addrs = ips.iter().map(socket).collect();
+        admitted(&SocketsBackend::authority(grants).unwrap(), &origin, addrs)
     }
 
     #[test]
     fn a_name_does_not_lead_to_metadata_or_a_non_public_address() {
+        let grants = "net.websocket wss:\nnet.websocket local-network development";
         for ip in ["169.254.170.23", "fd00:ec2::23", "fd20:ce::254"] {
-            assert!(!dials("printer.local", ip), "{ip}");
+            let refused = dials(grants, "wss://printer.local", &[ip]).unwrap_err();
+            assert_eq!(refused.kind, WsErrorKind::RefusedByGrant, "{ip}");
         }
         for ip in [
             "64:ff9b::a9fe:a9fe",
@@ -475,10 +478,76 @@ mod address_tests {
             "192.0.0.1",
             "198.18.0.1",
         ] {
-            assert!(!dials("feed.example.com", ip), "{ip}");
+            let refused = dials(grants, "wss://feed.example.com", &["1.1.1.1", ip]).unwrap_err();
+            assert_eq!(refused.kind, WsErrorKind::RefusedByGrant, "{ip}");
         }
-        assert!(dials("feed.example.com", "1.1.1.1"));
-        assert!(dials("feed.example.com", "2606:4700:4700::1111"));
-        assert!(dials("printer.local", "192.168.1.5"));
+        let public = ["1.1.1.1", "2606:4700:4700::1111"];
+        let dialed = dials("net.websocket wss:", "wss://feed.example.com", &public).unwrap();
+        assert_eq!(dialed.len(), 2);
+    }
+
+    #[test]
+    fn a_local_name_needs_a_grant_for_its_private_address() {
+        let device = Ipv4Addr::new(192, 168, 1, 5).to_string();
+        let named = "net.websocket wss://printer.local";
+        let dial = |grants: &str| dials(grants, "wss://printer.local", &[&device]);
+        let refused = dial(named).unwrap_err();
+        assert_eq!(refused.kind, WsErrorKind::RefusedByGrant);
+        assert!(refused.message.contains("`net.websocket local-network`"));
+        for address in [format!("wss://{device}"), "local-network".into()] {
+            assert!(dial(&format!("{named}\nnet.websocket {address}")).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_granted_localhost_reaches_this_device_and_no_other() {
+        for host in ["localhost", "app.localhost"] {
+            let url = format!("ws://{host}:8787");
+            let grant = format!("net.websocket {url}");
+            assert_eq!(dials(&grant, &url, &["::1", "127.0.0.1"]).unwrap().len(), 2);
+            let device = Ipv4Addr::new(192, 168, 1, 5).to_string();
+            assert!(dials(&grant, &url, &["127.0.0.1", &device]).is_err());
+        }
+        // A grant for every secure origin does not name this device.
+        assert!(dials("net.websocket wss:", "wss://localhost", &["127.0.0.1"]).is_err());
+    }
+
+    #[test]
+    fn a_dial_asks_the_grants_of_its_client() {
+        let server = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let url = format!("ws://localhost:{}", server.local_addr().unwrap().port());
+        let dial = |grants: &str| {
+            dial_tcp(
+                &url,
+                &origin_of(&url).unwrap(),
+                &SocketsBackend::authority(grants).unwrap(),
+                Vec::new(),
+                String::new(),
+                Vec::new(),
+                None,
+                Duration::from_secs(5),
+                &AtomicBool::new(false),
+            )
+            .map(|_| ())
+        };
+        dial(&format!("net.websocket {url}")).unwrap();
+        let refused = dial("net.websocket wss:").unwrap_err();
+        assert_eq!(refused.kind, WsErrorKind::RefusedByGrant);
+    }
+
+    #[test]
+    fn the_interface_of_a_link_local_address_is_kept() {
+        let authority = SocketsBackend::authority("net.websocket local-network").unwrap();
+        let origin = origin_of("wss://printer.local").unwrap();
+        let on_link = SocketAddr::V6(std::net::SocketAddrV6::new(
+            "fe80::1".parse().unwrap(),
+            443,
+            0,
+            3,
+        ));
+        assert_eq!(
+            admitted(&authority, &origin, vec![on_link]).unwrap(),
+            [on_link]
+        );
     }
 }

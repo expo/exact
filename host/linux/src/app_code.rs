@@ -509,15 +509,14 @@ impl AppCode {
             {
                 let make_client: Arc<exact_library_session::network::MakeClient> =
                     Arc::new(crate::library_http::open_client);
-                let make_ws: Arc<exact_library_session::sockets::MakeSocketClient> =
-                    Arc::new(crate::library_http::open_ws_client);
                 let app_dir = crate::library_http::app_state_dir(&cfg.identity);
                 let file_root = Some(app_dir.join("private"));
                 let transfer_root = app_dir.join("transfers");
                 // SAFETY: `app` points to static storage from `entry.c` or `AppLibraries::linked`.
                 unsafe {
                     libraries.install(app, &abi::Platform::NONE, |grants| {
-                        exact_library_session::sockets::SocketsBackend::validate_grants(grants)?;
+                        let ws_authority =
+                            exact_library_session::sockets::SocketsBackend::authority(grants)?;
                         let prepared = crate::app_code_services::prepare_desktop_services(
                             grants,
                             cfg.clone(),
@@ -537,8 +536,6 @@ impl AppCode {
                                 file_root.clone(),
                                 transfers,
                             )?;
-                        let grants_owned = grants.to_owned();
-                        let ws_maker = make_ws.clone();
                         let ws_closes_slot: Arc<
                             Mutex<Option<exact_library_session::sockets::SocketCloses>>,
                         > = Arc::default();
@@ -547,19 +544,19 @@ impl AppCode {
                         let pkg = package_host.clone();
                         let make = move |replies: Replies| {
                             let base = make_http(replies.clone());
-                            let mut bundle =
-                                compose_desktop_services(base, replies.clone(), pm, pkg);
-                            if let Ok((backend, ws_closes)) =
-                                exact_library_session::sockets::SocketsBackend::new(
-                                    &grants_owned,
-                                    ws_maker,
+                            let bundle = compose_desktop_services(base, replies.clone(), pm, pkg);
+                            let dialer = ws_authority.clone();
+                            let (backend, ws_closes) =
+                                exact_library_session::sockets::SocketsBackend::with_authority(
+                                    ws_authority,
+                                    Arc::new(move || {
+                                        crate::library_http::open_ws_client(dialer.clone())
+                                    }),
                                     replies.clone(),
-                                )
-                            {
-                                *ws_closes_keep.lock().unwrap_or_else(|e| e.into_inner()) =
-                                    Some(ws_closes);
-                                bundle = bundle.with_sockets(backend);
-                            }
+                                );
+                            *ws_closes_keep.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(ws_closes);
+                            let bundle = bundle.with_sockets(backend);
                             prepared.attach(bundle, replies)
                         };
                         Ok((make, (http_closes, ws_closes_slot)))

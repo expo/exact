@@ -3,7 +3,7 @@
 
 use super::staging::declared_length;
 use super::transfers::DesktopTransferBackend;
-use super::ws;
+use super::{loopback_authority, ws};
 use exact_service_http::{
     AsyncHttpClient, BackgroundTransferBackend, HopEvent, HopRequest, HttpMethod, OnHopEvent,
     TransferDirection, TransferSpec, TransferState, ERR_ALREADY_RUNNING,
@@ -469,7 +469,7 @@ fn item_18_19_20_21_desktop_ws_close_50msgs_401_503_and_proxy_prefetch() {
         }
     });
 
-    let client = ws::open_ws_client().unwrap();
+    let client = ws::open_ws_client(loopback_authority()).unwrap();
 
     // Item 20: 401 and 503 return WsErrorKind::HttpStatus + status + headers.
     for (id, path, expected_status, expected_hdr) in [
@@ -610,7 +610,7 @@ fn audit_declared_length_checks_all_headers() {
 fn item_21_22_desktop_ws_zero_idle_wakeups_proxy_prefetch_and_300_sockets() {
     let _fd_guard = HIGH_FD_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     // 1. Zero busy poll wakeups when idle for 300ms.
-    let idle_client = ws::open_ws_with_options(None, None).unwrap();
+    let idle_client = ws::open_ws_with_options(loopback_authority(), None, None).unwrap();
     thread::sleep(Duration::from_millis(60));
     let before = idle_client.poll_wakeups();
     thread::sleep(Duration::from_millis(300));
@@ -651,8 +651,12 @@ fn item_21_22_desktop_ws_zero_idle_wakeups_proxy_prefetch_and_300_sockets() {
             }
         }
     });
-    let proxy_client =
-        ws::open_ws_with_options(None, Some(format!("http://127.0.0.1:{proxy_port}"))).unwrap();
+    let proxy_client = ws::open_ws_with_options(
+        loopback_authority(),
+        None,
+        Some(format!("http://127.0.0.1:{proxy_port}")),
+    )
+    .unwrap();
     let (tx, rx) = mpsc::channel();
     proxy_client.connect(
         1,
@@ -744,7 +748,7 @@ fn item_21_22_desktop_ws_zero_idle_wakeups_proxy_prefetch_and_300_sockets() {
             let _ = h.join();
         }
     });
-    let client = ws::open_ws_with_options(None, None).unwrap();
+    let client = ws::open_ws_with_options(loopback_authority(), None, None).unwrap();
     let (otx, orx) = mpsc::channel();
     let (etx, erx) = mpsc::channel();
     for id in 1..=301u64 {

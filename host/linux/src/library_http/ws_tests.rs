@@ -1,4 +1,5 @@
 use super::*;
+use crate::library_http::loopback_authority;
 use std::net::{Ipv4Addr, TcpListener};
 
 fn accept_ws_server_handshake(stream: &mut TcpStream) -> (String, Vec<(String, String)>) {
@@ -151,7 +152,7 @@ fn desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets
         }
     });
 
-    let client = open_ws_client().unwrap();
+    let client = open_ws_client(loopback_authority()).unwrap();
 
     let (tx, rx) = mpsc::channel();
     client.connect(

@@ -96,6 +96,17 @@ fn a_socket_refuses_every_other_address() {
             "outside `grants`",
         ),
         (every, &["100.100.100.200"], "outside `grants`"),
+        // The NAT64 and 6to4 forms of a metadata address, each with a grant that names it.
+        (
+            &[FEED, "net.websocket wss://[64:ff9b::a9fe:a9fe]"],
+            &["64:ff9b::a9fe:a9fe"],
+            "outside `grants`",
+        ),
+        (
+            &[FEED, "net.websocket wss://[2002:a9fe:a9fe::1]"],
+            &["2002:a9fe:a9fe::1"],
+            "outside `grants`",
+        ),
         (every, &["fd00:ec2::254"], "outside `grants`"),
         (
             &["net.websocket wss://other.test"],

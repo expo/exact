@@ -51,6 +51,8 @@ exact-fs = { path = "../../fs", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-library-session = { path = "../../app-library/session", optional = true }
+exact-grants = { path = "../../grants", optional = true }
+exact-service-authority = { path = "../../services/authority", optional = true }
 exact-service-http = { path = "../../services/http", optional = true }
 exact-service-sockets = { path = "../../services/sockets", optional = true }
 exact-service-timers = { path = "../../services/timers", optional = true }
@@ -423,6 +425,8 @@ app-code-http = [
     "app-code",
     "exact-library-session/http",
     "exact-library-session/sockets",
+    "dep:exact-grants",
+    "dep:exact-service-authority",
     "dep:exact-service-http",
     "dep:exact-service-sockets",
     "dep:ring",

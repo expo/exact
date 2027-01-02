@@ -6,6 +6,7 @@
 //! enforces grants, credential stripping, method-override write rules, and literal private-IP
 //! rules on every hop.
 
+use exact_service_authority::CapSecSession;
 use exact_service_http::{AsyncHttpClient, BackgroundTransferBackend};
 use exact_service_sockets::AsyncWebSocketClient;
 use std::{path::PathBuf, sync::Arc};
@@ -61,9 +62,16 @@ pub fn open_client() -> Result<Arc<dyn AsyncHttpClient>, String> {
 }
 
 /// Opens one multiplexed asynchronous WebSocket client for a single library opening on the
-/// current desktop host.
-pub fn open_ws_client() -> Result<Arc<dyn AsyncWebSocketClient>, String> {
-    ws::open_ws_client()
+/// current desktop host. `authority` decides which addresses it dials.
+pub fn open_ws_client(authority: CapSecSession) -> Result<Arc<dyn AsyncWebSocketClient>, String> {
+    ws::open_ws_client(authority)
+}
+
+/// The authority of an app whose grants admit the test servers on this computer.
+#[cfg(test)]
+fn loopback_authority() -> CapSecSession {
+    let grants = "net.websocket local-network development";
+    exact_library_session::sockets::SocketsBackend::authority(grants).unwrap()
 }
 
 /// Opens the persisted desktop background HTTP transfer backend stored in `store_dir`.

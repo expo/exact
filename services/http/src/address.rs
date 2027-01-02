@@ -215,31 +215,25 @@ fn host_of(ip: IpAddr) -> String {
     }
 }
 
-/// Whether `ip` is a cloud metadata address, which no grant admits.
+/// Whether `ip` is a cloud metadata address, or an IPv6 form that carries one. No grant admits it.
 pub fn is_disallowed_metadata_ip(ip: IpAddr) -> bool {
     const CGNAT_METADATA: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 200);
-    let ip_host = match ip {
-        IpAddr::V4(v4) => {
-            if v4 == CGNAT_METADATA {
-                return true;
-            }
-            v4.to_string()
-        }
-        IpAddr::V6(v6) => {
-            if v6.to_ipv4_mapped() == Some(CGNAT_METADATA)
-                || ipv4_compatible_v6(v6) == Some(CGNAT_METADATA)
-            {
-                return true;
-            }
-            if let Some(v4) = ipv4_compatible_v6(v6) {
-                if is_cloud_metadata(&v4.to_string()) {
-                    return true;
-                }
-            }
-            format!("[{v6}]")
-        }
+    let v4 = match ip {
+        IpAddr::V4(v4) => Some(v4),
+        IpAddr::V6(v6) => carried_v4(v6),
     };
-    is_cloud_metadata(&ip_host)
+    v4.is_some_and(|v4| v4 == CGNAT_METADATA || is_cloud_metadata(&v4.to_string()))
+        || is_cloud_metadata(&host_of(ip))
+}
+
+/// The IPv4 address inside an IPv4-mapped, IPv4-compatible, NAT64 (`64:ff9b::/96`, RFC 6052) or
+/// 6to4 (`2002::/16`, RFC 3056) address.
+fn carried_v4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    let of = |high: u16, low: u16| Ipv4Addr::from(u32::from(high) << 16 | u32::from(low));
+    match v6.segments() {
+        [0x0064, 0xff9b, 0, 0, 0, 0, high, low] | [0x2002, high, low, ..] => Some(of(high, low)),
+        _ => v6.to_ipv4_mapped().or_else(|| ipv4_compatible_v6(v6)),
+    }
 }
 
 /// Deprecated RFC 4291 IPv4-compatible IPv6 (`::a.b.c.d`, excluding `::` and `::1`).
