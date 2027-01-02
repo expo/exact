@@ -21,11 +21,13 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+mod constant_derives;
 mod handlers;
 mod routing;
 mod timers;
 mod tree;
 mod view;
+pub(crate) use constant_derives::ConstantDerives;
 pub(crate) use handlers::{omit_inert, visit_actions};
 pub(crate) use routing::{RouteArms, RouterCache};
 pub(crate) use timers::Timers;
@@ -439,6 +441,8 @@ pub(crate) struct Facts {
     pub(crate) url_input: Rc<[OnceCell<Option<crate::url_inputs::Input>>; 2]>,
     pub(crate) viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Declared>>,
     pub(crate) route_options: crate::routes::codec::Options,
+    /// The root states that the app keeps for one tab. A `reset` of another tab shares none.
+    pub(crate) window_slots: BTreeSet<u32>,
     pub(crate) wake_door: OnceCell<String>,
     /// Single-session transactional route-template splitting.
     pub(crate) tx_split: bool,
@@ -468,44 +472,6 @@ pub(crate) struct Facts {
     pub(crate) data_symbols: bool,
 }
 
-/// Content-hashed, reference-counted map of folded constant root derives (`O(1)` clone and key).
-#[derive(Clone, Default)]
-pub(crate) struct ConstantDerives {
-    map: Arc<BTreeMap<u32, String>>,
-    hash: [u8; 32],
-}
-
-impl ConstantDerives {
-    pub(crate) fn new(map: BTreeMap<u32, String>) -> Self {
-        use sha2::{Digest, Sha256};
-        if map.is_empty() {
-            return Self::default();
-        }
-        let mut h = Sha256::new();
-        for (&id, lit) in &map {
-            h.update(id.to_le_bytes());
-            h.update((lit.len() as u64).to_le_bytes());
-            h.update(lit.as_bytes());
-        }
-        Self {
-            map: Arc::new(map),
-            hash: h.finalize().into(),
-        }
-    }
-
-    pub(crate) fn hash(&self) -> [u8; 32] {
-        self.hash
-    }
-}
-
-impl Deref for ConstantDerives {
-    type Target = BTreeMap<u32, String>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.map
-    }
-}
-
 impl Facts {
     pub(crate) fn append_actions(&self, js: &mut String) {
         for body in self.action_functions.borrow().values() {
@@ -515,10 +481,18 @@ impl Facts {
 
     /// Whether the documents themselves compile WebAssembly, so that their policy must admit it.
     pub(crate) fn links_wasm(&self) -> bool {
-        self.motion.links_wasm() || self.app_module.links_wasm() || self.worlds.links_wasm()
+        self.motion.links_wasm()
+            || self.app_module.links_wasm()
+            || self.worlds.links_wasm()
+            || self
+                .modules
+                .image_decoders
+                .iter()
+                .any(|file| file.starts_with("assets/image-worker."))
     }
 
     pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
+        self.view.analysis.decoded.share();
         crate::route_documents::worker_inputs!(
             self,
             replies,
@@ -535,6 +509,7 @@ impl Facts {
             test_hooks,
             tab_keys,
             route_options,
+            window_slots,
             app_id,
             kept_pictures,
             tx_split,
@@ -559,6 +534,7 @@ impl Facts {
         target.app_module.clone_from(&self.app_module);
         target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
+        target.window_slots.clone_from(&self.window_slots);
         target.shared_templates = self.shared_templates;
         target.app_id.clone_from(&self.app_id);
         target.kept_pictures.clone_from(&self.kept_pictures);
