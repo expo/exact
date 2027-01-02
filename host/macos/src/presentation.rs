@@ -92,6 +92,7 @@ struct PresentedApp {
     plan_digest: String,
     origin_envelope: Option<Vec<u8>>,
     account: Option<Account>,
+    rows: Option<crate::rows::Rows>,
     packages: local::Packages,
     resources: crate::resources::Resources,
 }
@@ -126,7 +127,8 @@ impl PresentedApp {
         selected.module_launch = self.packages.launches();
         selected.picked_files = self.packages.calls && self.packages.picked_files;
         selected.mac_file_read = self.packages.calls && self.packages.launch_file;
-        selected.protocol_handlers = self.packages.opens_window_routes();
+        selected.protocol_handlers = self.packages.opens_window_routes()
+            || self.rows.as_ref().is_some_and(|rows| rows.search);
         selected
     }
 
@@ -160,6 +162,8 @@ impl PresentedApp {
                 "account-origin".into()
             } else {
                 selected.archive_plan.origin_requests = selected.transport;
+                selected.archive_plan.origin_rows = self.rows.is_some();
+                selected.rows = self.rows.clone();
                 "origin".into()
             };
             // `exact-apple-origin` supports the full capability-selected scene catalogue

@@ -229,6 +229,7 @@ pub(super) fn target_directory(
             plan.app_module_views,
             plan.account_windows,
             plan.origin_requests,
+            plan.origin_rows,
             selected.header_secrets,
             plan.uniform,
         ];
@@ -285,6 +286,9 @@ pub fn build_target_origin_archive_with_options(
         }
         if plan.origin_requests {
             args.extend(strings(&["--features", selected.request_feature()]));
+        }
+        if plan.origin_rows {
+            args.extend(strings(&["--features", "rows"]));
         }
         if plan.clipboard_writer {
             args.extend(strings(&[
