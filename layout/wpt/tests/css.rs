@@ -227,7 +227,11 @@ pub fn invalid_auto_flow(value: &str) -> bool {
     invalid_keyword(value, |word| matches!(word, "row" | "column" | "dense"))
 }
 
-struct Declarations;
+enum Declarations {
+    Style,
+    PositionTry,
+}
+
 impl<'i> DeclarationParser<'i> for Declarations {
     type Declaration = RawDeclaration;
     type Error = String;
@@ -243,7 +247,11 @@ impl<'i> DeclarationParser<'i> for Declarations {
         if important {
             parse_important(input)?;
         }
-        let name = name.to_ascii_lowercase();
+        let name = if name.starts_with("--") {
+            name.to_string()
+        } else {
+            name.to_ascii_lowercase()
+        };
         let value = value.trim_matches(space);
         // Filter invalid values before ranking so even !important keeps the fallback.
         let invalid = match name.as_str() {
@@ -260,6 +268,9 @@ impl<'i> DeclarationParser<'i> for Declarations {
         };
         let expanded = if invalid {
             Vec::new()
+        } else if matches!(self, Self::PositionTry) && value.contains("var(") {
+            values::try_insets(&name, value)
+                .ok_or_else(|| ParseError::custom("position try variable"))?
         } else {
             values::expand_static(&name, value).map_err(ParseError::custom)?
         };
@@ -294,8 +305,11 @@ fn raw<'i>(input: &mut Parser<'i>) -> &'i str {
     input.slice_from(start)
 }
 
-fn declarations(input: &mut Parser<'_>) -> Result<Vec<RawDeclaration>, String> {
-    RuleBodyParser::new(input, &mut Declarations)
+fn declarations(
+    input: &mut Parser<'_>,
+    mut kind: Declarations,
+) -> Result<Vec<RawDeclaration>, String> {
+    RuleBodyParser::new(input, &mut kind)
         .map(|result| {
             result.map_err(|(error, source, _)| match error.kind {
                 cssparser::ParseErrorKind::Custom(reason) => reason,
@@ -412,11 +426,22 @@ fn viewport_query(input: &mut Parser<'_>) -> Result<bool, ParseError<String>> {
 #[derive(Default)]
 struct Rules {
     styles: Vec<Rule>,
+    positions: PositionRules,
     in_media: bool,
 }
 
+// CSS Variables 1 §3.2. Even an overridden edge can carry a missing
+// variable that invalidates the rest of its shorthand. Keep source order
+// until the target supplies the bindings for every component.
+pub type PositionRules = BTreeMap<String, Vec<(String, String)>>;
+
+enum AtRule {
+    Media(bool),
+    PositionTry(String),
+}
+
 impl<'i> AtRuleParser<'i> for Rules {
-    type Prelude = bool;
+    type Prelude = AtRule;
     type AtRule = ();
     type Error = String;
 
@@ -424,20 +449,47 @@ impl<'i> AtRuleParser<'i> for Rules {
         &mut self,
         name: CowRcStr<'i>,
         input: &mut Parser<'i>,
-    ) -> Result<bool, ParseError<String>> {
-        if self.in_media || !name.eq_ignore_ascii_case("media") {
+    ) -> Result<AtRule, ParseError<String>> {
+        if self.in_media {
             return Err(ParseError::unexpected_token());
         }
-        input.expect_parenthesis_block()?;
-        input.parse_nested_block(viewport_query)
+        if name.eq_ignore_ascii_case("media") {
+            input.expect_parenthesis_block()?;
+            return input.parse_nested_block(viewport_query).map(AtRule::Media);
+        }
+        if name.eq_ignore_ascii_case("position-try") {
+            let ident = input.expect_ident()?;
+            if crate::anchors::dashed(ident) {
+                return Ok(AtRule::PositionTry(ident.to_string()));
+            }
+        }
+        Err(ParseError::unexpected_token())
     }
 
     fn parse_block(
         &mut self,
-        matches: bool,
+        rule: AtRule,
         _: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<String>> {
+        let matches = match rule {
+            AtRule::Media(matches) => matches,
+            AtRule::PositionTry(name) => {
+                let mut option = Vec::new();
+                for declaration in
+                    declarations(input, Declarations::PositionTry).map_err(ParseError::custom)?
+                {
+                    for (property, value) in declaration.expanded {
+                        if declaration.important || !crate::anchors::try_descriptor(&property) {
+                            return Err(ParseError::custom("position try descriptor"));
+                        }
+                        option.push((property, value));
+                    }
+                }
+                self.positions.insert(name, option);
+                return Ok(());
+            }
+        };
         let mut group = Rules {
             in_media: true,
             ..Rules::default()
@@ -483,13 +535,15 @@ impl<'i> QualifiedRuleParser<'i> for Rules {
     ) -> Result<(), ParseError<String>> {
         // Finish the block even when declaration collection stops at its first error.
         let source = raw(input);
-        self.styles
-            .push(Rule(selectors, declarations(&mut Parser::new(source))));
+        self.styles.push(Rule(
+            selectors,
+            declarations(&mut Parser::new(source), Declarations::Style),
+        ));
         Ok(())
     }
 }
 
-pub fn sheet(source: &str) -> Result<(bool, Vec<Rule>), String> {
+pub fn sheet(source: &str, positions: &mut PositionRules) -> Result<(bool, Vec<Rule>), String> {
     let mut parser = Parser::new(source);
     let mut ahem = false;
     while parser
@@ -524,6 +578,7 @@ pub fn sheet(source: &str) -> Result<(bool, Vec<Rule>), String> {
             ),
         })?;
     }
+    positions.extend(rules.positions);
     Ok((ahem, rules.styles))
 }
 
@@ -545,7 +600,7 @@ impl Cascade {
     pub fn for_element(element: ElementRef<'_>, rules: &[Rule]) -> Result<Self, String> {
         let mut cascade = Self::for_subject(element, rules, Subject::Element)?.unwrap_or_default();
         if let Some(style) = element.attr("style") {
-            let inline = declarations(&mut Parser::new(style))?;
+            let inline = declarations(&mut Parser::new(style), Declarations::Style)?;
             cascade.add(&inline, true, (0, 0, 0));
         }
         Ok(cascade)
@@ -576,6 +631,17 @@ impl Cascade {
         writing: exact_layout::Writing,
         overrides: Option<&BTreeMap<String, String>>,
     ) -> Result<BTreeMap<String, String>, String> {
+        // Position options override normal author declarations. The reading
+        // inlines the cascade without priorities, so a protected edge could
+        // otherwise change in just one of the two browser documents.
+        if self.get("position-try-fallbacks").is_some()
+            && self
+                .winners
+                .values()
+                .any(|(priority, _)| priority.important)
+        {
+            return Err("position try priority".into());
+        }
         let Some(overrides) = overrides else {
             return Ok(self.physical(writing));
         };

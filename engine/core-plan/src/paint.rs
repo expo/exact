@@ -1232,6 +1232,8 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
 /// The core and the fixed operands shared by its mounted rows. A snapshot holds its
 /// own bound choices, so reading it can never observe a later edit's operand.
 pub struct Reader<'a> {
+    #[cfg(any(not(exact_core_product), exact_sidebar_links))]
+    pub(crate) routes: Option<&'a exact_core_eval::routes::Routes>,
     pub(crate) geometry: Option<&'a crate::state::geometry::Samples>,
     pub(crate) windows: Option<crate::state::WindowReader<'a>>,
     pub(crate) core: &'a CoreSession,
@@ -1261,6 +1263,39 @@ pub fn loop_key(core: &exact_core::CoreSession, id: SlotId) -> Option<&str> {
 }
 
 impl<'a> Reader<'a> {
+    /// A sidebar link can select a detail only in a split, outside a modal stack.
+    #[inline]
+    pub fn sidebar_action(&self, href: &str) -> bool {
+        #[cfg(any(not(exact_core_product), exact_sidebar_links))]
+        if let Some(routes) = self.routes {
+            use exact_plan::RoutePresentation::{FullScreen, Sheet};
+            let href = routes.resolve_redirect(href);
+            let Some(index) = routes.table.matches_pattern_index(&href) else {
+                return true;
+            };
+            let mut route = &self.plan.routes[index];
+            loop {
+                if matches!(route.presentation, Sheet | FullScreen) {
+                    return true;
+                }
+                let Some(parent) = route.parent else {
+                    return true;
+                };
+                if self
+                    .plan
+                    .route_splits
+                    .iter()
+                    .any(|split| split.route == parent)
+                {
+                    return false;
+                }
+                route = &self.plan.routes[parent.0 as usize];
+            }
+        }
+        let _ = href;
+        false
+    }
+
     pub fn has_canvas_colour_scopes(&self) -> bool {
         self.paint.is_some_and(|paint| paint.scoped)
     }

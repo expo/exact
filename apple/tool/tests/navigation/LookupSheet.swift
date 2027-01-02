@@ -7,7 +7,7 @@ final class Observe: XCTestCase {
     app.launch()
     defer { app.terminate() }
 
-    let open = app.buttons["Open form"]
+    let open = app.links["Open form"]
     XCTAssertTrue(open.waitForExistence(timeout: 15), app.debugDescription)
     open.tap()
     let options = app.buttons["Options"]
