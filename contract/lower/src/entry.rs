@@ -11,9 +11,36 @@ use contract_types::Checked;
 use exact_plan::{collection::CollectionPlan, Plan};
 use std::path::Path;
 
-mod program;
-use program::Held;
-pub use program::Program;
+/// A checked program to lower. `chrome`, `a11y-merge` and a `var(--token)` that a call passes on
+/// rewrite its expanded view, which can take most of a compile's memory.
+pub enum Program<'c, 'a> {
+    /// The caller reads the view again, so a rewrite takes a copy.
+    Kept(&'c Checked<'a>),
+    /// Lowering may consume the expansion and its types. The root span and resource
+    /// declarations remain for page diagnostics.
+    Spent(&'c mut Checked<'a>),
+}
+
+impl<'c, 'a> From<&'c Checked<'a>> for Program<'c, 'a> {
+    fn from(checked: &'c Checked<'a>) -> Self {
+        Self::Kept(checked)
+    }
+}
+
+impl<'c, 'a> From<&'c mut Checked<'a>> for Program<'c, 'a> {
+    fn from(checked: &'c mut Checked<'a>) -> Self {
+        Self::Spent(checked)
+    }
+}
+
+impl<'a> Program<'_, 'a> {
+    fn checked(&self) -> &Checked<'a> {
+        match self {
+            Self::Kept(checked) => checked,
+            Self::Spent(checked) => checked,
+        }
+    }
+}
 
 /// Component compilation tier selected by the caller (`LLP 1243.002` §1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -512,8 +539,36 @@ struct Rewritten<'c, 'a> {
     a11y: bool,
     /// What admission learned of this view.
     inputs: InputVerdicts,
-    /// Whether the view differs from what an expansion gives.
-    changed: bool,
+}
+
+enum Held<'c, 'a> {
+    Program(Program<'c, 'a>),
+    Copy(Box<Checked<'a>>),
+}
+
+impl<'a> Held<'_, 'a> {
+    fn checked(&self) -> &Checked<'a> {
+        match self {
+            Self::Program(program) => program.checked(),
+            Self::Copy(checked) => checked,
+        }
+    }
+
+    fn input(&mut self) -> Program<'_, 'a> {
+        match self {
+            Self::Program(Program::Kept(checked)) => Program::Kept(checked),
+            Self::Program(Program::Spent(checked)) => Program::Spent(checked),
+            Self::Copy(checked) => Program::Spent(checked),
+        }
+    }
+
+    /// The program, if this compile alone reads its view.
+    fn own(&mut self) -> Option<&mut Checked<'a>> {
+        match self.input() {
+            Program::Kept(_) => None,
+            Program::Spent(checked) => Some(checked),
+        }
+    }
 }
 
 fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<LowerError>> {
@@ -526,8 +581,7 @@ fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<
     let a11y = crate::a11y_merge::needs_pass(view());
     let mut fallbacks = Vec::new();
     let mut held = Held::Program(program);
-    let changed = carries || chrome || a11y;
-    if changed {
+    if carries || chrome || a11y {
         let _phase = progress::phase("rewrite", || []);
         if held.own().is_none() {
             let checked = held.checked();
@@ -555,7 +609,6 @@ fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<
         fallbacks,
         chrome,
         a11y,
-        changed,
         inputs: Default::default(),
     })
 }
@@ -588,7 +641,6 @@ fn lower_expanded<'a>(
         fallbacks: carried_fallbacks,
         chrome,
         a11y,
-        changed,
         inputs,
     } = &mut *program;
     let (needs_chrome, needs_a11y) = (*chrome, *a11y);
@@ -896,12 +948,10 @@ fn lower_expanded<'a>(
     let mut shared = full_ex.shared_calls().clone();
     // If lowering refuses the page, the caller compiles it with these calls apart.
     if result.is_ok() && !found.standing(&shared).is_empty() {
-        // The view with these calls apart holds the lists of this one, unless they were changed.
-        if *changed {
-            held.forget_view();
+        if let Some(own) = held.own() {
+            own.expanded.root.view = Default::default();
         }
         (found, shared) = reading.apart(held.checked(), found, shared);
-        held.forget_view();
     }
     cx.unnamed_calls = found.calls;
     if let Some(cap) = capture_out {

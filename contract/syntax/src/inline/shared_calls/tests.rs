@@ -1,7 +1,6 @@
-use crate::inline::vnext::reuse_lists;
-use crate::inline::{expand_apart, expand_checked, expand_checked_selective, Expanded};
-use crate::{Node, Nodes, Span, SyntaxError, VisitSpans};
-use std::collections::{BTreeSet, HashSet};
+use crate::inline::{expand_checked, expand_checked_selective, Expanded};
+use crate::{Node, Span, SyntaxError, VisitSpans};
+use std::collections::BTreeSet;
 
 const PARTS: &str = "
 component Panel(title: string, pick: action)
@@ -315,71 +314,6 @@ fn calls_are_apart_at_a_span_only() {
         .all(|&span| again.shared_calls().standing(span, "").next().is_none()));
     super::keep_calls_apart(&mut file, at);
     assert!(all < apart && apart < nodes(&file), "{all} {apart}");
-}
-
-/// The view with calls apart is as an expansion of its own gives it, and copies only what stands
-/// around those calls.
-#[test]
-fn a_view_with_calls_apart_holds_the_rest_of_the_checked_one() {
-    let lists = |ex: &Expanded| -> Vec<_> {
-        let nodes = Node::walk_once(&ex.root.view);
-        let lists = nodes.flat_map(Node::child_lists).filter(|l| !l.is_empty());
-        lists.map(|list| list.as_ptr()).collect()
-    };
-    // The second panel repeats the calls of the first one. All panels but these are alone.
-    let source = page(40).replacen(
-        "title=\"1\", pick=choose(1)",
-        "title=\"0\", pick=choose(0)",
-        1,
-    );
-    let mut file = crate::parse(&source).unwrap();
-    let none = BTreeSet::new();
-    let (checked, _) = expand_checked_selective(&file, true, &none, true);
-    let shared = checked.shared_calls();
-    let panels: Vec<_> = (file.components[0]
-        .view
-        .iter()
-        .flat_map(|n| n.child_lists())
-        .flatten())
-    .filter_map(|n| match n {
-        Node::Use { args, .. } => Some(args[0].span),
-        _ => None,
-    })
-    .collect();
-    let at = shared.alike(BTreeSet::from([panels[0]]));
-    assert!(at.contains(&panels[1]), "{at:?}");
-    super::keep_calls_apart(&mut file, at);
-    let own = expand_checked_selective(&file, true, &none, true);
-    let apart = expand_apart(&file, true, &checked);
-    assert_eq!(own, apart);
-    assert_eq!(held(&own.0), held(&apart.0));
-    let before: BTreeSet<_> = lists(&checked).into_iter().collect();
-    let after = lists(&apart.0);
-    let copied = after.iter().filter(|list| !before.contains(*list)).count();
-    assert!((1..20).contains(&copied), "{copied} of {}", after.len());
-}
-
-/// Two lists with the same nodes can stand for two places, which a finding counts.
-#[test]
-fn a_view_with_calls_apart_makes_no_two_lists_one() {
-    let list = || Nodes::from(vec![Node::Empty(Span::point(1, 1))]);
-    let wrap = |children| Node::Element {
-        tag: "row".into(),
-        positional: Vec::new(),
-        attrs: Vec::new(),
-        children,
-        span: Span::point(1, 1),
-        instance: 0,
-    };
-    let checked = [wrap(list())];
-    let (mut first, mut second) = (wrap(list()), wrap(list()));
-    let mut taken = Some(HashSet::new());
-    for node in [&mut first, &mut second] {
-        reuse_lists(node, Some(&checked), &mut taken);
-    }
-    let of = |node: &Node| node.child_lists().next().unwrap().as_ptr();
-    assert_eq!(of(&first), of(&checked[0]));
-    assert_ne!(of(&second), of(&checked[0]));
 }
 
 /// A smaller page holds each call apart, so lowering reads what the checks did.

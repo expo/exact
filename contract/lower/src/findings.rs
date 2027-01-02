@@ -129,8 +129,12 @@ impl Reading<'_> {
         let full = &checked.expanded;
         let mut file = checked.file.clone();
         file.names.vnext_mut().calls_apart_at.clone_from(at);
-        let (mut expanded, errors) =
-            contract_syntax::inline::expand_apart(&file, self.callers, full);
+        let (mut expanded, errors) = contract_syntax::inline::expand_checked_selective(
+            &file,
+            self.callers,
+            &full.unexpanded,
+            true,
+        );
         phase.end(|| expanded.counts());
         if file.excess().is_some() || !errors.is_empty() {
             return None;
