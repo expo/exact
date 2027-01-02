@@ -297,6 +297,7 @@ fn choice_readers_have_matching_session_and_collection_archives() {
         let window = view.contains("virtualized=true");
         assert_eq!(files.iter().any(|file| file.ends_with("WindowChoices.swift")), window, "{view}");
         assert_eq!(hooks.needs_native_input(), window, "{view}");
+        assert_eq!(hooks.needs_shown_input(false), window, "{view}");
         assert_eq!(hooks.choice_keys, needs_keys, "Swift reader for {view}");
         assert_eq!(archive.choice_keys, needs_keys, "session reader for {view}");
         let (_, _, session) = archive.recipe("out", target, "rust-native", "session");

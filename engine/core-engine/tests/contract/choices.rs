@@ -599,3 +599,36 @@ fn only_lists_in_keyboard_groups_publish_direction_and_window() {
         .collect();
     assert_eq!(lists, [0, if cfg!(exact_android_canvas) { 0 } else { 3 }]);
 }
+
+#[cfg(all(exact_native, exact_choice_keys, not(exact_android_canvas)))]
+#[test]
+fn an_item_of_a_toolbar_in_a_menu_does_not_move_in_the_menu() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      list virtualized=true role="menu" height=96 estimated-item-height=32:
+        for n in range(500) key=n:
+          column:
+            row role="toolbar":
+              button `Tool ${n}` role="menuitem" height=32
+            button `Row ${n}` role="menuitem" height=32
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let order = scene.reading_order();
+    let named = |name: &str| {
+        let named = |&&id: &&u32| {
+            scene.role(id) == Some(exact_scene::Role::Menuitem)
+                && scene.name(id).as_deref() == Some(name)
+        };
+        *order.iter().find(named).unwrap()
+    };
+    let mut last = |at| engine.seek_choice(at, "End", false, exact_scene::choices::starts);
+    assert_eq!(last(named("Tool 0")), None);
+    assert!(last(named("Row 0")).is_some());
+}

@@ -42,13 +42,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !matches!(key, "PageUp" | "PageDown") || typing {
             use exact_scene::Role;
             let scene = self.view.scene.snapshot();
+            // An item of a dialog or a grid in the list does not belong to the list.
             let owner = core::iter::successors(scene.parent(focused), |&id| scene.parent(id))
-                .find(|&id| {
-                    matches!(
-                        scene.role(id),
-                        Some(Role::Tree | Role::Listbox | Role::Menu | Role::Tablist)
-                    )
-                })?;
+                .find_map(|id| match scene.role(id) {
+                    Some(Role::Tree | Role::Listbox | Role::Menu | Role::Tablist) => Some(Some(id)),
+                    Some(Role::Dialog | Role::Grid | Role::Toolbar | Role::Radiogroup) => {
+                        Some(None)
+                    }
+                    _ => None,
+                })??;
             if matches!(scene.role(owner), Some(Role::Menu | Role::Tablist))
                 || scene.parent(focused).and_then(|row| scene.parent(row)) != Some(owner)
                 || !scene
