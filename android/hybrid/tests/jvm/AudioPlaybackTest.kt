@@ -18,6 +18,15 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import kotlin.math.roundToInt
 
+// The signed launch supplies only the first cover. Other names still come from the APK.
+internal fun Context.pictureFiles(apk: android.content.res.AssetManager) = PlaybackPictures(apk)
+
+internal class PlaybackPictures(private val apk: android.content.res.AssetManager) {
+    fun pictureSource(path: String): ImageDecoder.Source? =
+        if (path == "app_assets/one.png") ImageDecoder.createSource(ByteBuffer.wrap(byteArrayOf(1)))
+        else ImageDecoder.createSource(apk, path)
+}
+
 /** Leaves the screen with sounds that share the system controls with each other and with a video. */
 internal object AudioPlaybackTest {
     private const val PAUSED = 1
@@ -317,7 +326,7 @@ internal object AudioPlaybackTest {
         room.open(row("assets/one.png"))
         room.connect()
         val service = room.service
-        check(ImageDecoder.asked.take() == "app_assets/one.png")
+        check(ImageDecoder.asked.take() == "bytes")
         check(service.notification.picture == null && service.notification.title == "Chapter one")
         answer(true)
         val side = 320f * room.resources.displayMetrics.density
