@@ -544,11 +544,14 @@ function installMarkupEditor(textarea, host) {
     }
     return starts[index.get(line)] + at;
   }
-  /** A DOM point for a source offset, on visible text left or right of hidden syntax. */
-  function toDom(p, right) {
+  function lineAt(p) {
     let lo = 0, hi = starts.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= p) lo = mid; else hi = mid - 1; }
-    const line = lines[lo];
+    return lo;
+  }
+  /** A DOM point for a source offset, on visible text left or right of hidden syntax. */
+  function toDom(p, right) {
+    const lo = lineAt(p), line = lines[lo];
     if (!line) return { node: el, offset: 0 };
     const local = p - starts[lo], found = [];
     let before, after, edge;
@@ -1064,6 +1067,18 @@ function installMarkupEditor(textarea, host) {
   el.addEventListener('keydown', e => {
     if (e.isComposing || destroyed || e.defaultPrevented || e.exactStopped || e.$stopped) return;
     const mod = APPLE ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey, key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    // Firefox can stop after a pill with no editable text before it on the line.
+    if (!composing && !e.altKey && !e.ctrlKey && !e.metaKey && (key === 'ArrowLeft' || key === 'ArrowRight') && atomed?.[0]) {
+      const s = document.getSelection();
+      if (!domPoints(s, true) || (!e.shiftKey && !s.isCollapsed)) return;
+      const at = toSource(s.focusNode, s.focusOffset), i = lineAt(at), line = lines[i], box = line?.firstChild;
+      if (!isIsland(box) || at !== starts[i] + box.nextSibling?.textContent.length) return;
+      if ((key === 'ArrowRight') !== (getComputedStyle(line).direction === 'rtl')) return;
+      e.preventDefault();
+      const to = starts[i], anchor = e.shiftKey ? toSource(s.anchorNode, s.anchorOffset) : to;
+      el.setSelectionRange(Math.min(anchor, to), Math.max(anchor, to), to < anchor ? 'backward' : 'forward');
+      return;
+    }
     let command = null;
     if (mod && !e.altKey) {
       if (key === 'a' && !e.shiftKey) {
@@ -1204,9 +1219,7 @@ function installMarkupEditor(textarea, host) {
   /** Each island with its atom's source range. */
   const islands = () => [...el.querySelectorAll('.md-line > .exact-atom')].map(box => { const s = starts[index.get(box.parentNode)] + Number(box.dataset.atomAt); return { box, s, e: s + (box.nextSibling?.textContent.length ?? 0) }; });
   function caret(p) {
-    let lo = 0, hi = starts.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= p) lo = mid; else hi = mid - 1; }
-    const line = lines[lo];
+    const line = lines[lineAt(p)];
     // A line not drawn (a collapsed fence's) has no caret.
     if (!line || !line.getClientRects().length) return null;
     // At an atom's edge, its island's (LLP 1045.000 D7).

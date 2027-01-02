@@ -229,6 +229,16 @@ for (const engine of engines) {
       // rangeFrame over the atom is its pill.
       const [frame, pill] = await field.evaluate(el => [el.exactMarkup.rangeFrame(3, 15), el.querySelector('.exact-atom').getBoundingClientRect()].map(r => [r.x, r.y, r.width, r.height].map(Math.round)));
       expect(frame).toEqual(pill);
+      // After the leading text goes, Left must still cross the pill.
+      await field.evaluate(el => { el.focus(); el.setSelectionRange(0, 3); });
+      await field.press('Backspace');
+      await field.press('ArrowRight');
+      await field.press('Shift+ArrowLeft');
+      expect(await state(field)).toEqual([source.slice(3), 0, 12]);
+      await field.evaluate(el => el.setSelectionRange(12, 12));
+      await field.press('ArrowLeft');
+      await page.keyboard.insertText('m');
+      expect(await state(field)).toEqual(['m' + source.slice(3), 1, 1]);
     });
   }, 60000);
 
