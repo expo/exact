@@ -126,7 +126,9 @@ extension SessionView {
   override func accessibilityHitTest(_ point: CGPoint, event: UIEvent?) -> Any? {
     let found = super.accessibilityHitTest(point, event: event)
     guard found != nil, let touched = hitTest(point, with: event),
-      let bar = tabBarAccessibleViews().first(where: { touched.isDescendant(of: $0) })
+      let bar =
+        ([TabBarHost.attached(to: self)?.accessoryWrapper].compactMap { $0 }
+        + tabBarAccessibleViews()).first(where: { touched.isDescendant(of: $0) })
     else { return found }
     return bar.accessibilityHitTest(convert(point, to: bar), event: event) ?? found
   }

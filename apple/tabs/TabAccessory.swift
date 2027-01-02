@@ -95,6 +95,14 @@ extension TabBarHost {
     }
   }
 
+  /// The session lists the accessory's content where the app wrote it. VoiceOver goes round for
+  /// ever in a list that has it twice, and UIKit keeps it in one container with the tabs.
+  func withoutAccessory(_ view: UIView) -> [UIView] {
+    guard let row = accessoryWrapper, row.isDescendant(of: view) else { return [view] }
+    return view === row
+      ? [] : view.subviews.filter { !$0.isHidden }.flatMap(withoutAccessory)
+  }
+
   func releaseAccessory() {
     if #available(iOS 26.0, *) {
       tabController?.bottomAccessory = nil
