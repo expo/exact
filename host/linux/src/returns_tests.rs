@@ -75,7 +75,7 @@ fn a_record_is_written_when_the_page_changes() {
     let mut record = returns.record(0, true, false);
     record.follow(1, || Some("one".into()));
     assert_eq!(files(root.path()), ["0"]);
-    returns.forget(0);
+    fs::remove_file(root.path().join("app/windows/0")).unwrap();
     record.follow(1, || panic!("the page did not change"));
     record.follow(2, || Some("one".into()));
     assert!(files(root.path()).is_empty(), "the same record was written");
@@ -84,6 +84,69 @@ fn a_record_is_written_when_the_page_changes() {
         returns.record(0, true, false).take().as_deref(),
         Some(&b"two"[..])
     );
+}
+
+/// A window that waits for a write can save its last page after it has closed.
+#[test]
+fn a_window_that_closes_first_saves_nothing_more() {
+    let root = tempfile::tempdir().unwrap();
+    let returns = open(root.path()).unwrap();
+    let mut record = returns.record(1, true, false);
+    record.save(1, Some("one".into()));
+    returns.forget(1);
+    record.save(2, Some("two".into()));
+    record.follow(3, || Some("three".into()));
+    assert!(files(root.path()).is_empty());
+    // The next window takes the place.
+    returns.record(1, false, false).save(1, Some("new".into()));
+    assert_eq!(files(root.path()), ["1"]);
+}
+
+/// The next login can be there before a frame has shown that nobody is signed in, and the page of
+/// its engine can have the revision that the last one had.
+#[cfg(unix)]
+#[test]
+fn a_window_closes_while_it_still_writes_its_record() {
+    let root = tempfile::tempdir().unwrap();
+    let returns = open(root.path()).unwrap();
+    let mut record = returns.record(0, false, false);
+    record.save(1, Some("first".into()));
+    // Nobody reads the pipe yet, so the write waits.
+    let slow = root.path().join("app/windows/0.new");
+    let made = std::process::Command::new("mkfifo").arg(&slow).status();
+    assert!(made.unwrap().success());
+    let saving = std::thread::spawn(move || record.save(2, Some("second".into())));
+    let (send, closed) = std::sync::mpsc::channel();
+    let closing = std::thread::spawn(move || {
+        returns.forget(0);
+        let _ = send.send(());
+    });
+    let limit = std::time::Duration::from_secs(5);
+    let closed = closed.recv_timeout(limit);
+    let pipe = File::options().read(true).write(true).open(&slow);
+    closing.join().unwrap();
+    saving.join().unwrap();
+    assert!(
+        pipe.is_ok() && closed.is_ok(),
+        "the close waited for the write"
+    );
+    assert!(files(root.path()).is_empty());
+}
+
+#[test]
+fn the_end_of_a_login_forgets_every_window() {
+    let root = tempfile::tempdir().unwrap();
+    let returns = open(root.path()).unwrap();
+    let mut shown = returns.record(0, true, false);
+    shown.save(1, Some("north".into()));
+    // This one has closed last.
+    returns.record(1, true, false).save(1, Some("north".into()));
+    let mut waits = returns.record(1, true, false);
+    returns.end_login();
+    assert!(files(root.path()).is_empty());
+    assert_eq!(waits.take(), None, "it had not shown its page yet");
+    shown.follow(1, || Some("south".into()));
+    assert_eq!(files(root.path()), ["0"]);
 }
 
 /// After a sign-out the engine exports nothing, and the older record is not left to come back.

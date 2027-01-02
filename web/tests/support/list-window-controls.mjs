@@ -6,7 +6,7 @@ import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 import { once, rejectionMessage } from './differential.mjs';
 import { registerWindowEdits } from './list-window-edits.mjs';
 
-const findItem = "const next=rows[keys.get(slot.dataset.k.slice(2))];";
+const findItem = "const next=rows[keys.get(windowSlotKey(slot))];";
 const patchItem = 'patch(slot,[row]);';
 
 function source(size, port, rowHeight, checked, count) {

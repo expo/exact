@@ -1,0 +1,12 @@
+store Appearance:
+  state scheme = "system" persist key="scheme"
+  action choose(value: string):
+    scheme = value
+
+component App:
+  store appearance = Appearance()
+  view:
+    column:
+      text appearance.scheme testId="shown"
+      button "Dark" press=appearance.choose("dark") testId="dark"
+      button "Light" press=appearance.choose("light") testId="light"

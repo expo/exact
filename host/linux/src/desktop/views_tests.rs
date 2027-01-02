@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn seeded_old_widget_cannot_answer_after_remount() {
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = crate::desktop::mpsc::channel();
     let target = Target {
         node: 5,
         visit: 1,

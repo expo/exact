@@ -133,9 +133,9 @@ impl BoxMetrics {
             if !s.min_size[a].is_auto() && !s.min_size[a].is_zero_px() {
                 let value = s.min_size[a];
                 let basis = basis[a].or_else(|| (!value.is_stretch()).then_some(ZERO));
-                let least = match value.is_intrinsic_keyword() {
-                    true => edges[a],
-                    false => authored_edges[a],
+                let least = match include_gutter {
+                    true => s.least_border_size(a, edges[a]),
+                    false => edges[a],
                 };
                 min[a] = resolve(value, basis)?.unwrap_or(least);
             }
@@ -183,14 +183,17 @@ impl BoxMetrics {
         })
     }
     /// A box smaller than its edges with the scrollbar has no room for content, and edges of its
-    /// own size. A size that the ratio can still give comes first.
+    /// own size. A size that the ratio can still give comes first, also for an intrinsic minimum.
     #[cold]
-    fn fit_edges(&mut self, inner: &mut [Option<U>; 2]) {
+    fn fit_edges(&mut self, style: &BoxStyle, inner: &mut [Option<U>; 2]) {
         for a in 0..2 {
             let least = (self.min[a] - self.edges[a]).min(ZERO);
             inner[a] = inner[a].map(|v| v.max(least));
             let most = inner[a].unwrap_or_else(|| self.clamp(a, U::MAX) - self.edges[a]);
-            if most < ZERO && (inner[a].is_some() || self.ratio.is_none()) {
+            let waits = self.ratio.is_some()
+                && (inner[a].is_none()
+                    || inner[0].is_none() && style.min_size[a].is_intrinsic_keyword());
+            if most < ZERO && !waits {
                 self.edges[a] = self.edges[a] + most;
                 inner[a] = inner[a].map(|v| v - most);
             }
@@ -360,7 +363,7 @@ impl Container {
             definite[1] |= definite[0];
         }
         if s.has_gutter() {
-            metrics.fit_edges(&mut inner);
+            metrics.fit_edges(s, &mut inner);
         }
         let main = usize::from(s.flex_direction.is_column());
         // Browsers take no percentage as a bound here.
@@ -492,7 +495,7 @@ impl Container {
             self.definite[1] = true;
         }
         if style.has_gutter() {
-            self.metrics.fit_edges(&mut self.inner);
+            self.metrics.fit_edges(style, &mut self.inner);
         }
         if block.is_some() {
             self.block_basis = self.inner[1];

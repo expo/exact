@@ -1095,3 +1095,25 @@ component App:
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "drives the mounted search editor in a simulator"]
+fn list_header_editor_lifetime() -> Result<()> {
+    let mut device = Simulator::named(&format!("list-search-{}", std::process::id()))?;
+    let result = list_search_walk(&mut device);
+    result.and(device.delete())
+}
+
+pub(super) fn list_search_walk(device: &mut Simulator) -> Result<()> {
+    let path = root().join("apple/tool/tests/fields/list_search.contract");
+    let product = field_product("list-search-walk", &path, false)?;
+    let steps = [
+        json!({"list-search": "edit"}),
+        json!({"list-search": "remount"}),
+        json!({"list-search": "cancel"}),
+    ];
+    let record = walk_capturing(device, &product, "/", &steps, "", |_| false)?;
+    let end = &record["walk"][3];
+    assert!(shown_label(end, "Browse items"), "{end}");
+    Ok(())
+}

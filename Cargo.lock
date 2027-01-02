@@ -3949,6 +3949,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-origin-cost"
+version = "0.1.0"
+dependencies = [
+ "exact-collection-api",
+ "exact-collection-door",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-engine-api",
+ "exact-engine-origin",
+ "exact-origin-state",
+ "exact-plan",
+]
+
+[[package]]
 name = "exact-origin-home"
 version = "0.1.0"
 dependencies = [

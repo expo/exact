@@ -4,12 +4,14 @@ pub(super) fn publish_web(
     options: &exact_static_web::Build,
     toolchain: &str,
     public: Option<&[String]>,
+    jobs: Option<std::num::NonZeroUsize>,
 ) -> exact_op::Envelope {
     let recording = exact_static_web::build_record::Recording {
         toolchain,
         previous: None,
         app_source_maps: false,
         surfaces: Some(crate::web_surfaces::compile),
+        jobs,
     };
     // Compressing every file is slow, so only the largest page is measured.
     let mut envelope = if let Some(names) = public {
@@ -52,8 +54,9 @@ pub(super) fn build_web(request: &Request, profile: DistributionProfile, release
         development: !release,
         fragment: None,
     };
+    let jobs = crate::ops::check::jobs(request);
     if request.flag("plan") {
-        let findings = exact_static_web::check_options(&options);
+        let findings = exact_static_web::check_options(&options, jobs);
         if Verdict::of(&findings, request.flag("strict")) != Verdict::Pass {
             return Outcome::refused(findings);
         }
@@ -72,7 +75,7 @@ pub(super) fn build_web(request: &Request, profile: DistributionProfile, release
     let public = request
         .flag("request-server")
         .then(|| request.strings("public-source"));
-    let envelope = publish_web(&options, &revision, public);
+    let envelope = publish_web(&options, &revision, public, jobs);
     if envelope.verdict != Verdict::Pass {
         return Outcome::refused(envelope.findings);
     }

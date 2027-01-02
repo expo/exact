@@ -14,6 +14,7 @@ use thread::Message;
 use super::{
     api::surfaces,
     backend::{Backend, Surface},
+    mpsc::{channel, Receiver, Sender},
     worker::Frame,
     Action, Control,
 };
@@ -30,10 +31,7 @@ use std::{
     cell::{Cell, LazyCell, OnceCell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{
-        mpsc::{channel, Receiver, Sender},
-        Arc,
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 use thread::{Inbox, Input, Output, Said};

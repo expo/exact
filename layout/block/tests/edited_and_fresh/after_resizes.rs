@@ -942,15 +942,15 @@ fn columns_of_indefinite_height_are_laid_out_once_around_pictures() {
     assert_eq!(around(&pictures), around(&plain));
 }
 
-/// So is a block around an image that reads a height, as if the image read none.
+/// So is a block around an image that reads a height.
 #[test]
 fn blocks_in_a_column_of_indefinite_height_are_laid_out_once_around_images() {
-    let resize = |height, items: usize| {
+    let resize = |items: usize| {
         let image = BoxStyle {
             leaf_sizing: LeafSizing::Replaced {
                 ratio_from_host: true,
             },
-            ..sized(LengthValue::Auto, height)
+            ..sized(LengthValue::Auto, LengthValue::Percent(1.))
         };
         let item = || block(vec![Node(image.clone(), images::loaded(4, 2), vec![])]);
         let list = node(column(), (0..items).map(|_| item()).collect());
@@ -958,8 +958,8 @@ fn blocks_in_a_column_of_indefinite_height_are_laid_out_once_around_images() {
         let [work, _] = assert_fresh(node(wide_column(300.), vec![list]), &widths);
         work[2]
     };
-    let around = |height| resize(height, 8) - resize(height, 4);
-    assert_eq!(around(LengthValue::Percent(1.)), around(LengthValue::Auto));
+    // Ten for each block.
+    assert_eq!(resize(8) - resize(4), 40);
 }
 
 /// The item is higher than its ratio makes it, and the row stretches it. Its percentage takes the

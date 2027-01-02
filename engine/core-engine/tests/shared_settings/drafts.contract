@@ -1,0 +1,43 @@
+routes nav:
+  home "/"
+  login "/login"
+source search(token: string, term: string) -> string:
+  url "https://draft.example/search/{term}"
+  header "Authorization" "Bearer {token}"
+source save(token: string, text: string) -> string:
+  url "https://draft.example/save"
+  header "Authorization" "Bearer {token}"
+  method "POST"
+  body json
+component App:
+  state token = "old" persist
+  state draft = ""
+  state query = ""
+  resource results = search(token, query) when query != ""
+  resource inbox = search(token, "inbox")
+  mutation automatic as shape string
+  mutation manual as shape string queue
+  action edit(value: string):
+    draft = value
+  task debounce when draft != "" key=draft:
+    after(100, submit)
+  action submit:
+    query = draft
+  task saver when draft != "":
+    every(200, flush)
+  action flush:
+    send automatic = save(token, draft)
+  action enqueue:
+    send manual = save(token, draft)
+  action switch:
+    token = "new"
+    nav = reset(nav, "/")
+  view:
+    column:
+      input value=draft input=edit aria-label="Draft" testId="draft"
+      button "Enqueue" press=enqueue testId="enqueue"
+      button "Switch" press=switch testId="switch"
+      text token testId="token"
+      text (pending(manual) ? "busy" : "idle") testId="status"
+      text results
+      text inbox
