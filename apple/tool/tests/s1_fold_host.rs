@@ -243,6 +243,7 @@ fn fold_host_probe(harness: &str, expected: Option<&str>) {
         concat!(
             include_str!("../../panes/TabSidebar.swift"),
             include_str!("../../tabs/SidebarDelegate.swift"),
+            include_str!("../../tabs/SidebarPlacement.swift"),
             include_str!("../../swift/ControllerBar.swift")
         )
     } else {

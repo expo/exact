@@ -169,6 +169,28 @@ fn tab_sidebar_placement_requires_a_reader_and_the_ios_27_sdk() {
 }
 
 #[test]
+fn adaptive_tabs_observe_availability_when_only_the_bar_width_is_read() {
+    for sdk in ["26.4", "27.0"] {
+        for adaptive in [false, true] {
+            let mut sources = Vec::new();
+            sources.swift(true, "panes/AdjacentBar");
+            sources.swift(adaptive, "tabs/SidebarTabs");
+            with_sdk(&version(sdk), |path| {
+                sdk_readers(&mut Default::default(), &mut sources, path)
+            })
+            .unwrap();
+            for file in ["panes/TabSidebar.swift", "tabs/SidebarDelegate.swift"] {
+                assert_eq!(
+                    linked(&sources, file),
+                    adaptive && sdk == "27.0",
+                    "{file} {sdk}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn seeded_one_changed_sdk_fact_flips_only_its_reader() {
     let (links, sources) = readers("27.1", DISCLOSURE, true);
 

@@ -12,6 +12,12 @@ extension ExactSceneNode {
   var height: Float { 44 }
 }
 
+@MainActor final class UIMenuSystem {
+  static let main = UIMenuSystem()
+  var validations = 0
+  func setNeedsRevalidate() { validations += 1 }
+}
+
 @MainActor final class ContentPane: UIViewController {
   weak var host: SessionView?
   let root: UInt32
@@ -422,6 +428,22 @@ struct SidebarProbe {
     owner.traitOverrides.horizontalSizeClass = .regular
     window.layoutIfNeeded()
     check(sidebarParent(session, 15)?.isHidden == false, "toolbar stayed hidden after widening")
+    // Change availability without toggling isHidden on a retained pane.
+    func changeDisplay(_ idiom: UIUserInterfaceIdiom) {
+      bar.traitOverrides.userInterfaceIdiom = idiom
+      window.layoutIfNeeded()
+      let menu = UIMenuSystem.main
+      let before = menu.validations
+      refreshSidebarContent(session, bar)
+      check(menu.validations == before + 1, "display change left commands stale")
+      let after = menu.validations
+      refreshSidebarContent(session, bar)
+      check(menu.validations == after, "unchanged display revalidated commands")
+    }
+    changeDisplay(.phone)
+    check(hiddenSidebarRoots(session) == [15], "unavailable toolbar accepts commands")
+    changeDisplay(.pad)
+    check(sidebarParent(session, 15)?.isHidden == false, "toolbar did not return")
     supplement(false)
     check(
       sidebarParent(session, 15) == nil && bar.sidebar.bottomBarView == nil, "removed toolbar stays"

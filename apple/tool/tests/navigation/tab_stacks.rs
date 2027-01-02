@@ -837,6 +837,9 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
             defines.push("COMPACT");
             defines.push("TEST_IDENTIFIERS");
         }
+        if word == "ACCESSORY" {
+            defines.push("TAB_ACCESSORY");
+        }
         if word == "SIDEBAR" {
             defines.push("TEST_IDENTIFIERS");
         }
@@ -892,6 +895,34 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
 }
 
 #[test]
+fn tab_accessory_reports_only_the_current_capsule() {
+    check_seeded(
+        include_str!("TabAccessoryProbe.swift"),
+        "ACCESSORY",
+        &[
+            (
+                "width",
+                "sample.width = Float(bounds.width)",
+                "sample.width = 0",
+                "wrong capsule report",
+            ),
+            (
+                "generation",
+                "host.snapshot?.node(owner.node)?.generation == owner.generation,",
+                "",
+                "reported retired generation",
+            ),
+            (
+                "release",
+                "(accessoryWrapper as? TabAccessoryLayout)?.withdraw()",
+                "",
+                "missing withdrawal",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
     let seeds = [
         (
@@ -905,6 +936,12 @@ fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
             "view.window != nil, !view.isHidden",
             "view.window != nil",
             "hidden controller accepts sidebar input",
+        ),
+        (
+            "sidebar-commands",
+            "visibility(mountsChanged: mountsChanged)",
+            "visibility()",
+            "display change left commands stale",
         ),
         (
             "sidebar-visibility",

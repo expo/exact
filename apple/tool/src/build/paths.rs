@@ -74,10 +74,15 @@ pub(super) fn sdk_readers(
 ) -> Result<()> {
     sources.sdk_swift(hooks.tab_placement, "tabs/SeparateTab", sdk)?;
     sources.sdk_swift(hooks.live_routes(), "swift/SheetPlacement", sdk)?;
-    let sidebar = sources
-        .iter()
-        .any(|p| p.ends_with("tabs/SidebarTabs.swift") || p.ends_with("panes/TabSidebar.swift"));
-    sources.sdk_swift(sidebar, "tabs/SidebarPlacement", sdk)?;
+    let linked = |name: &str| sources.iter().any(|path| path.ends_with(name));
+    let adaptive = linked("tabs/SidebarTabs.swift");
+    let samples = linked("panes/TabSidebar.swift");
+    // A display change can withdraw the sidebar without changing the page's insets.
+    if adaptive && !samples && linked("panes/AdjacentBar.swift") {
+        sources.sdk_swift(true, "panes/TabSidebar", sdk)?;
+    }
+    sources.sidebar_delegate(sources.iter().any(|p| p.ends_with("panes/TabSidebar.swift")));
+    sources.sdk_swift(adaptive || samples, "tabs/SidebarPlacement", sdk)?;
     if !sdk.is_empty()
         && sources
             .iter()

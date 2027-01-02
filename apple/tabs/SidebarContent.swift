@@ -91,9 +91,9 @@ private final class SidebarContent {
     return true
   }
 
-  func visibility() {
+  func visibility(mountsChanged: Bool = false) {
     let hidden = !shown
-    var changed = false
+    var changed = mountsChanged
     for pane in panes.values where pane.view.isHidden != hidden {
       changed = true
       if hidden { pane.view.endEditing(true) }
@@ -135,6 +135,7 @@ private final class SidebarContent {
 
 @available(iOS 18.0, *)
 @MainActor func observeSidebarContent(_ host: SessionView, _ tabs: UITabBarController) {
+  if #unavailable(iOS 27), tabs.traitCollection.userInterfaceIdiom != .pad { return }
   tabs.sidebar.delegate = host
   tabs.registerForTraitChanges([UITraitHorizontalSizeClass.self]) {
     [weak host] (controller: UITabBarController, _: UITraitCollection) in
@@ -237,9 +238,8 @@ private final class SidebarContent {
     oldTabs.sidebar.bottomBarView = nil
     if oldTabs !== tabs { oldTabs.sidebar.delegate = nil }
   }
-  if let scene = host.snapshot, host.session != nil,
-    !moved.isEmpty || !previous.isEmpty || !added.isEmpty
-  {
+  let mountsChanged = !moved.isEmpty || !previous.isEmpty || !added.isEmpty
+  if mountsChanged, let scene = host.snapshot, host.session != nil {
     var views: [ObjectIdentifier: UIView] = [:]
     var layers: [ObjectIdentifier: CALayer] = [:]
     func mount(_ id: UInt32, subtree: Bool = false) {
@@ -259,7 +259,7 @@ private final class SidebarContent {
     tabs.sidebar.delegate = host
     content.configure(tabs, scene)
   }
-  content.visibility()
+  content.visibility(mountsChanged: mountsChanged)
 }
 
 @MainActor func syncSidebarVisibility(_ host: SessionView) {

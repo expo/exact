@@ -67,7 +67,15 @@ extension TabBarHost {
       }
       return
     }
-    if accessoryNode == accessoryId && accessoryView === view, let wrap = accessoryWrapper {
+    #if TAB_ACCESSORY
+      // Row recycling can give the same view and node number to a new owner.
+      let generation = session.snapshot?.node(accessoryId)?.generation
+      let sameOwner = (accessoryWrapper as? TabAccessoryLayout)?.owner?.generation == generation
+    #else
+      let sameOwner = true
+    #endif
+    if sameOwner, accessoryNode == accessoryId, accessoryView === view, let wrap = accessoryWrapper
+    {
       if view.superview !== wrap {
         guard !wrap.isDescendant(of: view) else { return }
         wrap.addSubview(view)
@@ -88,9 +96,9 @@ extension TabBarHost {
     let size = hatchesSelected(session) ? view.bounds.size : view.frame.size
     let wrap = accessoryContainer(session, CGRect(origin: .zero, size: size))
     #if TAB_ACCESSORY
-      if let node = session.snapshot?.node(accessoryId) {
+      if let generation {
         wrap.bar = self
-        wrap.owner = ExactContentOwnerId(node: accessoryId, generation: node.generation)
+        wrap.owner = ExactContentOwnerId(node: accessoryId, generation: generation)
       }
     #endif
     wrap.backgroundColor = .clear

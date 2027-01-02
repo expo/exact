@@ -14,8 +14,7 @@ fn package_for(piece: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Core products support the session, transport, shown, and inputs archives of the
-/// base, typography, native, admission, and vector catalogues, in both release and development builds.
+/// Development and release builds admit the same archive families.
 pub(super) fn admit(
     _development: bool,
     catalogue: &str,

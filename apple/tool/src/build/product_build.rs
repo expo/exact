@@ -547,7 +547,6 @@ pub(super) fn link(
             sources.push(root().join("apple/swift/ContentOwners.swift"));
             sources.swift(owner.bar_width, "panes/AdjacentBar");
             sources.sdk_swift(owner.sidebar, "panes/TabSidebar", &sdk)?;
-            sources.sidebar_delegate(owner.sidebar);
         }
         // The dynamic archive always takes the full status record across the C boundary.
         own.config.update_refusals =
