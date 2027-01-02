@@ -160,6 +160,7 @@ fn an_id_that_expansion_can_fold_counts_as_fixed() {
     let row = "      for i in [\"1\", \"2\"] key=i:\n        Made(kind=\"a\")\n";
     for (id, derive, shares) in [
         ("(kind + kind)", "", true),
+        ("`${prefix}${n}${active}${kind}`", "", true),
         ("made", "  derive made = kind\n", true),
         (
             "made",
@@ -170,16 +171,17 @@ fn an_id_that_expansion_can_fold_counts_as_fixed() {
         // These can equal any fixed id, so no call shares.
         ("(kind == \"a\" ? \"a\" : \"b\")", "", false),
         ("key", "", false),
+        ("constant", "", false),
     ] {
         let made = format!(
-            "component Made(kind: string):\n{derive}  view:\n    MyBtn(label=kind, id={id}):\n      text kind\n"
+            "component Made(kind: string, prefix: string = `btn-`, n: number = 1, active: bool = true, constant: string = key):\n{derive}  view:\n    MyBtn(label=kind, id={id}):\n      text kind\n"
         );
         for others in OTHERS {
             let count = |calls: &str| {
                 let source = page("a", calls, others) + &made + "data key: string = \"a\"\n";
                 shared_in(&source, web())
             };
-            assert_eq!(count(&calls.concat()) > 0, shares, "{id}");
+            assert_eq!(count(&calls.concat()) > 0, shares, "{id}, others {others}");
             assert_eq!(count(row), 0, "{id} {derive}");
         }
     }

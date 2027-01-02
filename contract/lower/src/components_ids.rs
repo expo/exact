@@ -1,7 +1,7 @@
 //! The ids that components write and name.
 
 use super::*;
-use contract_syntax::{inline::routes::collect_expr_idents, BinOp, TemplatePart, TypeExpr};
+use contract_syntax::{data_name, inline, BinOp, TemplatePart, TypeExpr};
 
 /// The values by which `c` names an `id` that it does not write itself in the same arm or in one
 /// around it, each with the names bound there.
@@ -108,7 +108,7 @@ impl<'a> RepeatedIds<'a> {
                 && matches!(args.first(), Some(Expr::Str(..)))
         };
         let mut actions = file.components.iter().flat_map(|c| &c.actions);
-        if !actions.any(|a| contract_syntax::inline::any_command(&a.body, &targets)) {
+        if !actions.any(|a| inline::any_command(&a.body, &targets)) {
             return None;
         }
         let mut ids = Self {
@@ -165,7 +165,8 @@ impl<'a> RepeatedIds<'a> {
                 match n {
                     Node::Element { attrs, .. } => {
                         let id = attrs.iter().find(|a| a.name == "id");
-                        if let Some(id) = id.and_then(|a| pieces(file, &a.value, c, &bound)) {
+                        if let Some(id) = id.and_then(|a| pieces(file, &a.value, Some((c, &bound))))
+                        {
                             add(id, times);
                         }
                     }
@@ -259,26 +260,22 @@ fn fixed(id: &[Piece]) -> Option<&str> {
     }
 }
 
-/// The `id` of an element of `c` as text and props of `c`, or `None` when it is absent or only a
-/// state or a row decides it. The publisher names no copy after such an id, so those can share.
-fn pieces(file: &File, value: &Expr, c: &Component, bound: &[&str]) -> Option<Vec<Piece>> {
+/// A default reads file data alone. An argument reads the caller and its local bindings.
+type Scope<'a> = Option<(&'a Component, &'a [&'a str])>;
+
+/// Return `None` for an absent id or one decided only by a state or a row.
+fn pieces(file: &File, value: &Expr, scope: Scope<'_>) -> Option<Vec<Piece>> {
     // Derives can read one another twice each. Past this many values the id counts as open.
-    trace(file, value, c, bound, &mut 256)
+    trace(file, value, scope, &mut 256)
 }
 
-fn trace(
-    file: &File,
-    value: &Expr,
-    c: &Component,
-    bound: &[&str],
-    left: &mut usize,
-) -> Option<Vec<Piece>> {
+fn trace(file: &File, value: &Expr, scope: Scope<'_>, left: &mut usize) -> Option<Vec<Piece>> {
     let open = || vec![Piece::Open];
     if *left == 0 {
         return Some(open());
     }
     *left -= 1;
-    let prop = |name: &str| contract_syntax::inline::visible_prop(c, name, bound);
+    let prop = |name: &str| scope.and_then(|(c, bound)| inline::visible_prop(c, name, bound));
     let text = |e: &Expr| match untyped(e) {
         Expr::Ident(name, _) => matches!(prop(name).and_then(|p| p.ty.as_ref()),
             Some(TypeExpr::Named(ty, _)) if ty == "string"),
@@ -286,37 +283,41 @@ fn trace(
     };
     match untyped(value) {
         Expr::None(_) => None,
-        Expr::Some(value, _) => trace(file, value, c, bound, left),
+        Expr::Some(value, _) => trace(file, value, scope, left),
         Expr::Template(parts, _) => join(parts.iter().map(|part| match part {
             TemplatePart::Text(text) => Some(vec![Piece::Text(text.clone())]),
-            TemplatePart::Expr(value) => trace(file, value, c, bound, left),
+            TemplatePart::Expr(value) => trace(file, value, scope, left),
         })),
         // Both sides of such a sum are strings.
         Expr::Binary(BinOp::Add, a, b, _) if text(a) || text(b) => {
-            join([a, b].into_iter().map(|e| trace(file, e, c, bound, left)))
+            join([a, b].into_iter().map(|e| trace(file, e, scope, left)))
         }
         Expr::Str(text, _) if text.is_empty() => Some(Vec::new()),
         Expr::Str(text, _) => Some(vec![Piece::Text(text.clone())]),
+        Expr::Bool(b, _) => Some(vec![Piece::Text(b.to_string())]),
         Expr::Number(n, _) => Some(vec![Piece::Text(exact_plan::bytecode::js_number(*n))]),
         Expr::Ident(name, _) if prop(name).is_some() => Some(vec![Piece::Prop(name.clone())]),
         Expr::Ident(name, _) => {
+            let Some((c, bound)) = scope else {
+                return Some(open());
+            };
             if bound.contains(&&**name) || c.states.iter().any(|s| s.name == *name) {
                 return None;
             }
             if let Some(derive) = c.derives.iter().find(|d| d.name == *name) {
-                return trace(file, &derive.expr, c, &[], left);
+                return trace(file, &derive.expr, Some((c, &[])), left);
             }
             let injected = c.injects.iter().any(|i| i.name == *name);
-            let data = file.data_decls().iter().any(|d| d.name == *name);
+            let data = file.data_decls().iter().any(|d| d.name == data_name(name));
             (injected || data).then(open)
         }
         // Expansion can fold any other value that reads something fixed, or nothing.
         value => {
             let mut names = BTreeSet::new();
-            collect_expr_idents(value, &mut BTreeSet::new(), &mut names);
+            inline::routes::collect_expr_idents(value, &mut BTreeSet::new(), &mut names);
             let may_fold = |name: String| {
                 let name = Expr::Ident(name, value.span());
-                trace(file, &name, c, bound, left).is_some()
+                trace(file, &name, scope, left).is_some()
             };
             (names.is_empty() || names.into_iter().any(may_fold)).then(open)
         }
@@ -332,19 +333,12 @@ fn pass(
     caller: &Component,
     bound: &[&str],
 ) -> Option<Vec<Piece>> {
-    join(id.iter().map(|part| {
-        match part {
-            Piece::Text(_) | Piece::Open => Some(vec![part.clone()]),
-            Piece::Prop(prop) => match args.iter().find(|a| a.name == *prop) {
-                Some(arg) => pieces(file, &arg.value, caller, bound),
-                // A default is written outside the caller and reads none of its names.
-                None => match untyped(file.prop_default(name, prop)?) {
-                    Expr::None(_) => None,
-                    Expr::Str(text, _) => Some(vec![Piece::Text(text.clone())]),
-                    _ => Some(vec![Piece::Open]),
-                },
-            },
-        }
+    join(id.iter().map(|part| match part {
+        Piece::Text(_) | Piece::Open => Some(vec![part.clone()]),
+        Piece::Prop(prop) => match args.iter().find(|a| a.name == *prop) {
+            Some(a) => pieces(file, &a.value, Some((caller, bound))),
+            None => pieces(file, file.prop_default(name, prop)?, None),
+        },
     }))
 }
 
