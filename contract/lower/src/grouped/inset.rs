@@ -127,7 +127,7 @@ pub(crate) fn sheet(
     attrs: &[Attr],
     host: Option<&str>,
 ) -> Result<Option<Sheet>, LowerError> {
-    let sidebars = matches!(host, None | Some("ios" | "macos"));
+    let sidebars = matches!(host, None | Some("ios" | "macos" | "web"));
     let look = super::looks_for(tag, attrs, sidebars)?;
     let source = host == Some("macos") && look.is_some_and(|look| look.sidebar);
     let style = look.map(|look| look.style);

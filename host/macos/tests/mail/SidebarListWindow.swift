@@ -88,6 +88,9 @@ extension ExactMacAppDelegate {
     until("the split") { list.frame.width == 260 }
 
     func checkEditor() {
+      let compose = view("compose") as! SceneControlView
+      check(!host.sidebarLists.holds(compose.nodeId), "a sheet link takes arrow keys")
+      check(!compose.isAccessibilitySelected(), "the sheet link is selected")
       check(window.makeFirstResponder(list.flippedDoc), "focus the sidebar")
       press("compose")
       until("editor") { view("done") != nil }
@@ -181,6 +184,22 @@ extension ExactMacAppDelegate {
     click(row(2))
     until("click") { selects(2) }
     checkLinks(2)
+    let viewport = list.contentView
+    let origin = viewport.scrollPosition
+    press("last")
+    until("programmatic selection") {
+      selects(23)
+        && row(23).convert(row(23).bounds, to: viewport).maxY
+          <= viewport.bounds.maxY - viewport.contentInsets.bottom
+    }
+    list.revealPosition(origin)
+    press("add")
+    until("the new count") { row(23).accessibilityLabel() == "Trees 43" }
+    settle()
+    check(viewport.scrollPosition == origin && selects(23), "a count revealed the selection")
+    click(row(2))
+    until("second click") { selects(2) }
+    check(viewport.scrollPosition == origin, "a visible selection moved")
     let plate = effects(host, .selection)[0]
     check(window.firstResponder === list.flippedDoc, "a click focuses the list")
     func emphasized(_ active: Bool) -> Bool {
@@ -351,14 +370,16 @@ extension ExactMacAppDelegate {
       "Trees below the fold")
 
     func gestures() -> String {
-      let id = host.testIds.first { $0.value == "gestures" }?.key
-      return id.flatMap { host.snapshot?.text($0) } ?? ""
+      guard let scene = host.snapshot,
+        let id = host.testIds.first(where: { $0.value == "gestures" })?.key
+      else { fatalError("missing gesture label") }
+      return scene.subtree([id]).map { scene.text($0) }.joined()
     }
     // Wait for the worker to finish the keyboard scroll before counting its events.
     press("scheme")
     until("keyboard scroll delivered") { darkScheme() }
     let before = gestures()
-    check(before.contains("SE"), "missing keyboard scroll")
+    check(before.contains("SE"), "missing keyboard scroll in \(before)")
     for (mode, height, icon, font): (Int, CGFloat, CGFloat, CGFloat) in [
       (1, 25, 14, 11), (3, 40, 20, 15), (2, 32, 16, 13),
     ] {
@@ -446,6 +467,38 @@ extension ExactMacAppDelegate {
     check(window.firstResponder === list.flippedDoc, "the list lost the keys after the sheet")
     if !host.isWindowKey { window.becomeKey() }
     check(effects(host, .selection).first?.isEmphasized == true, "the accent after the sheet")
+
+    // AppKit only positions an NSPopover for a visible window.
+    let original = host.dialogHostStorage
+    window.orderFront(nil)
+    let dialogs = MacDialogHost(background: false)
+    dialogs.host = host
+    host.dialogHostStorage = dialogs
+    let panels = dialogs.nativePopovers
+    func openPanel(_ name: String) {
+      let button = view(name)!
+      if let at = list.sidebarTarget(button) { list.revealPosition(at) }
+      press(name)
+      until("popover at \(name) in visible window \(window.isVisible)") {
+        panels.popovers.first?.isShown == true
+      }
+      check(panels.popovers.first?.positioningRect == button.bounds, "\(name) anchor")
+      check(selects(23), "\(name) lost the selection")
+    }
+    openPanel("help")
+    press("hide")
+    until("dismiss help") { panels.popovers.isEmpty }
+    openPanel("share")
+    let choice = dialogs.openAlerts.values.first?.buttons.first
+    check(choice?.title == "Mail", "share row choices")
+    choice?.performClick(nil)
+    until("dismiss choices") {
+      dialogs.openAlerts.isEmpty && panels.popovers.isEmpty && selects(23)
+    }
+    until("share action") { row(23).accessibilityLabel() == "Trees 44" }
+    host.dialogHostStorage = original
+    window.orderOut(nil)
+    window.becomeKey()
 
     press("switch")
     until("other scroller") { effects(host, .sidebar).isEmpty }

@@ -400,6 +400,15 @@ private extension NSView {
     }
     let custom_sheet = selected.focus_events || orders_items(selected);
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
+        if selected.sidebar_list {
+            include_str!("../swift/SidebarChoices.swift")
+        } else {
+            r#"@inline(__always) func sidebarChoices(
+  _: MacDialogHost, _: SessionView, _: Snapshot, _: UInt32?, _: MacDialogSpec,
+  _: ExactSceneTarget, _: MacDialogOpening
+) -> MacAlertPresentation? { nil }
+"#
+        },
         if selected.archive_plan.apple_backdrop {
             include_str!("../swift/DialogBackdrop.swift")
         } else {

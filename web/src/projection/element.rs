@@ -63,6 +63,9 @@ pub(super) fn open(
     {
         return Ok(None);
     }
+    if *split && node.props.str(PropId::ListStyle) == Some("sidebar") {
+        page.sidebar_link = split::sidebar::current(plan, runner, &node);
+    }
     let authored = plan.node(site);
     if top.is_some()
         && node.props.str(PropId::NavigationKey) != *top
@@ -619,6 +622,11 @@ pub(super) fn open(
                         return Err(
                             at(unsupported("A link handler needs anchor projection")).into()
                         );
+                    }
+                    if page.sidebar_link == Some(node.id)
+                        && !node.props.contains(PropId::AccessibilityCurrent)
+                    {
+                        attrs.push_str(r#" aria-current="page""#);
                     }
                     let raw = value.as_str().unwrap_or("");
                     let unreachable =

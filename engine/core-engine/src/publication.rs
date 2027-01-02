@@ -737,6 +737,16 @@ impl<const SELECT: u32> Sites<SELECT> {
         let implicit_role = match row.properties.owned(StringProperty::Href).map_err(fault)? {
             Some(href) if !href.is_empty() => {
                 crate::native::publish_drag_offer(node, &row.properties, sides, &self.plan, site)?;
+                #[cfg(any(exact_host_appkit, target_os = "ios"))]
+                if href.starts_with('/') && core.sidebar_action(&href) {
+                    let site = sides.sites.entry(node.into()).or_insert_with(|| {
+                        (
+                            exact_scene::Site::new(node, site.declaration),
+                            String::new(),
+                        )
+                    });
+                    site.0.grouped_edges |= 1 << 17;
+                }
                 self.publish_href(
                     core,
                     row.id,

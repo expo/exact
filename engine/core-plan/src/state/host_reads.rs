@@ -60,6 +60,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
     pub fn style_reader(&self) -> crate::paint::Reader<'_> {
         crate::paint::Reader {
+            #[cfg(any(not(exact_core_product), exact_sidebar_links))]
+            routes: self
+                .state
+                .as_ref()
+                .filter(|_| !self.plan.route_splits.is_empty())
+                .and_then(|state| state.routing().map(|(routes, _)| routes)),
             windows: self.window_reader(),
             geometry: self
                 .state

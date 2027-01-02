@@ -236,6 +236,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.color_well, "exact_color_input"),
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
+        (plan.uikit.sidebar_lists, "exact_sidebar_links"),
         (plan.uikit.grouped_labels, "exact_grouped_labels"),
         (plan.uikit.section_reorder, "exact_section_reorder"),
         (
@@ -543,6 +544,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_switch_control"),
         (true, "exact_checkbox_control"),
         (true, "exact_grouped_rows"),
+        (true, "exact_sidebar_links"),
         (true, "exact_grouped_labels"),
         (true, "exact_control_label"),
         (true, "exact_section_reorder"),
@@ -661,6 +663,7 @@ pub struct UIKitFeatures {
     pub(super) vector_clips: bool,
     pub(super) vector_gradients: bool,
     pub(super) grouped_rows: bool,
+    pub(super) sidebar_lists: bool,
     pub(super) grouped_labels: bool,
     pub(super) section_reorder: bool,
     pub(super) tile_reorder: bool,
@@ -1018,6 +1021,7 @@ impl CoreArchivePlan {
         self.uikit.tab_placement = hooks.tab_placement;
         self.uikit.tab_customization = hooks.tab_customization;
         self.uikit.sidebar_content = hooks.sidebar_content;
+        self.uikit.sidebar_lists = hooks.sidebar_lists();
         self.uikit.compact_tabs = hooks.compact_tabs;
         self.mac_file_drops = hooks.file_drops;
         self.link_drags = hooks.link_moves;
@@ -1224,6 +1228,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
             "exact_mac_sidebar_sections",
         ),
         (mac && plan.mac_sidebar_list, "exact_mac_sidebar_list"),
+        (mac && plan.mac_sidebar_list, "exact_sidebar_links"),
         (mac && plan.mac_sidebar_content, "exact_sidebar_content"),
         (mac && plan.mac_custom_sidebar, "exact_custom_sidebar"),
         (mac && plan.mac_table, "exact_mac_table"),

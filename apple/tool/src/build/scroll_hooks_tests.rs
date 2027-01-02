@@ -1093,10 +1093,10 @@ fn split_sidebar_links_without_an_inspector() {
         let plan = contract::compile(&source.replace("sidebar", style)).unwrap();
         let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
         let path = std::path::Path::new("app.contract");
-        for host in ["ios", "macos"] {
+        for host in ["ios", "macos", "web"] {
             contract::check_plan_target(&plan, host, None, path).unwrap();
         }
-        for host in ["android", "web", "linux", "windows"] {
+        for host in ["android", "linux", "windows"] {
             let result = contract::check_plan_target(&plan, host, None, path);
             if expected {
                 let message = &result.unwrap_err()[0].message;

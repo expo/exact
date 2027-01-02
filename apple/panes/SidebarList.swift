@@ -137,7 +137,7 @@ import UIKit
     if addedTrait { row.accessibilityTraits.insert(.selected) }
   }
 
-  func select(_ row: UIView?) {
+  func select(_ row: UIView?, in list: UIScrollView?) {
     if let highlight, let row, highlight.superview === row {
       if addedTrait { row.accessibilityTraits.insert(.selected) }
       return
@@ -156,6 +156,14 @@ import UIKit
     plate.layer.cornerCurve = .continuous
     row.insertSubview(plate, at: 0)
     highlight = plate
+    // The scroll view gets its content size at the end of the scene update.
+    DispatchQueue.main.async { [weak plate, weak list] in
+      guard let row = plate?.superview, let list, row.isDescendant(of: list) else { return }
+      let rect = row.convert(row.bounds, to: list)
+      if !list.bounds.inset(by: list.adjustedContentInset).contains(rect) {
+        list.scrollRectToVisible(rect, animated: false)
+      }
+    }
   }
 
   func display(
@@ -183,9 +191,7 @@ import UIKit
             }
             cards.insert(card)
             let id = SidebarCount.link(scene, id)
-            guard let href: ExactSceneHref = scene.row(id, .href), href.external == 0 else {
-              continue
-            }
+            guard SidebarSelection.destination(scene, id) else { continue }
             selection.consider(scene, id)
             let children = scene.children(id)
             if children.count > 1, let tail = children.last,
@@ -204,7 +210,7 @@ import UIKit
     disclosures = arrows
     let selected = selection.selected
     count.select(host, scene, selected)
-    select(selected.flatMap { host.views[$0] })
+    select(selected.flatMap { host.views[$0] }, in: host.views[scroll] as? UIScrollView)
     mount(cards.isEmpty ? nil : next)
     if !cards.isEmpty, let chrome, let next {
       fills = cards
