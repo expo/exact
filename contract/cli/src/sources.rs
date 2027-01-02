@@ -105,9 +105,10 @@ pub(crate) struct Sources {
     pub(crate) package_admission: Vec<crate::module_targets::SavedPackage>,
     pub(crate) linked_locals: std::collections::BTreeSet<String>,
     pub(crate) omitted_exports: Vec<String>,
+    pub(crate) omits_secrets: bool,
     /// The listed packages that only the files of other targets use.
     pub(crate) used_elsewhere: std::collections::BTreeSet<String>,
-    /// The target that a `use … by platform` line chose a file for.
+    /// The target that a `use … by platform` line or a desktop's selection chose the program for.
     pub(crate) platform: Option<String>,
     pub(crate) absent_package_designs: HashSet<PathBuf>,
     pub(crate) endorsed: HashMap<usize, Vec<crate::declaration::Endorsed>>,
@@ -300,15 +301,6 @@ impl Loader<'_, '_> {
         self.load_static_data()
     }
 
-    fn selected_entry(&self, file: &File) -> Option<File> {
-        // A session without a host or a target answers `exactPage().platform` as the web.
-        let hostless = self.cx.hostless.then_some("web");
-        let target = self.cx.page_target.as_deref().or(hostless)?;
-        let manifest = self.sources.manifest.as_ref();
-        let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
-        contract_syntax::select_platform(file, target, &exact_plan::page::PLATFORMS, &started)
-    }
-
     /// The program rooted at `path` (canonically `root_key`), loaded and scoped.
     fn finish(
         &mut self,
@@ -492,6 +484,11 @@ impl Loader<'_, '_> {
                     finish(&mut file, normalized).ok()?;
                     Some(Box::new(file))
                 });
+                // The plan may have lost the `exactPage()` that bound it to its target.
+                let chosen = self.cx.page_target.as_deref();
+                if selected.is_some() && data::selects_scripts(chosen) {
+                    self.sources.platform = chosen.map(str::to_owned);
+                }
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 if target == Some("android") {
                     let errors = self.sources.check_android_snapshots(&mut file);
@@ -869,6 +866,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 package_admission: Vec::new(),
                 linked_locals: Default::default(),
                 omitted_exports: Vec::new(),
+                omits_secrets: false,
                 used_elsewhere: Default::default(),
                 platform: None,
                 absent_package_designs: HashSet::new(),

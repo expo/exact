@@ -256,6 +256,11 @@ pub fn calls(file: &mut File) -> HashSet<String> {
     collect(file).called
 }
 
+/// Every name that an expression of `file` reads.
+pub(crate) fn reads(file: &mut File) -> HashSet<String> {
+    collect(file).read
+}
+
 /// Each source and the first construct that uses it in the scope walk.
 pub fn source_sites(file: &mut File) -> HashMap<String, Span> {
     collect(file).sources
@@ -287,6 +292,7 @@ struct Seen {
     bound: HashSet<String>,
     called: HashSet<String>,
     typed: HashSet<String>,
+    read: HashSet<String>,
     sources: HashMap<String, Span>,
 }
 
@@ -1328,6 +1334,9 @@ impl<'a> Rewriter<'a> {
         }
         match e {
             Expr::Ident(name, span) => {
+                if let Some(seen) = self.seen.as_deref_mut() {
+                    seen.read.insert(name.clone());
+                }
                 if !self.local(name) {
                     if self.data.is_some_and(|data| data.contains(name)) {
                         name.push('@');

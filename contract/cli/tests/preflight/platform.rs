@@ -627,6 +627,8 @@ fn a_plan_saved_for_another_platform_is_refused_on_the_web() {
     for (app, target) in [
         (&arm, "android"),
         (&arm, "ios"),
+        // No page is left in this plan.
+        (&arm, "linux"),
         (&file, "linux"),
         (&file, "ios"),
     ] {
@@ -925,4 +927,198 @@ export async function shared() { return { ok: true }; }
 "#,
     );
     contract::preflight(&app.0, Some("linux")).unwrap();
+}
+
+/// An app whose function `phone` only `gate` calls, while every platform calls `shared`.
+fn scripted(gate: &str, packages: Value, grants: Value) -> App {
+    let app = App::new();
+    let config = match packages[0] == "@exact/passkeys" {
+        true => json!({"@exact/passkeys": {"passkeys.rpId": "example.com"}}),
+        false => json!({}),
+    };
+    app.manifest(&json!({
+        "app": {"id": "example.platformpkg", "name": "PlatformPkg"},
+        "packages": packages,
+        "grants": grants,
+        "config": config
+    }));
+    app.write(
+        "app.contract",
+        &format!(
+            r#"type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  resource title = shared() as shape string
+  view:
+    main:
+      if page.platform == "{gate}":
+        Phone()
+      text title
+component Phone:
+  resource label = phone() as shape string
+  view:
+    text label
+"#
+        ),
+    );
+    app
+}
+
+const SHARED_TS: &str = "export async function shared() { return 'everywhere'; }\n";
+
+/// The codes of the refusals on both desktop platforms, which agree.
+fn desktop(app: &App) -> Vec<String> {
+    let [linux, windows] = ["linux", "windows"].map(|host| refusals(app, Some(host)));
+    let codes = |rows: Vec<(String, String)>| rows.into_iter().map(|(code, _)| code);
+    let linux: Vec<_> = codes(linux).collect();
+    assert_eq!(linux, codes(windows).collect::<Vec<_>>());
+    linux
+}
+
+#[test]
+fn a_desktop_refuses_a_typescript_call_only_where_its_contract_reaches_it() {
+    for (gate, package, call, grants, keep) in [
+        (
+            "ios",
+            "@exact/notifications",
+            "setAppBadge({ count: 1 })",
+            json!(["notifications.deliver"]),
+            "",
+        ),
+        // iOS and Android run this call only from Contract too.
+        (
+            "web",
+            "@exact/clipboard",
+            "writeText({ text: 'x' })",
+            json!(["clipboard.write"]),
+            "",
+        ),
+        (
+            "ios",
+            "exact:secrets",
+            "write('login', 'x')",
+            json!([]),
+            "export const grants = 'secret.keep login';\n",
+        ),
+    ] {
+        let packages = match package.starts_with('@') {
+            true => json!([package]),
+            false => json!([]),
+        };
+        let app = scripted(gate, packages, grants);
+        let name = call.split('(').next().unwrap();
+        let phone = format!(
+            "import {{ {name} }} from '{package}';\n{keep}async function call() {{ await {call}; return 'x'; }}\nexport async function phone() {{ return call(); }}\n"
+        );
+        app.write("app.ts", &format!("{phone}{SHARED_TS}"));
+        assert_eq!(desktop(&app), Vec::<String>::new(), "{package}");
+        // The same call, from the function of every platform.
+        app.write(
+            "app.ts",
+            &format!("{phone}{}", SHARED_TS.replace("'everywhere'", "call()")),
+        );
+        assert_eq!(desktop(&app), [UNSUPPORTED], "{package}");
+        // A second refused operation stays refused beside the gated one.
+        if package == "@exact/notifications" {
+            let shared = SHARED_TS.replace("return", "await clearAppBadge(); return");
+            let text = format!("{phone}{shared}").replace(name, &format!("{name}, clearAppBadge"));
+            let text = text.replace("await setAppBadge, clearAppBadge", "await setAppBadge");
+            app.write("app.ts", &text);
+            assert_eq!(desktop(&app), [UNSUPPORTED], "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_namespace_keeps_a_package_only_where_code_reads_it() {
+    let app = scripted("ios", json!(["@exact/passkeys"]), json!(["passkeys"]));
+    let grants = "export const grants = 'passkeys';\n";
+    let named = "import { isSupported } from '@exact/passkeys';\nexport async function phone() { return String(await isSupported()); }\n";
+    let whole = "import * as passkeys from '@exact/passkeys';\nexport async function phone() { return String(await passkeys.isSupported()); }\n";
+    for (gated, shared) in [
+        // Only types read these.
+        (
+            format!("import type * as passkeys from '@exact/passkeys';\nexport type Found = passkeys.PasskeyCapabilities;\n{named}"),
+            "",
+        ),
+        (
+            format!("import type {{ PasskeyCapabilities }} from '@exact/passkeys';\nexport type {{ PasskeyCapabilities as Found }} from '@exact/passkeys';\n{named}"),
+            "",
+        ),
+        (
+            format!("import * as passkeys from '@exact/passkeys';\nexport type Found = passkeys.PasskeyCapabilities;\n{named}"),
+            "",
+        ),
+        (whole.to_owned(), ""),
+        (whole.to_owned(), "await passkeys.isSupported(); "),
+        (whole.to_owned(), "await import('@exact/passkeys'); "),
+    ] {
+        let text = SHARED_TS.replace("return", &format!("{shared}return"));
+        app.write("app.ts", &format!("{gated}{grants}{text}"));
+        let expected = if shared.is_empty() { vec![] } else { vec![UNSUPPORTED] };
+        assert_eq!(desktop(&app), expected, "{gated}{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_desktop_plan_leaves_out_the_group_that_only_another_platform_reads() {
+    let app = App::new();
+    super::providers::install(
+        &app.0,
+        "instrument",
+        "1.0.0",
+        &json!({"kind":"interface","name":"instrument",
+        "names":[{"send":"capture","answers":null},{"source":"status","answers":"string"}],
+        "groups":{"camera":["capture"],"lens":{"ready":{"over":"status","field":"ready"}}}}),
+    );
+    app.write(
+        "package.json",
+        r#"{"dependencies": {"instrument": "1.0.0"}}"#,
+    );
+    app.write(
+        "app.contract",
+        r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  resource title = shared() as shape string
+  view:
+    main:
+      if page.platform == "ios":
+        Phone()
+      text title
+component Phone:
+  resource label = phone() as shape string
+  view:
+    text label
+"#,
+    );
+    app.manifest(&json!({"app":{"id":"example.group","name":"Group"}, "packages":["instrument"]}));
+    let names = |host: &str| {
+        let path = app.0.join("app.contract");
+        let built = contract::compile_path_ported_for_target(&path, host);
+        let contract::PortCompiled::Ordinary(plan, _) = built.unwrap() else {
+            panic!("unexpected collection")
+        };
+        let rows = plan.modules.iter();
+        let mut names: Vec<_> = rows.map(|m| plan.str(m.declared).to_owned()).collect();
+        names.sort();
+        names
+    };
+    let source = "import { camera, lens } from 'instrument';
+export const phone = () => { camera.capture(); return String(lens.ready()); };
+export const shared = () => 'everywhere';
+";
+    app.write("app.ts", source);
+    assert_eq!(names("ios"), ["capture", "status"]);
+    for host in ["linux", "windows"] {
+        assert_eq!(names(host), [""; 0], "{host}");
+    }
+    app.write(
+        "app.ts",
+        &source.replace("'everywhere'", "String(lens.ready())"),
+    );
+    for host in ["linux", "windows"] {
+        assert!(names(host).contains(&"status".to_owned()), "{host}");
+    }
 }
