@@ -277,7 +277,15 @@ Use `EveryStream<T>` if the reader needs every update in order. The [Mac collect
 
 In an iOS or Mac account app, export compiled sources and call them from Contract instead of importing `exact:app` or `exact:table` in `app.ts`. On macOS, the check and build refuse either import. On iOS, `exact check ios` accepts them, but calls through `app.ts` fail in the built app.
 
-A Mac account collection can call a compiled source that returns one value, even when another source in the same library streams. If `transcript` opens a stream, the host cancels it before showing a sample. The resource fails once at run time with this message.
+A Mac account collection can call a compiled source that returns one value, even when another source in the same library streams. For example, to request a caption only while the draft has text, export a compiled `caption` function that returns a string and bind it in the room view.
+
+```text
+resource preview = caption(draftText) when draftText != "" as shape string else empty()
+```
+
+Clearing the draft or closing the window cancels its pending call. Another window can keep waiting for its own caption.
+
+If `transcript` opens a stream, the host cancels it before showing a sample. The resource fails once at run time with this message.
 
 > Streams of compiled code do not reach an account collection yet. Return one value from `transcript` or stream from a TypeScript dataActor.
 

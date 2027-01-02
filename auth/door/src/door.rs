@@ -842,7 +842,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         ))
     }
 
-    #[cfg(feature = "account-modules")]
+    /// Whether the login and requesting window still accept this module or library call.
     pub fn module_admitted(&mut self, cap: &DoorCapability) -> bool {
         self.is_live(cap) && self.admitted(cap)
     }
