@@ -692,3 +692,20 @@ fn only_a_popover_menu_ships_menu_defaults() {
         assert!(!page(attrs).contains("[popover][role=menu]"));
     }
 }
+
+#[test]
+fn a_section_with_a_computed_role_reserves_the_check_column() {
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state kind = "group"
+  action change:
+    kind = "region"
+  view:
+    column popover="auto" role="menu":
+      column role=(kind == "group" ? "group" : "region") aria-label="More":
+        button "Save" role="menuitemcheckbox" aria-checked=true press=change
+"#,
+    )
+    .unwrap();
+    assert!(page.contains(":has(>button[aria-checked]"));
+}

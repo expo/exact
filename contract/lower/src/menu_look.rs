@@ -93,16 +93,17 @@ impl Lowerer<'_> {
             Some("android") => false,
             _ => return None,
         };
-        // A `dialog` can open as a modal one too.
-        let popover = tag != "dialog" && attrs.iter().any(|a| a.name == "popover");
-        if !popover || literal(attrs, "role") != Some("menu") {
+        // A `dialog` can open as a modal one too, so it keeps its own place.
+        let dialog = tag == "dialog";
+        let popover = attrs.iter().any(|a| a.name == "popover");
+        if !popover || dialog && !web || literal(attrs, "role") != Some("menu") {
             return None;
         }
         // Rows of a class that this pass cannot read are refused where they are lowered.
         let class = self.class_rows(attrs).ok().flatten().map(|(_, rows)| rows);
         let mut said = class.iter().flatten().chain(attrs);
         let mut rows = Vec::new();
-        if !said.any(|a| PLACED.contains(&a.name.as_str())) {
+        if !dialog && !said.any(|a| PLACED.contains(&a.name.as_str())) {
             rows.extend(attrs_of(PLACE, span));
             rows.extend(attrs_of(if web { WEB_PLACE } else { &[] }, span));
         }

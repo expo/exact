@@ -266,7 +266,8 @@ fn menu_rules(
             }
             rows.iter().any(|&id| {
                 props::has_prop(plan, id, PropId::AccessibilityChecked)
-                    || props::direct(plan, id, PropId::AccessibilityRole) == Some("group")
+                    || crate::tab_keys::values(plan, id, PropId::AccessibilityRole)
+                        .contains("group")
             })
         }
         _ => true,

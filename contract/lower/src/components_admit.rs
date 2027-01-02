@@ -260,6 +260,8 @@ fn use_contexts<'a>(
                     (None, Some("unproved_tint"))
                 } else if at.pinned && caller_mode.is_some_and(|reads| reads(name)) {
                     (None, Some("caller_mode"))
+                } else if at.menu {
+                    (None, Some("menu-row"))
                 } else if repeated
                     .is_some_and(|ids| ids.in_call(file, name, args, caller, &shadowed))
                 {
@@ -319,6 +321,12 @@ fn use_contexts<'a>(
                     && !reads_rows(tag, attrs)
                     && (PLAIN.contains(&tag.as_str()) || tag == "scroll" && plain_scroller(attrs));
                 at.popover = contract_syntax::inline::is_popover(attrs);
+                let role = crate::menu_rows::literal(attrs, "role");
+                at.menu = if at.popover {
+                    around.web && role == Some("menu")
+                } else {
+                    at.menu && role == Some("group")
+                };
                 at.merged |= merges
                     .clone()
                     .any(|a| matches!(a.value, Expr::Bool(true, _)));
@@ -375,6 +383,8 @@ struct Place {
     plain: bool,
     /// The nearest element is a popover.
     popover: bool,
+    /// Directly in a web menu or its section, which lays out a button there as a row.
+    menu: bool,
     /// Inside `a11y-merge`.
     merged: bool,
     /// The nearest element is a paragraph that can hold a shared call among its runs.
@@ -399,6 +409,7 @@ struct Place {
 /// The components that read more of their place than the others, also through a component that
 /// they call.
 struct Around<'a> {
+    web: bool,
     /// Those with an `id` that an element elsewhere may name, or that name one. The web finds
     /// the element for a constant reference in the reference's own tree.
     tied: BTreeSet<&'a str>,
@@ -452,6 +463,7 @@ impl<'a> Around<'a> {
         let scrollers = scrollers(components);
         let has_scroll = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "scroll");
         Self {
+            web: web.is_some(),
             mounted: web.unwrap_or(false).then(|| {
                 let naming = holding(components, |c| naming.contains(c.name.as_str()));
                 components_empty::names_nothing(file, naming)

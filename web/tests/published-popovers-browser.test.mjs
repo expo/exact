@@ -315,8 +315,15 @@ published('popover menu rows keep one look with a symbol, a subtitle, a shared c
           text "A longer subtitle"
         Item(name="one", off=false)
         Item(name="two", off=true)
-        Item(name="three", off=false)
-        Item(name="four", off=false)
+        column role="group" aria-label="More":
+          Item(name="three", off=false)
+          Item(name="four", off=false)
+          Pair(name="five")
+          Pair(name="six")
+      Item(name="seven", off=false)
+      Item(name="eight", off=false)
+      Pair(name="nine")
+      Pair(name="ten")
       column -exact-mode="density=roomy":
         text "Roomy"
 component Item(name: string, off: bool):
@@ -327,6 +334,15 @@ component Item(name: string, off: bool):
     button appearance="none" disabled=off press=bump:
       image "symbol:add"
       text \`\${name} \${count}\`
+component Pair(name: string):
+  state count = 0
+  action bump:
+    count = count + 1
+  view:
+    button appearance="none" press=bump:
+      image "symbol:add"
+      text \`\${name} \${count}\`
+      text "A longer subtitle"
 `, '/', async page => {
   expect(await page.evaluate(async () => (await fetch(location.href)).text())).toMatch(/function _c\d+\(/);
   await press(page, 'Options');
@@ -342,11 +358,14 @@ component Item(name: string, off: bool):
     return {start: Math.round(row.firstElementChild?.getBoundingClientRect().left - left), words,
       height: Math.round(height), opacity, paddingLeft};
   }));
-  const [hi, subtitle] = rows[3].words, {height} = rows[0];
-  expect(subtitle.top).toBeGreaterThan(hi.top);
-  expect(subtitle.x).toBe(hi.x);
-  expect(rows.map(({words, ...row}) => row)).toEqual(rows.map((_, i) =>
-    ({start: 10, height: i === 3 ? rows[3].height : height, opacity: '1', paddingLeft: '10px'})));
+  const pairs = rows.filter(row => row.words.length === 2), {height} = rows[0];
+  expect(pairs.length).toBe(3);
+  for (const {words: [title, subtitle]} of pairs) {
+    expect(subtitle.top).toBeGreaterThan(title.top);
+    expect(subtitle.x).toBe(title.x);
+  }
+  expect(rows.map(({words, ...row}) => row)).toEqual(rows.map(row =>
+    ({start: 10, height: pairs.includes(row) ? row.height : height, opacity: '1', paddingLeft: '10px'})));
 }, [], {'app.forma': `forma ink
 axes
   density = compact | roomy

@@ -133,8 +133,8 @@ pub(crate) fn shared_control_paint<'a>(
 }
 
 /// Whether a button that can be disabled needs a disabled look from the page. A button drawn as a
-/// plain box has lost the browser's. A menu dims its own rows. An author's own disabled look replaces this one, and an
-/// `opacity` written on the button is inline, so it wins.
+/// plain box has lost the browser's. A menu dims its own rows. An author's own disabled look
+/// replaces this one, and an `opacity` written on the button is inline, so it wins.
 pub(super) fn dims_disabled(
     plan: &crate::plan::Plan,
     site: usize,

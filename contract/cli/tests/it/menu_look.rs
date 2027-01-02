@@ -162,6 +162,13 @@ fn symbols_stand_before_the_words_of_an_item() {
             words[0], words[1], words[0]
         );
         same(host, &app("", &bare), &app(&place, &written));
+        if host == "web" {
+            // The same stylesheet lays out the rows of a dialog, which keeps its own place.
+            let dialog = |items: &str| {
+                app("", items).replace("column  id", r#"dialog aria-label="Sort" id"#)
+            };
+            same(host, &dialog(&bare), &dialog(&written));
+        }
     }
 }
 
