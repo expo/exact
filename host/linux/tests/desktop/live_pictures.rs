@@ -489,14 +489,15 @@ fn an_update_changes_the_pictures_in_its_window() {
     use crate::desktop::layers::tests::{alone, Hand};
     let hand = async {
         let hand = Hand::opened("Check").await;
-        // A text above can put an edge between two pixels. Two pictures cannot have this many.
-        let all = |count: usize| count > 2 * (SIDE * SIDE) as usize;
-        hand.eventually(|w| matches!(counted(w), [old, 0] if all(old)))
+        // A text above can put an edge between two pixels, which leaves fewer of the exact colour.
+        let more_than_one = (SIDE * SIDE) as usize;
+        hand.eventually(|w| matches!(counted(w), [old, 0] if old > more_than_one))
             .await;
+        let [old, _] = counted(&hand.0);
         hand.click("1", "Check").await;
         hand.click("1", "Update now").await;
-        hand.eventually(|w| matches!(counted(w), [0, new] if all(new)))
-            .await;
+        // The new pictures stand where the old ones did.
+        hand.eventually(|w| counted(w) == [0, old]).await;
         hand.0.close();
     };
     let name = "updates::live::tests::pictures::an_update_changes_the_pictures_in_its_window";
