@@ -14,6 +14,7 @@ const localWindows=Array.from({length:+args.get('n')},(_,i)=>({
 }));
 const slots=[],open=IDBFactory.prototype.open;
 addEventListener('pageshow',event=>window.restored=event.persisted);
+if(args.has('interrupt'))IDBFactory.prototype.open=()=>({});
 if(args.has('blocked'))IDBFactory.prototype.open=()=>{throw new DOMException('blocked','SecurityError')};
 function write(i,v){slots[i]=v;}
 function turn(body){
@@ -22,6 +23,10 @@ function turn(body){
   finally{localEdit=outer;}
 }
 ${runtime}
+if(args.has('interrupt')){
+  turn(()=>localPoint(localAll[0],'Put',['handoff',42],['id','rank'],8,9));
+  dispatchEvent(new PageTransitionEvent('pagehide'));
+}
 async function run({ops,full,trap}){
   const proto=IDBObjectStore.prototype,originals={};
   let request=0;
@@ -75,6 +80,19 @@ async function scenario(context,pages,url,seed){
     await page.waitForFunction(()=>localAll.every(w=>slots[w.pending]===false));
   };
   const [a,b]=tabs;
+  if(seed%3!==2){
+    await a.goto(home+'&interrupt');
+    expect(await a.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith(localPrefix)))).toBe(true);
+    if(seed%3===0)model[0].set('handoff',42);
+    else{
+      await load(a,home+'&next');
+      expect(await a.evaluate(()=>slots[0])).toEqual([]);
+      await a.evaluate(async()=>{
+        localDB.close();
+        await localRequest(indexedDB.deleteDatabase(localName));
+      });
+    }
+  }
   const blocked=draw(5)===0;
   await Promise.all(tabs.map(page=>load(page,home+(blocked&&page===a?'&blocked':''))));
   if(blocked){
@@ -162,7 +180,7 @@ for(const engine of [chromium,firefox,webkit])test(engine.name()+' collection sc
   const count=Number(process.env.EXACT_SCHEDULES|| (engine===chromium?1500:200));
   try{
     let at=0,restored=0;
-    await Promise.all(Array.from({length:2},async()=>{
+    await Promise.all(Array.from({length:4},async()=>{
       const context=await browser.newContext();
       const pages=await Promise.all(Array.from({length:3},()=>context.newPage()));
       while(at<count){
@@ -175,3 +193,44 @@ for(const engine of [chromium,firefox,webkit])test(engine.name()+' collection sc
     console.log(engine.name(),count,'schedules,',restored,'cache restores');
   }finally{await browser.close();server.stop(true);}
 },3600000);
+
+test('resume isolates invalid actions and retires receipts',async()=>{
+  const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(fixture,{headers:{'Content-Type':'text/html'}})});
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();
+    const messages=[];
+    page.on('console',msg=>{if(msg.type()==='error')messages.push(msg.text());});
+    const results=[];
+    for(const kind of ['fresh','missing','broken','receipt','upgrade']){
+      const url=server.url.href+kind+'?n=1';
+      await page.goto(url);
+      await page.waitForFunction(()=>slots[4]);
+      await page.evaluate(async kind=>{
+        const w=localAll[0];
+        if(kind==='fresh'){
+          localDB.close();
+          await localRequest(indexedDB.deleteDatabase(localName));
+        }
+        const action=[{w,op:'Put',row:{id:'ok',rank:1}}];
+        if(kind==='broken')localStorage.setItem(localPrefix+'bad','{');
+        const bad=[{...action[0],op:'Set'}];
+        localStorage.setItem(localPrefix+'test',JSON.stringify(kind==='missing'?[bad,action]:[action]));
+      },kind);
+      await page.goto(url+(kind==='upgrade'?'&next':''));
+      await page.waitForFunction(()=>slots[2]===false);
+      results.push(await page.evaluate(async()=>{
+        const keys=localDB&&await localRequest(localDB.transaction('catalog').objectStore('catalog').getAllKeys());
+        return [slots[4],slots[0]?.length,keys?.length,Object.keys(localStorage).filter(k=>k.startsWith(localPrefix)).length];
+      }));
+    }
+    expect(results).toEqual([...[1,2,3,4].map(()=>[true,1,1,0]),[true,0,1,0]]);
+    expect(messages.length).toBeGreaterThanOrEqual(3);
+    expect(await page.evaluate(()=>{
+      let reads=0;
+      localRun=()=>reads++;
+      localScroll(localAll[0],{port:{},rail:{getBoundingClientRect:()=>({top:-1})},pitch:48,offsetAt:i=>i*48,rowAt:()=>0});
+      return reads;
+    })).toBe(0);
+  }finally{await browser.close();server.stop(true);}
+},60000);

@@ -365,16 +365,22 @@ test('nested turns, a thrown action and ties leave the authored values intact',a
   }finally{await browser.close();server.stop(true);}
 },60000);
 
-test('measured rows keep their heights when the window moves',async()=>{
-  const site=publish(source.replace('row height=48','row padding=4'),'measured');
+async function visitForm(name,site,engine){
   const {server}=serve(site);
-  const browser=await chromium.launch();
+  const browser=await engine.launch();
   try{
     const page=await browser.newPage();
     await page.goto(server.url.href);
     await page.getByTestId('draft').waitFor();
-    await page.addStyleTag({content:'[data-testid^=row-]{height:84px!important}[data-testid^=row-][data-testid$="1"]{height:65px!important}'});
-    await page.evaluate(async()=>{
+    if(name==="unequal")await page.addStyleTag({content:'[data-testid^=row-]{height:84px!important}[data-testid^=row-][data-testid$="1"]{height:65px!important}'});
+    let seed=1218;
+    const order=Array.from({length:400},(_,i)=>i);
+    for(let i=399;i>0;i--){
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+      const j=seed%(i+1);
+      [order[i],order[j]]=[order[j],order[i]];
+    }
+    await page.evaluate(async order=>{
       const [{name}]=await indexedDB.databases();
       const open=indexedDB.open(name);
       await new Promise(resolve=>open.onsuccess=resolve);
@@ -382,9 +388,9 @@ test('measured rows keep their heights when the window moves',async()=>{
       const meta=tx.objectStore('catalog');
       meta.get('collections').onsuccess=event=>{
         const state=event.target.result;
-        state.notes.count=320;
+        state.notes.count=400;
         meta.put(state,'collections');
-        for(let i=0;i<320;i++){
+        for(const i of order){
           const id=String(i);
           tx.objectStore('rows').put({name:'notes',id,rank:-i,tie:new TextEncoder().encode(id),row:{id,title:id,updatedAt:i}});
         }
@@ -392,17 +398,50 @@ test('measured rows keep their heights when the window moves',async()=>{
       await new Promise(resolve=>tx.oncomplete=resolve);
       db.close();
       dispatchEvent(new Event('focus'));
-    });
-    for(const id of [319,0,319]){
+    },order);
+    await page.getByTestId('row-399').waitFor({timeout:5000});
+    if(name==='fixed'){
+      await page.getByTestId('notes').evaluate(node=>{
+        const rail=node.firstElementChild;
+        window.blank=false;
+        const read=IDBIndex.prototype.getAll;
+        IDBIndex.prototype.getAll=function(...args){
+          const result=read.apply(this,args);
+          result.addEventListener('success',()=>{
+            window.overlap=node.querySelector('[data-testid=row-314]');
+            result.transaction.addEventListener('complete',()=>window.shifted=true);
+          });
+          return result;
+        };
+        new MutationObserver(()=>{if(!rail.children.length)window.blank=true;}).observe(rail,{childList:true});
+        node.scrollTop=85*48;
+      });
+      await page.getByTestId('row-314').waitFor();
+      await page.waitForFunction(()=>window.shifted,null,{timeout:3000});
+      expect(await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>{
+        resolve(!window.blank&&window.overlap?.isConnected);
+      })))).toBe(true);
+    }
+    for(const id of [399,0,399]){
       await page.getByTestId('notes').evaluate((node,id)=>node.scrollTop=id?0:node.scrollHeight,id);
-      await page.getByTestId('row-'+id).waitFor({timeout:5000});
+      await page.waitForFunction(id=>{
+        const port=document.querySelector('[data-testid=notes]');
+        if(!id)port.scrollTop=port.scrollHeight;
+        const row=document.querySelector('[data-testid=row-'+id+']');
+        if(!row)return false;
+        const box=row.getBoundingClientRect(),view=port.getBoundingClientRect();
+        return box.bottom>view.top&&box.top<view.bottom;
+      },id,{timeout:10000});
+      const mounted=await rows(page);
+      const ids=mounted.map(([key])=>Number(key.slice(4)));
+      expect(ids).toEqual(ids.map((_,i)=>ids[0]-i));
       await page.waitForFunction(()=>{
         const items=[...document.querySelectorAll('[data-testid^=row-]')].map(n=>n.getBoundingClientRect()).sort((a,b)=>a.top-b.top);
         return items.length>1&&items.every((item,i)=>!i||item.top>=items[i-1].bottom-1);
       },null,{timeout:3000});
     }
   }finally{await browser.close();server.stop(true);}
-},60000);
+}
 
 test('a published route tree shares one store across direct and linked visits',async()=>{
   const routes=`routes nav:
@@ -535,3 +574,41 @@ type Clock`).replace('  action open(n: Note):',`  action copy:
     expect(await page.getByTestId('copied').innerText()).toBe('separate');
   }finally{await browser.close();server.stop(true);}
 },60000);
+
+const forms={
+  capped:source.replace('row height=48','row max-height=48'),
+  horizontal:source.replace('height=384','height=384 display="flex" flex-direction="row" width=384 estimated-item-width=48').replace('row height=48','row width=48 height=48'),
+  gap:source.replace('height=384','height=384 gap=8'),
+  overflow:source.replace('height=384','height=384 overflow="hidden"'),
+  component:source.split('          row height')[0]+'          NoteRow(n=n)\n\ncomponent NoteRow(n: Note):\n  view:\n    row height=48 testId=`row-${n.id}`:\n      text n.title\n',
+  header:source.replace('        for n','        text "Header"\n        for n'),
+  footer:source+'        text "Footer"\n',
+  document:source.replace('height=384 ',''),
+  unequal:source.replace('row height=48','row padding=4'),
+  fixed:source,
+};
+for(const [name,text] of Object.entries(forms))test('window form '+name,async()=>{
+  writeFileSync(join(tmp,'app.contract'),text);
+  const checked=Bun.spawnSync([exact,'check','web','app.contract','--json'],{cwd:tmp});
+  const refusal={gap:'lower-collection-flow',overflow:'lower-collection-flow',horizontal:'lower-collection-estimate',
+    header:'lower-collection-template',footer:'lower-collection-template',document:'type-collection-window',capped:'local collection'};
+  if(refusal[name]){
+    expect(checked.exitCode).toBe(1);
+    expect(checked.stdout.toString()).toContain(refusal[name]);
+    return;
+  }
+  const site=publish(text,name);
+  expect(readFileSync(join(site,'index.html'),'utf8').includes('collection:localWindows[')).toBe(true);
+  for(const engine of [chromium,firefox,webkit])await visitForm(name,site,engine);
+},90000);
+test('a shared route prefix may contain a semicolon',()=>{
+  publish('routes nav:\n  home "/book;one" render=build\n  detail "/book;one/detail" render=build\n  notfound render=build\n\n'+source,'delimiter');
+});
+test('eight points per turn across two collections',()=>{
+  const two=source.replace('type Clock','collection copies: Note key id origin:\n  order (title desc)\n\ntype Clock')
+    .replace('  action open',Array.from({length:9},(_,i)=>'    write '+(i%2?'notes':'copies')+'.put(Note(id="'+i+'",title=draft,updatedAt=0))\n').join('')+'  action open')+
+    '      list virtualized=true height=192 estimated-item-height=48:\n        for n in copies:\n          row height=48:\n            text n.title\n';
+  writeFileSync(join(tmp,'app.contract'),two);
+  const checked=Bun.spawnSync([exact,'check','web','app.contract','--json'],{cwd:tmp});
+  expect(checked.stdout.toString()).toContain('eight points');
+});

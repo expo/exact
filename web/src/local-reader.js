@@ -82,7 +82,7 @@ function localScroll(w,state){
   const start=w.start||0,pitch=state.pitch,top=start*pitch,end=state.offsetAt(128);
   const at=y<top?Math.floor(y/pitch):y>=end?start+128+Math.floor((y-end)/pitch):start+state.rowAt(y);
   const seek=Math.min(Math.max(0,at-48),Math.max(0,w.total-128));
-  if(seek!==w.seek&&(at<start+24||at>=start+80)){
+  if(seek!==(w.seek||0)&&(at<start+24||at>=start+80)){
     w.seek=seek;
     localRun([w]);
   }
@@ -101,22 +101,39 @@ function localSave(){
 async function localResume(db){
   let keys;
   try{keys=Object.keys(localStorage);}catch{return;}
-  for(const key of keys)if(key.startsWith(localPrefix)){
+  keys=keys.filter(key=>key.startsWith(localPrefix));
+  if(!keys.length)return;
+  await localTransaction(db,localAll,[],true);
+  for(const key of keys){
     const raw=localStorage.getItem(key);
-    if(!raw)continue;
-    const saved=JSON.parse(raw);
-    let refused;
-    for(const [i,points] of saved.entries()){
-      const windows=[...new Map(points.map(p=>[p.w.name,p.w])).values()];
-      try{await localTransaction(db,windows,points,false,[key,i]);}
-      catch(e){
-        if(e instanceof DOMException||e.damaged)throw e;
-        refused=e;
+    if(raw===null)continue;
+    try{
+      for(const [i,points] of JSON.parse(raw).entries()){
+        try{
+          if(!points.length||points.length>8)throw Error('Invalid interrupted action');
+          const windows=new Set();
+          for(const p of points){
+            const w=localAll.find(w=>w.name===p.w.name);
+            if(!w||w.key!==p.w.key||w.order!==p.w.order||w.desc!==p.w.desc||
+              JSON.stringify(w.fields)!==JSON.stringify(p.w.fields)||
+              !['Add','Put','Set','Remove'].includes(p.op)||typeof p.row[w.key]!=='string')
+              throw Error('Interrupted action does not match this publication');
+            p.w=w;
+            windows.add(w);
+          }
+          await localTransaction(db,[...windows],points,false,[key,i]);
+        }catch(e){
+          if(e instanceof DOMException&&e.name!=='ConstraintError'||e.damaged)throw e;
+          console.error(e);
+        }
       }
+    }catch(e){
+      if(e instanceof DOMException||e.damaged)throw e;
+      console.error(e);
     }
     localStorage.removeItem(key);
+    await localRequest(db.transaction('catalog','readwrite').objectStore('catalog').delete(key));
     localChannel?.postMessage(1);
-    if(refused)throw refused;
   }
 }
 function localHandoff(event){

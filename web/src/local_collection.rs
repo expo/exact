@@ -18,6 +18,10 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> impl Iterator<Item = u32> + 'a {
 pub(crate) fn row(plan: &Plan, root: usize) -> Option<String> {
     let arm = plan.node(NodesId(root as u32)).arm?;
     let code = plan.region(plan.arm(arm).region).subject;
+    window_slot(plan, code).map(|id| format!(",collection:localWindows[{id}]"))
+}
+
+pub(crate) fn window_slot(plan: &Plan, code: exact_plan::Code) -> Option<usize> {
     let op = exact_plan::bytecode::instructions(plan.code(code))
         .next()?
         .ok()?;
@@ -27,7 +31,7 @@ pub(crate) fn row(plan: &Plan, root: usize) -> Option<String> {
     let id = op.args[0] as usize;
     plan.str(plan.slots[id].name)
         .starts_with("#window:")
-        .then(|| format!(",collection:localWindows[{id}]"))
+        .then_some(id)
 }
 
 fn index(plan: &Plan, id: &str) -> Result<usize, String> {
@@ -96,7 +100,7 @@ pub(crate) fn wire(plan: &Plan, census: &Census, runtime: &mut String) -> Result
 
     // All routed documents share the declared route prefix. A site without
     // routes publishes a single index that can be mounted in any directory.
-    let base = crate::commands::scheme_path(plan)?
+    let base = crate::commands::route_prefix(plan)
         .map(|path| quote(&format!("{}/", path.trim_end_matches('/'))))
         .unwrap_or_else(|| "new URL('.',location.href).pathname".into());
     runtime.push_str(&format!(
@@ -131,9 +135,15 @@ pub(crate) fn windows(plan: &Plan, script: &mut String) -> Result<(), String> {
         }
         state.tail=(total-start-rows.length)*pitch;
         if(!state.publish)state.rail.style.minHeight=total*pitch+'px';
-        if(state.localStart!==start)state.rows=null;
+        state.shifted=state.localStart!==undefined&&state.localStart!==start;
         state.localStart=start;
     }"#,
+    )?;
+    // Patch the new band by key before paint. The old indices refer to a
+    // different window and cannot anchor the new one.
+    script.after(
+        "state.shorter||=rows.length<before.length;",
+        "if(state.shifted){state.rows=null;windowBand(node,state);state.queue();return;}",
     )?;
     Ok(())
 }

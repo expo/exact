@@ -434,7 +434,7 @@ Run `exact check web app.contract --json` in the app directory before porting a 
 | Linux | Admitted by the native host | Admitted by the account build |
 | Windows | Refused | Refused |
 
-For rows that stay in this browser, declare a collection with `origin` and no account partition. The [local Notes app](../apps/notes/fixtures/local/app.contract) adds a row with `notes.add`, then saves the edited title with `notes.put` and the same ID. Use `notes.set(id, title=draft)` to change just the title or `notes.remove(id)` to delete the row. Each collection needs its own virtualized list. The list reserves its height while `pending(notes)` is true. Other open tabs pick up committed changes.
+For rows that stay in this browser, declare a collection with `origin` and no account partition. The [local Notes app](../apps/notes/fixtures/local/app.contract) adds a row with `notes.add`, then saves the edited title with `notes.put` and the same ID. Use `notes.set(id, title=draft)` to change just the title or `notes.remove(id)` to delete the row. Each collection needs its own vertical virtualized list with a literal height and estimated item height. Put one loop directly inside the list and keep headers and footers outside it. An action can write up to eight points across all collections. The list reserves its height while `pending(notes)` is true. Other open tabs pick up committed changes.
 
 The browser reads up to 128 rows at a time. For unequal heights, it measures the rows on screen and uses `estimated-item-height` for rows outside the window. Choose an estimate close to a typical row. The scrollbar can change size as the list measures new rows. Equal order values sort by ascending key.
 

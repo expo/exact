@@ -395,6 +395,15 @@ impl Lowerer<'_> {
         let Some(origin) = self.origin.take() else {
             return Ok(());
         };
+        if !origin.others.is_empty() {
+            let writes = origin
+                .all()
+                .flat_map(|o| o.writes.iter().map(|(&at, w)| (at, w.clone())))
+                .collect();
+            for action in &self.root.actions {
+                write_bound(&action.body, &writes, 0, None, &mut |_, _| {})?;
+            }
+        }
         self.prepare_origin(origin)?;
         for other in &mut origin.others {
             self.prepare_origin(other)?;

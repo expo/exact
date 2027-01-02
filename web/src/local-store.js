@@ -151,13 +151,12 @@ async function localTransaction(db,windows,points,install,receipt){
     localCheck(catalog&&Object.getPrototypeOf(catalog)===Object.prototype);
     if(receipt){
       const [key,index]=receipt;
-      if(await localRequest(meta.get(key))>=index)return done;
+      if(localStorage.getItem(key)===null||await localRequest(meta.get(key))>=index)return done;
       await localRequest(meta.put(index,key));
     }
     let changed=false;
     for(const w of windows)if(await localSchema(w,rows,catalog,install))changed=true;
     for(const p of points){
-      if(receipt)localCheck(['Add','Put','Set','Remove'].includes(p.op));
       await localApply(rows,p,catalog);
     }
     if(changed||points.length)await localRequest(meta.put(catalog,'collections'));
