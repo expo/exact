@@ -18,6 +18,9 @@ function $resetRows(/*snapshot{*/saved/*}else{*//*}snapshot*/){
 }
 /*}else{*//*}rows*//*fade{*/function $discardEdit(event,n){
   event.stopImmediatePropagation();
+  /* The change paired with this input would submit the restored value.
+     A fresh input starts a new edit even if no change followed this one. */
+  if(event.type==='input'&&(n.localName==='select'||n.type==='range'))n._resetInput=true;
   const repair=()=>{
     if(!n.isConnected)return;
     if(n.model!==undefined&&typeof controlRepair==='function')controlRepair(n);

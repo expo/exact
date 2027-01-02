@@ -33,6 +33,10 @@ slideMotion.addEventListener('change',()=>{
 /*drafts{*/let slideResets=0;
 for(const type of ['input','change','click'])r.addEventListener(type,event=>{
   const n=event.target;
+  if(n._resetInput&&type!=='click'){
+    delete n._resetInput;
+    if(type==='change')return event.stopImmediatePropagation();
+  }
   if(!slideUpdate||type==='click'&&n.type!=='checkbox')return;
   const resets=slideResets;
   slideFlush();

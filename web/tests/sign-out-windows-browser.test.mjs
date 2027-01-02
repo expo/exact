@@ -1360,29 +1360,43 @@ component Field(id: string, onEdit: action(string)):
     ]);
   });
 
-for (const [kind, control] of [
-  ['text', 'input input=edit aria-label="Draft"'],
-  ['checkbox', 'input type="checkbox" checked=(draft != "") change=tick aria-label="Draft"'],
+for (const [kind, control, edit, initial, next] of [
+  ['text', 'input input=edit', field => field.fill('private'), '', 'private'],
+  ['checkbox', 'input type="checkbox" checked=(draft != "") change=tick', field => field.press('Space'), false, 'private'],
+  ['range', 'input type="range" min=0 max=9 value=(draft == "" ? 0 : 1) change=move', field => field.press('ArrowRight'), '0', '1'],
+  ['selection', `select multiple change=choose:
+        option "Default" value="default" selected=(draft == "")
+        option "Private" value="private" selected=(draft == "private")`, field => field.selectOption('private'), 'default', 'private'],
 ]) {
   published(`a ${kind} edit during a reset fade leaves the control at its initial value`, 'draft-' + kind,
     drafts.replace('    column:', '    main navigationKey=`${top(nav).id}`:')
-      .replace('  action enqueue:', '  action tick(value: bool):\n    draft = value ? "private" : ""\n  action enqueue:')
-      .replace(/input value=draft input=edit.*/, control), '/', async page => {
+      .replace('  action enqueue:', `  action tick(value: bool):
+    draft = value ? "private" : ""
+  action move(value: number):
+    draft = value.toString()
+  action choose(ids: string[]):
+    draft = ids.join(",")
+  action enqueue:`)
+      .replace(/input value=draft input=edit.*/, control.replace(' ', ' aria-label="Draft" ')), '/', async page => {
       await page.emulateMedia({reducedMotion: 'no-preference'});
       const requests = await watchDraft(page, {fade: true});
       const field = page.getByLabel('Draft');
       await field.focus();
       await page.getByTestId('switch').evaluate(button => button.click());
       expect(await page.getByTestId('token').textContent()).toBe('old');
-      if (kind === 'checkbox') await field.press('Space');
-      else await field.fill('private');
+      await edit(field);
       await page.clock.runFor(201);
       expect(await page.getByTestId('token').textContent()).toBe('new');
       expect(await requests()).toEqual([
         ['/search/inbox', 'Bearer old', ''],
         ['/search/inbox', 'Bearer new', ''],
       ]);
-      if (kind === 'checkbox') expect(await field.isChecked()).toBe(false);
-      else expect(await field.inputValue()).toBe('');
+      expect(kind === 'checkbox' ? await field.isChecked() : await field.inputValue()).toBe(initial);
+      await edit(field);
+      await page.clock.runFor(201);
+      expect(await requests()).toEqual([
+        ['/search/' + next, 'Bearer new', ''],
+        ['/save', 'Bearer new', JSON.stringify({text: next})],
+      ]);
     }, [], fade);
 }
