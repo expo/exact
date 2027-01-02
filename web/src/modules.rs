@@ -545,6 +545,7 @@ impl Modules {
                         entry_rel,
                         files,
                         None,
+                        None,
                     )?;
                     assets.insert(format!("exact-app-modules/{entry_rel}"), entry);
                 }

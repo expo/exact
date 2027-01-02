@@ -475,8 +475,12 @@ impl Loader<'_, '_> {
                     selected = selected.and_then(|mut file| lists(&mut file).ok().map(|()| file));
                 }
                 if let Some(host) = target {
-                    crate::modules::host_options(selected.as_ref().unwrap_or(&file), host)
-                        .map_err(|errors| resolve(&self.sources, errors))?;
+                    crate::modules::host_options(
+                        self.app_root,
+                        selected.as_ref().unwrap_or(&file),
+                        host,
+                    )
+                    .map_err(|errors| resolve(&self.sources, errors))?;
                 }
                 let normalize = match self.cx.as_written {
                     true => contract_syntax::normalize_authored,

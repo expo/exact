@@ -83,7 +83,7 @@ pub(crate) struct Served {
     work: Option<Work<SourceCapability>>,
     /// The request's ticket and where it stands, once asked.
     asked: Option<(Ticket, Asked)>,
-    /// The ticket cancelled at close, for the carrier to stop carrying.
+    /// The ticket cancelled at close or timeout, for the carrier to stop carrying.
     cancelled: Vec<Ticket>,
     /// Rows a reply converted, until they are released as one replace.
     rows: Option<Vec<Row>>,
@@ -272,6 +272,15 @@ impl Served {
 
     pub(super) fn response(&self, reply: Reply) -> Result<exact_data_seam::Response, PortRefusal> {
         match http(reply).map_err(|why| refusal(FailureCode::Error.name(), &why, ""))? {
+            #[cfg(not(exact_local_collection))]
+            Outcome::Response(response) if matches!(response.status, 204..=206) => Err(refusal(
+                FailureCode::Error.name(),
+                &format!(
+                    "{}: HTTP {} cannot supply a complete list",
+                    self.source, response.status
+                ),
+                "",
+            )),
             Outcome::Response(response) if (200..300).contains(&response.status) => Ok(response),
             outcome => Err(self.ordinary(outcome)),
         }
@@ -546,6 +555,32 @@ impl Collecting {
         };
         served.work = Some(work);
         self.engine.push_log(line);
+    }
+
+    /// Arm the source's limit when the request leaves the engine, before the first poll.
+    pub fn timed_served_request(&self) -> Option<(SourceCapability, u32)> {
+        let served = self.served.as_ref()?;
+        let plan = &served.decoding;
+        let ms = plan.request_timeout(plan.fetches[served.row.0 as usize].source)?;
+        Some((served.work.as_ref()?.capability.clone(), ms))
+    }
+
+    /// Fail the read and withdraw its work, including a transfer already at the carrier.
+    pub fn time_out_served(&mut self, capability: &SourceCapability) -> Verdict {
+        if let Err(verdict) = self.admit_served(capability) {
+            return verdict;
+        }
+        let served = self.served.as_mut().expect("admitted");
+        if served.work.take().is_none() {
+            served.cancelled.push(capability.ticket);
+        }
+        self.deliver_served(
+            capability,
+            Reply::Failed {
+                kind: exact_engine_api::FailureKind::Timeout,
+                message: "the request took too long".into(),
+            },
+        )
     }
 
     /// Close the served collection: its outstanding request is cancelled, so its reply
