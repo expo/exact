@@ -690,6 +690,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_native)]
         let mounted = mounted
             || sidebar
+            || (cfg!(any(not(exact_core_product), exact_tab_accessory))
+                && SELECT & exact_core_plan::NATIVE_BAR != 0
+                && snapshot
+                    .row::<exact_scene::TabBarAccessory>(owner.node)
+                    .is_some())
             || custom_sidebar
             || dialog
             || (next.is_none() && session.has_content_owner(slot))

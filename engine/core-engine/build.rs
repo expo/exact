@@ -45,6 +45,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_tab_customization)");
     println!("cargo:rustc-check-cfg=cfg(exact_compact_tabs)");
     println!("cargo:rustc-check-cfg=cfg(exact_sidebar_content)");
+    println!("cargo:rustc-check-cfg=cfg(exact_tab_accessory)");
     println!("cargo:rustc-check-cfg=cfg(exact_custom_sidebar)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_editor)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");

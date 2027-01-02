@@ -77,6 +77,10 @@ pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
     uses_placement(p, "sidebar-adaptable") || exact_core_plan::customizable_tabs(p)
 }
 
+pub fn plan_uses_tab_accessory(p: &Plan) -> bool {
+    uses_placement(p, "tab-accessory")
+}
+
 fn sidebar_column(p: &Plan, node: &NodesRow) -> bool {
     node_bindings(p, node)
         .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))

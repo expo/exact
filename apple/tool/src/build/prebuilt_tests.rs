@@ -58,6 +58,21 @@ fn resident_key_includes_raw_root_manifest_and_whole_lockfile() {
 }
 
 #[test]
+fn ordinary_residents_can_resize_an_accessory_added_on_reload() {
+    for kind in [
+        ResidentKind::Core,
+        ResidentKind::Calls,
+        ResidentKind::Canvas,
+        ResidentKind::CanvasCalls,
+    ] {
+        let enabled = Recipe::new(kind)
+            .swift_defines()
+            .any(|f| f == "TAB_ACCESSORY");
+        assert_eq!(enabled, !kind.draws());
+    }
+}
+
+#[test]
 fn authored_inert_is_selected_from_the_compiled_prop() {
     for (body, selected) in [
         ("text \"inert=true\"", false),
