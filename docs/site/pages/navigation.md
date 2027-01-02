@@ -97,6 +97,39 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux. For Win
 
 `follow` replaces an open message at the top of the stack, so `back(nav)` returns to the list. The browser keeps its own history. After you follow links to two messages, the browser's Back button returns to the first message.
 
+## Give a full-screen stack a height
+
+Screens with `position="absolute" inset=0` add nothing to the height of `main`. Without a height of its own, `main` can be zero points tall, and so can a list inside it. Give `main` `height="100%"` so the list has space to fill. `navigationKey` selects a screen without sizing it. `min-height=0` lets the list shrink.
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header requires="navigation-bar":
+            text "Library" role="heading"
+          list testId="books" listStyle="inset-grouped" flex=1 min-height=0:
+            section:
+              row:
+                text "The Secret Garden"
+```
+
+If the screens stay in the normal flow, they can size the stack themselves. For an embedded stack, size it to the space its host gives it.
+
+Save the example as `app.contract` and this test as `app.test.contract`, then run `exact test --target ios app.test.contract`.
+
+```contract-test
+test "the list has a positive height":
+  size 390x844
+  expect layout "books" height >= 1
+```
+
+To see the test fail, remove only `height="100%"` from `main` and run it again. The list measures zero points tall. The test checks layout without a device, not whether the title appears in the iOS navigation bar.
+
 ## What a header becomes
 
 Put a `header` first in the route's component, after an optional `head`. Give it one heading for the title. A header with only bar controls can omit the heading.
