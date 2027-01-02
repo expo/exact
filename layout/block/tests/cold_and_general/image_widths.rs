@@ -192,6 +192,165 @@ fn a_box_of_a_given_width_does_not_follow_the_image_in_it() {
     }
 }
 
+/// An image whose height is a percentage of the height that the style of a flex container gives has
+/// the width of that height and its ratio, and so does a container as wide as its content. The
+/// boxes are Chromium's and Firefox's.
+#[test]
+fn a_container_is_as_wide_as_an_image_of_its_height() {
+    const ALL: LengthValue = LengthValue::Percent(1.);
+    type Edit = fn(&mut BoxStyle);
+    // Each with its size in a container with room that is so high inside, and whether it has no
+    // width in one without room.
+    let images: [(Edit, fn(f32) -> [f32; 2], bool); 6] = [
+        (|s| s.size[1] = ALL, |h| [2. * h, h], false),
+        (
+            |s| s.size[1] = LengthValue::Percent(0.5),
+            |h| [h, h / 2.],
+            false,
+        ),
+        (|s| s.size = [ALL; 2], |h| [2. * h, h], true),
+        (
+            |s| (s.size[1], s.max_size[0]) = (ALL, ALL),
+            |h| [2. * h, h],
+            true,
+        ),
+        (
+            |s| {
+                s.box_sizing = BoxSizing::BorderBox;
+                s.size[1] = ALL;
+                s.padding = [px(3.), px(5.), px(3.), px(5.)];
+            },
+            |h| [2. * h - 2., h],
+            false,
+        ),
+        (
+            |s| (s.size[1], s.min_size[0]) = (ALL, px(50.)),
+            |h| [50_f32.max(2. * h), h],
+            false,
+        ),
+    ];
+    // The container is 28 high by its style. Then its height, and the height inside it.
+    let containers: [(Edit, [f32; 2]); 6] = [
+        (|_| {}, [28., 28.]),
+        (
+            |s| (s.padding[0], s.padding[2]) = (px(4.), px(4.)),
+            [36., 28.],
+        ),
+        (
+            |s| {
+                s.box_sizing = BoxSizing::BorderBox;
+                (s.padding[0], s.padding[2]) = (px(4.), px(4.));
+            },
+            [28., 20.],
+        ),
+        (|s| s.min_size[1] = px(40.), [40., 40.]),
+        (|s| s.max_size[1] = px(10.), [10., 10.]),
+        (|s| s.flex_basis = px(40.), [40., 40.]),
+    ];
+    let lines = [FlexDirection::Row, FlexDirection::Column];
+    for (around, direction) in lines.into_iter().flat_map(|a| lines.map(|d| (a, d))) {
+        for (at, (shape, [height, inside])) in containers.iter().enumerate() {
+            // A flex basis is a height in a column only.
+            if at == 5 && around == FlexDirection::Row {
+                continue;
+            }
+            for (of, (edit, size, has_no_width)) in images.iter().enumerate() {
+                for width in [0., 320.] {
+                    let [mut wide, high] = size(*inside);
+                    if *has_no_width && width == 0. {
+                        wide = 0.;
+                    }
+                    let mut image = style(Display::Block);
+                    edit(&mut image);
+                    let mut root = fitted(width, direction, &image);
+                    root.0.flex_direction = around;
+                    let container = &mut root.2[0];
+                    container.0.size[1] = px(28.);
+                    shape(&mut container.0);
+                    container.2.truncate(1);
+                    for layout in LAYOUTS {
+                        let boxes = boxes(&layout(&root));
+                        let [[_, _, w, h], [_, _, image_w, image_h]] = [boxes[1], boxes[2]];
+                        let case = format!("{direction:?} {at} in {around:?}, image {of}, {width}");
+                        assert_eq!(
+                            [w, h, image_w, image_h],
+                            [wide, *height, wide, high],
+                            "{case}"
+                        );
+                    }
+                    // A column around the container can give it another height, and in a column the
+                    // fast path leaves most of these images to the general one.
+                    if [around, direction] == [FlexDirection::Row; 2] {
+                        assert_cold_with_flex(&root);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Limits and padding in percent change the height that the style of the container gives by what is
+/// around it. The boxes are Chromium's and Firefox's.
+#[test]
+fn an_image_of_its_containers_height_follows_percentages_in_it() {
+    let [tenth, half, all] = [0.1, 0.5, 1.].map(LengthValue::Percent);
+    let box_of = |edit: &dyn Fn(&mut BoxStyle), content| {
+        let mut s = style(Display::Flex);
+        edit(&mut s);
+        node(s, vec![content])
+    };
+    let in_row = |container: &dyn Fn(&mut BoxStyle), in_column: bool| {
+        let mut image = style(Display::Block);
+        image.size[1] = all;
+        let sized = |s: &mut BoxStyle| {
+            s.size[1] = px(28.);
+            container(s);
+        };
+        let mut content = box_of(&sized, host_image(image));
+        if in_column {
+            let column = |s: &mut BoxStyle| {
+                (s.flex_direction, s.size[1]) = (FlexDirection::Column, all);
+            };
+            content = box_of(&column, content);
+        }
+        let root = box_of(&|s| s.size = [px(200.), px(40.)], content);
+        let sizes = LAYOUTS.map(|layout| {
+            let boxes = boxes(&layout(&root));
+            [boxes.len() - 2, boxes.len() - 1].map(|of| [boxes[of][2], boxes[of][3]])
+        });
+        assert!(sizes.iter().all(|of| *of == sizes[0]), "{sizes:?}");
+        sizes[0]
+    };
+    let limited = in_row(&|s| s.max_size[1] = half, true);
+    assert_eq!(limited, [[40., 20.]; 2]);
+    let raised = in_row(&|s| s.min_size[1] = all, true);
+    assert_eq!(raised, [[80., 40.]; 2]);
+    let padded = |s: &mut BoxStyle| {
+        (s.box_sizing, s.padding[0]) = (BoxSizing::BorderBox, tenth);
+    };
+    assert_eq!(in_row(&padded, false), [[16., 28.], [16., 8.]]);
+}
+
+/// A column gives the container another height also where a `display: contents` box stands between
+/// the two. The boxes are Chromium's and Firefox's.
+#[test]
+fn a_column_gives_a_height_through_a_contents_box() {
+    let mut image = style(Display::Block);
+    image.size[1] = LengthValue::Percent(1.);
+    let mut container = style(Display::Flex);
+    (container.flex_direction, container.size[1]) = (FlexDirection::Column, px(62.));
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    (column.size[1], column.align_items) = (px(60.), AlignItems::Center);
+    let container = node(container, vec![host_image(image)]);
+    let contents = node(style(Display::Contents), vec![container]);
+    let root = node(column, vec![contents]);
+    for layout in LAYOUTS {
+        let boxes = boxes(&layout(&root));
+        assert_eq!([&boxes[1][2..], &boxes[2][2..]], [[120., 60.]; 2]);
+    }
+}
+
 /// An image in block flow whose width is given takes its height from its style, or else from that
 /// width after its limits. The fast path lays it out as an empty box of the size.
 #[test]
@@ -551,12 +710,12 @@ fn an_image_with_a_ratio_of_its_own_is_laid_out_as_another() {
                 let mut drawn = style(Display::Block);
                 drawn.align_self = AlignSelf::FlexStart;
                 edit(&mut drawn, half);
-                // Left to the general solver: percentages of a height in a grid, a width that a
-                // height gives in a grid or a block, and the natural width of a flex container.
+                // Left to the general solver: percentages of a height in a grid, and a width that a
+                // height gives in a grid or a block.
                 let skips = match container.display {
                     Display::Grid => drawn.size[1].is_percentage() || which == 2,
                     Display::Block => which == 2,
-                    _ => width == auto,
+                    _ => false,
                 };
                 let page = |image| {
                     let mut around = container.clone();
@@ -661,6 +820,30 @@ fn a_ratio_rounds_the_limited_natural_width_of_an_image() {
             for layout in LAYOUTS {
                 assert_eq!(boxes(&layout(&root))[1][2], wide, "{display:?} {width:?}");
             }
+        }
+    }
+}
+
+/// A flex container as wide as such an image takes its rounded width: 33.3 wide, the image is 24.953
+/// high, which gives it a width of 33.281.
+#[test]
+fn a_flex_container_is_as_wide_as_an_image_whose_width_its_ratio_rounds() {
+    let auto = LengthValue::Auto;
+    for (limits, expected) in [([auto, px(33.3)], 33.28125), ([px(50.3), auto], 50.296875)] {
+        let mut photo = style(Display::Block);
+        (photo.min_size[0], photo.max_size[0]) = (limits[0], limits[1]);
+        let mut photo = host_image(photo);
+        photo.0.aspect_ratio = Some(AspectRatio::new(4., 3.));
+        photo.0.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: false,
+        };
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        let mut around = column.clone();
+        around.align_items = AlignItems::FlexStart;
+        let root = node(around, vec![node(column, vec![photo])]);
+        for layout in LAYOUTS {
+            assert_eq!(boxes(&layout(&root))[1][2], expected, "{limits:?}");
         }
     }
 }

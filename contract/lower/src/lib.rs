@@ -177,7 +177,7 @@ pub mod termination;
 mod text_children;
 mod theme;
 mod timers;
-pub use timers::timer_interval;
+pub use timers::{timer_interval, unowned_schedules};
 mod tips;
 mod tools;
 pub use tools::SKIPPED as TOOL_SKIPS;
@@ -781,9 +781,6 @@ fn lower_body<'a>(
         let slot = l.b.slot(&m.name, ot, init);
         let id = l.b.mutation(&m.name, slot, t);
         if ex.instance_mutations.contains(&m.name) {
-            if let (Owner::Arm { tag, .. }, _) = ex.requests[&m.name] {
-                l.sharing.mutation_arms.insert(tag);
-            }
             // A keyed owner holds the keys of its outstanding sends, any other a flag.
             let (pending, idle) = match root_types.send_keys.get(&i) {
                 Some(key) => (
@@ -866,7 +863,7 @@ fn lower_body<'a>(
     }
     let has_account_partition = file.collections().iter().any(|c| c.partition.is_some());
     l.kept_mutations(root, &scope)?;
-    l.resource_args(root, &scope, &ex.owned, has_account_partition)?;
+    l.resource_args(root, &scope, ex, has_account_partition)?;
     // @ref LLP 1048.003 D6 — a declared placeholder is a row of its own,
     // after every authored row; its arguments read no state.
     for (i, r) in root.resources.iter().enumerate() {
@@ -1351,7 +1348,7 @@ impl<'a> Lowerer<'a> {
             Err(e) => return Err(e),
         };
         self.swap_inside(&mut inside);
-        let mut next = 0;
+        let mut next = step.first_child;
         let depth = self.inherited_styles.len();
         if !step.carried.is_empty() {
             self.inherited_styles.push(step.carried);

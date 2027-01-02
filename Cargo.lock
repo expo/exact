@@ -1533,6 +1533,7 @@ dependencies = [
  "exact-loader",
  "exact-markdown",
  "exact-motion",
+ "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",
  "exact-partition-writer",
@@ -1891,6 +1892,7 @@ name = "exact-apple-origin"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-apple-keychain",
  "exact-apple-session",
  "exact-apple-shown",
  "exact-collection-door",
@@ -2324,6 +2326,8 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "toml",
+ "unicode-segmentation",
+ "unicode-width",
  "url",
  "wat",
  "windows-sys 0.61.2",
@@ -2409,6 +2413,7 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-cost",
  "exact-kernel-style",
+ "exact-layout",
  "exact-macos",
  "exact-plan",
  "exact-scene",
@@ -3403,6 +3408,7 @@ name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "cfg-expr",
  "contract-syntax",
  "exact-grants",
  "exact-js-api",
@@ -4483,7 +4489,7 @@ name = "exact-session"
 version = "0.1.0"
 dependencies = [
  "base64",
- "caltrain-data",
+ "caltrain",
  "chrono",
  "contract",
  "contract-lower",
@@ -4620,7 +4626,6 @@ dependencies = [
 name = "exact-session-verify"
 version = "0.1.0"
 dependencies = [
- "caltrain-data",
  "contract",
  "contract-analyze",
  "contract-certify",
@@ -4635,7 +4640,6 @@ dependencies = [
  "exact-core-plan",
  "exact-core-route",
  "exact-data-actor-api",
- "exact-data-seam",
  "exact-diag",
  "exact-engine-api",
  "exact-engine-carrier",

@@ -114,7 +114,7 @@ pub(in crate::desktop) type Link<'a> = &'a dyn Fn() -> Result<start::Linked<'a>,
 /// the digest of its package.
 #[cfg(feature = "providers")]
 pub(in crate::desktop) fn run_linked(identity: [u8; 32], linked: Link<'_>) -> Result<(), String> {
-    run_with::<false>(api::Provider::Providers, true, Some((identity, linked)))
+    run_with::<{ super::LINKED_MOTION }>(api::Provider::Providers, true, Some((identity, linked)))
 }
 
 /// Where the app opens, and a flag or the answer of the browser.
