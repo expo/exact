@@ -247,13 +247,16 @@ fn fills_block(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
         LeafSizing::Block { .. } => true,
         _ => false,
     };
+    let mut around = tree.parent(node).filter(|_| can_fill);
+    while let Some(parent) = around {
+        match tree.style(parent).display {
+            // What is in such a box stands in the box around it.
+            Display::Contents => around = tree.parent(parent),
+            Display::Block | Display::FlowRoot | Display::InlineBlock | Display::TableCell => break,
+            _ => return false,
+        }
+    }
     can_fill
-        && tree.parent(node).is_none_or(|p| {
-            matches!(
-                tree.style(p).display,
-                Display::Block | Display::FlowRoot | Display::InlineBlock | Display::TableCell
-            )
-        })
 }
 
 pub(crate) fn frame(kind: &QuestionKind, source: Option<Source>) -> Box<dyn SolverFrame> {
@@ -351,8 +354,12 @@ pub fn measure_leaf_cached(
         let style = tree.style(node);
         if style.leaf_sizing.is_replaced() {
             // A memo keeps no answer with a ratio. At a given size only the baseline is unknown.
-            let answer = src.measure(known).ok().filter(|m| m.valid(known))?;
-            return Some((width, width, height, answer.baseline));
+            let baseline = if src.is_picture() {
+                None
+            } else {
+                src.measure(known).ok().filter(|m| m.valid(known))?.baseline
+            };
+            return Some((width, width, height, baseline));
         }
         if is_unread(tree, node, style) {
             return Some((width, width, height, Some(Baselines::UNREAD)));
@@ -895,11 +902,15 @@ fn answer_complex(
     // A default width gives an image a height, and that its width.
     let round_trip_default =
         cyclic_preferred && !answer.has_natural_size && style.size[0].is_percentage_in(calc);
-    // An image without a natural size fills its offer. One that has not loaded does not beside a
-    // percentage width: as an item it can then shrink to nothing.
+    // An image without a natural size fills its offer. One that has not loaded does not where its
+    // style gives it a width or a height: as an item it can then shrink to nothing.
+    let given = |a: usize| {
+        let size = resolve_length(style.size[a], space.percent_basis[a], calc);
+        matches!(size, Ok(Some(_)))
+    };
     let fills_offer = has_ratio
         && !answer.has_natural_size
-        && (answer.size[0] != ZERO || !style.size[0].reads_basis(calc));
+        && (answer.size[0] != ZERO || !(given(0) || given(1)));
     if replaced && !answer.has_natural_size && has_ratio {
         answer.contributions[0].min_content = ZERO;
         if !style.size[0].reads_basis(calc) {

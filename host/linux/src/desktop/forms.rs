@@ -3,7 +3,6 @@ use super::*;
 pub(super) mod color;
 pub(super) mod files;
 pub(super) mod picker;
-pub(super) use super::holder::{holder, Holder};
 use exact_core_engine::forms::{Choice, Choices};
 use gtk4::{
     gio, DropDown, FlattenListModel, ListHeader, ListItem, SignalListItemFactory, StringList,
@@ -377,7 +376,7 @@ pub(super) struct Form {
 }
 
 struct Drag {
-    holder: Holder,
+    holder: gesture::Holder,
     from: f64,
     offered: f64,
     /// Where the pointer was last, for a pointer that the app hears.
@@ -530,9 +529,12 @@ impl Slide {
 
     fn press(&self, event: &gdk::Event) {
         let mut drag = self.drag.borrow_mut();
-        if let (None, Some(holder)) = (drag.as_ref(), holder(event)) {
+        if let (None, Some(holder)) = (drag.as_ref(), gesture::holder(event)) {
             let from = self.widget.value();
-            let told = matches!(holder, Holder::Button(1) | Holder::Touch(_));
+            let told = matches!(
+                holder,
+                gesture::Holder::Button(1) | gesture::Holder::Touch(_)
+            );
             let contact = told.then(|| contact(self.widget.upcast_ref(), event));
             let contact = contact.flatten();
             *drag = Some(Drag {
@@ -575,7 +577,7 @@ impl Slide {
     fn held_by(&self, event: &gdk::Event) -> bool {
         let drag = self.drag.borrow();
         drag.as_ref()
-            .is_some_and(|drag| Some(&drag.holder) == holder(event).as_ref())
+            .is_some_and(|drag| Some(&drag.holder) == gesture::holder(event).as_ref())
     }
 
     fn release(&self) {
@@ -605,8 +607,8 @@ pub(super) fn contact(widget: &Widget, event: &gdk::Event) -> Option<Contact> {
     let pen = event
         .device()
         .is_some_and(|device| device.source() == gdk::InputSource::Pen);
-    let pointer = match holder(event) {
-        Some(Holder::Touch(_)) => PointerType::Touch,
+    let pointer = match gesture::holder(event) {
+        Some(gesture::Holder::Touch(_)) => PointerType::Touch,
         _ if pen => PointerType::Pen,
         _ => PointerType::Mouse,
     };
@@ -621,7 +623,7 @@ pub(super) fn contact(widget: &Widget, event: &gdk::Event) -> Option<Contact> {
         pointer,
         pressure: pressure.map_or(0.5, |p| p.clamp(0., 1.) as f32),
         moved: [0.; 2],
-        aim: at.border,
+        aim: native::aim::over(widget, event, &at),
     })
 }
 

@@ -2015,7 +2015,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | --- | --- |
 | `:hover` | Web, iOS, macOS, Android and Linux. iOS and macOS draw `opacity`, `scale` and `background-color`, with [limits on colour roles](styles.md#states). Android and Linux draw every row but `box-shadow` and `outline`. |
 | `:focus-visible` | Web, iOS, macOS and Linux. iOS and macOS draw `opacity`, `scale` and `background-color` on a keyboard stop. iOS also draws a [solid outline](styles.md#states). Linux draws every row but `box-shadow` and `outline`. The other hosts accept the block and show the resting style. |
-| `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
+| `:active` | All six. iOS, macOS, Android and Linux take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows takes `opacity` and `scale` only. |
 | `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:has(:active)` | Web and iOS. A literal `background-color` on the container while a descendant is pressed. |
 | `:disabled`, `:checked`, `:destructive` | All five, Windows. `:destructive` reads a `button`'s [`destructive` flag](styles.md#states), and other elements refuse it. |
@@ -3295,8 +3295,14 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 ### Links, sharing and files
 
 On iOS, macOS, Windows and the web, declare `mutation outcome as shape string` and use
-`send outcome = share(url=link)` inside an action. Leave out `preview=` when using `send`.
+`send outcome = share(url=link)` inside an action.
 Disable the button with `disabled=pending(outcome)` while the sheet is open.
+
+On iOS and macOS, `send outcome = share(title="Weekly Summary", files=["#report"], preview="#thumb")`
+shows the thumbnail and suggests `Weekly Summary.png` for the report. The title also
+appears without a thumbnail. The web ignores `preview=` and refuses element pictures
+in `files=`. Guard the picture with `page.canSharePictures` from `exactPage()` and
+share text or a link in the other branch.
 
 On iOS and macOS, resume the task when the activity or service reports `"completed"`.
 Dismissing the picker or cancelling the composer gives `"cancelled"`. Both values run

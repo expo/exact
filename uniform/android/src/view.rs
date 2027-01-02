@@ -9,11 +9,11 @@ use crate::{
     looks::Looks,
     pace::Due,
     screen::Screen,
-    surface::{Gpu, Surface, ends},
+    surface::{Gpu, LETTERS, Surface, ends},
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
-use exact_painted::{APART, Part, Read, movers};
+use exact_painted::{APART, Part, Read};
 use exact_scene::{Kind, Placed, Revision, Snapshot, flag};
 use exact_uniform::{
     Again, Bytes, Card, Encoded, Face, Letter, LetterKey, Page, Picture, Pictures, Port, Pull,
@@ -25,8 +25,9 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     ffi::{CString, c_char, c_int},
+    fs,
     path::PathBuf,
-    sync::{Arc, mpsc::Receiver},
+    sync::{Arc, Once, mpsc::Receiver},
 };
 
 /// The number of the page among what a view shows.
@@ -206,14 +207,17 @@ pub struct View {
 }
 
 impl View {
-    /// Begins what [`Self::open`] waits for.
+    /// Begins as [`Gpu::prepare`] says, and reads the letters that the last start drew.
     pub fn prepare(cache: PathBuf) {
+        static START: Once = Once::new();
+        let letters = cache.with_extension(LETTERS);
         Gpu::prepare(cache);
+        START.call_once(|| exact_uniform::begin_start(&fs::read(letters).unwrap_or_default()));
     }
 
     /// Opens a view that keeps its compiled shaders in a file, which only this app can write. What it gives besides is as
     /// [`Gpu::open`] says.
-    pub fn open(cache: PathBuf) -> Result<(Self, Option<Receiver<()>>), String> {
+    pub fn open(cache: PathBuf) -> Result<(Self, Receiver<()>), String> {
         let (gpu, compiled) = Gpu::open(cache)?;
         let view = Self {
             scene: Snapshot::default(),
@@ -1087,10 +1091,10 @@ impl View {
     /// Gives a surface of its own to each box that moves, and to no other. Whether that changed any.
     fn split(&mut self) -> bool {
         let hosts = self.roots.values().flatten().map(|moved| moved.node);
-        let mut parts: QuickSet<u32> = movers(&self.scene)
-            .chain(hosts.clone())
-            .chain(self.views.iter().copied())
-            .collect();
+        let hosts = hosts.chain(self.views.iter().copied());
+        let only_page =
+            self.left.is_empty() && self.roots.len() == 1 && self.roots.contains_key(&PAGE);
+        let mut parts = first::surfaces(&self.scene, only_page, hosts.clone());
         let around =
             |part| std::iter::successors(self.scene.parent(part), |at| self.scene.parent(*at));
         self.faded.retain(|faded| {
@@ -1103,9 +1107,7 @@ impl View {
             !self.roots.contains_key(node) && self.scene.window_frame(*node).is_some()
         });
         if parts.len() > MOST {
-            let required = hosts
-                .chain(self.views.iter().copied())
-                .chain(self.faded.iter().copied());
+            let required = hosts.chain(self.faded.iter().copied());
             parts = first::limited(&self.scene, parts, required, MOST);
             self.say(format!("more than {MOST} boxes that move"));
         }

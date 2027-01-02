@@ -1,5 +1,5 @@
 use crate::{Blurred, Item, Outline, QuickMap, Ramp, border::Covering, quick::Quick, shade::Piece};
-use exact_uniform_text::{GlyphKey, Mask, rasterize};
+use exact_uniform_text::{GlyphKey, Mask};
 use std::{cell::RefCell, collections::VecDeque, sync::Arc};
 
 /// How many bytes of letters stay for the next atlas: more than the letters of a few pages.
@@ -20,7 +20,7 @@ impl Drawn {
         if let Some(mask) = self.masks.get(key) {
             return mask.clone();
         }
-        let mask = rasterize(key);
+        let mask = crate::kept::letter(key);
         self.bytes += bytes(&mask);
         self.masks.insert(*key, mask.clone());
         self.order.push_back(*key);
@@ -254,7 +254,7 @@ fn shelve(side: u32, texture: usize, shelves: &mut Vec<Shelf>, mask: &Mask) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_uniform_text::Face;
+    use exact_uniform_text::{Face, rasterize};
 
     #[test]
     fn letters_stay_for_the_next_atlas_until_there_are_too_many() {
