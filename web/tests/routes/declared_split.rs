@@ -516,6 +516,21 @@ fn only_the_sidebar_destination_is_current_on_a_cold_link() {
     assert!(!pane(&html, "stats").contains("aria-current"));
 }
 
+#[test]
+fn a_drawing_is_no_second_match_for_the_sidebar_destination() {
+    let button = "          button `Add";
+    let source = SIDEBAR.replacen(
+        button,
+        &format!(
+            "          svg viewBox=\"0 0 10 10\" width=10 height=10:\n            use href=\"/deck\"\n{button}"
+        ),
+        1,
+    );
+    let html = release(&source, "deck/index.html");
+    assert!(html.contains("<use"));
+    assert!(pane(&html, "deck").contains(r#"aria-current="page""#));
+}
+
 const SPLIT_DEFAULT: &str = r#"routes nav:
   library "/" split Library width=240 minWidth=600 default=all render=build:
     all "/all" Decks render=build

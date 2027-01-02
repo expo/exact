@@ -35,6 +35,8 @@ fn a_sheet_and_its_children_are_sidebar_actions() {
     books "/books" modal-on-compact Page
     stats "/stats" modal Page:
       chart "/stats/chart" Page
+  redirect "/d/:id" -> deck
+  redirect "/usage" -> stats
 component App:
   view:
     main:
@@ -53,6 +55,7 @@ component Deck(id: string):
         "/deck/42",
         "/deck/42?tab=1",
         "/deck/42#top",
+        "/d/42",
         "/books",
         "/books?tab=1",
         "/books#top",
@@ -65,6 +68,7 @@ component Deck(id: string):
         "/stats?tab=1",
         "/stats#top",
         "/stats/chart",
+        "/usage",
         "/missing",
     ] {
         assert!(reader.sidebar_action(path), "{path}");

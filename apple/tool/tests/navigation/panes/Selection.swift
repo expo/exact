@@ -15,8 +15,13 @@ final class Observe: XCTestCase {
     XCTAssertFalse(stats.isSelected)
     XCTAssertTrue(deep.isSelected)
     XCTAssertTrue(deep.isHittable, "\(deep.frame)")
+    // The fixture insets the list by 42 points at the top and 24 at the bottom.
+    let list = app.scrollViews["list"].frame
+    XCTAssertLessThanOrEqual(deep.frame.maxY, list.maxY - 24 + 0.5, "\(deep.frame) in \(list)")
     app.buttons["Select Trees"].tap()
     XCTAssertTrue(trees.isHittable)
+    XCTAssertGreaterThanOrEqual(
+      trees.frame.minY, list.minY + 42 - 0.5, "\(trees.frame) in \(list)")
     XCTAssertTrue(trees.isSelected)
     XCTAssertFalse(stats.isSelected)
     stats.tap()

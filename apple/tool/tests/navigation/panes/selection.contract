@@ -21,7 +21,7 @@ component Library:
     nav = push(nav, "/compose")
   view:
     column navigationScroll="decks" height="100%":
-      list id="decks" listStyle="sidebar" flex=1 min-height=0:
+      list id="decks" testId="list" listStyle="sidebar" -exact-scroll-content-inset="42px 0px 24px" flex=1 min-height=0:
         section:
           header:
             text "Decks"

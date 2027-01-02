@@ -327,10 +327,13 @@ extension ExactMacAppDelegate {
     check(window.makeFirstResponder(list.flippedDoc), "return to Birds")
     send("k", 40, .command)
     until("shortcut from sidebar") { !darkScheme() }
+    // The list holds a key until a slow worker answers the app's shortcut.
     key(.end, 119)
-    check(first.maxY < clip.bounds.minY, "End left Birds visible")
+    until("End hides Birds") { first.maxY < clip.bounds.minY }
     send("b", 11)
-    check(first.minY >= clip.bounds.minY + clip.contentInsets.top, "reveal selected Birds")
+    until("reveal selected Birds") {
+      first.minY >= clip.bounds.minY + clip.contentInsets.top
+    }
 
     stamp += 2
     send(" ", 49)

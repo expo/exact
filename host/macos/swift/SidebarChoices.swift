@@ -60,7 +60,6 @@ func sidebarChoices(
       title: action.title, target: list, action: #selector(SidebarChoiceList.picked(_:)))
     button.isEnabled = action.enabled
     button.hasDestructiveAction = action.style == 2
-    if action.preferred { button.keyEquivalent = "\r" }
     if action.style == 1 { button.keyEquivalent = "\u{1b}" }
     button.tag = index
     choices.controls.append(button)
@@ -71,7 +70,7 @@ func sidebarChoices(
   guard
     dialogs.nativePopovers.show(
       id, host: host, content: list, anchor: (row, row.bounds), item: nil,
-      edge: .maxY, transient: spec.closedBy != 0,
+      edge: .maxY, transient: spec.closedBy == 2,
       onClose: { [weak dialogs] id, _ in
         // AppKit can force the popover closed with its window.
         dialogs?.dismissDialog(id, notifyClose: true)

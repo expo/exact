@@ -38,7 +38,10 @@ pub(crate) fn current(
     let mut rows: Vec<_> = list.child_nodes().collect();
     let mut found = None;
     while let Some(row) = rows.pop() {
-        if row.props.str(PropId::ListStyle) == Some("sidebar") {
+        // The `href` of an SVG `use` names a drawing.
+        if row.props.str(PropId::ListStyle) == Some("sidebar")
+            || row.node_type == exact_kernel_style::NodeType::SvgUse
+        {
             continue;
         }
         let target = row

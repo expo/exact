@@ -1269,7 +1269,8 @@ impl<'a> Reader<'a> {
         #[cfg(any(not(exact_core_product), exact_sidebar_links))]
         if let Some(routes) = self.routes {
             use exact_plan::RoutePresentation::{FullScreen, Sheet};
-            let Some(index) = routes.table.matches_pattern_index(href) else {
+            let href = routes.resolve_redirect(href);
+            let Some(index) = routes.table.matches_pattern_index(&href) else {
                 return true;
             };
             let mut route = &self.plan.routes[index];
