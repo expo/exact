@@ -1368,8 +1368,22 @@ fn a_check_without_a_host_refuses_the_import_that_a_page_runs() {
         }
     }
     app.write("app.ts", script);
-    // The second page runs an action of its own with the name of the export.
+    app.write(
+        "word.contract",
+        "members App:\n  resource word = read() as shape bool else empty()\n",
+    );
     for page in [
+        "component App:\n  members \"./word.contract\"\n  view:\n    text (word ? \"yes\" : \"no\")\n",
+        "routes nav:\n  item \"/item/:id\" render=build pages=read()\ncomponent App:\n  view:\n    text \"Hello\"\n",
+    ] {
+        app.write("app.contract", page);
+        let refused = [(UNSUPPORTED.into(), "local/lens".into())];
+        assert_eq!(refusals(&app, Some("web")), refused, "{page}");
+    }
+    // The other pages run an action of their own with the name of the export. Only a component that
+    // they do not show reads the source.
+    for page in [
+        "component App:\n  state count = 0\n  action read:\n    count = 1\n  action first:\n    read()\n  view:\n    button \"Count\" press=first\ncomponent Spare:\n  resource word = read() as shape bool else empty()\n  view:\n    text (word ? \"yes\" : \"no\")\n",
         "component App:\n  view:\n    text \"Hello\"\n",
         "component App:\n  state count = 0\n  action read:\n    count = 1\n  action first:\n    read()\n  view:\n    button \"Count\" press=first\n",
     ] {
@@ -1378,6 +1392,8 @@ fn a_check_without_a_host_refuses_the_import_that_a_page_runs() {
             assert_eq!(refusals(&app, target), [], "{page} {target:?}");
         }
     }
+    app.write("app.contract", "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page\n  state count = 0\n  action read:\n    count = 1\n  action first:\n    read()\n  view:\n    column:\n      button \"Count\" press=first\n      if page.platform == \"ios\":\n        Phone()\ncomponent Phone:\n  resource word = read() as shape bool else empty()\n  view:\n    text (word ? \"yes\" : \"no\")\n");
+    assert_eq!(refusals(&app, Some("web")), [], "an arm of iOS");
 }
 
 /// An import without a name asks nothing of app.json. The web publisher refuses it if the page runs it.

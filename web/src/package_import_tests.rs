@@ -520,6 +520,10 @@ const SHARES: &str = "component App:\n  action send:\n    share(text=\"Report\",
 const LINKS: &str = "component App:\n  action go:\n    share(text=\"Report\")\n  action first:\n    go()\n  view:\n    button \"Share\" press=first\n";
 /// The page runs an action with the name of an export of `app.ts`.
 const OWN_GO: &str = "component App:\n  state count = 0\n  action go:\n    count = 1\n  action first:\n    go()\n  view:\n    button \"Count\" press=first\n";
+/// The same page, beside a component that reads the export and that it does not show.
+const SPARE_GO: &str = "component App:\n  state count = 0\n  action go:\n    count = 1\n  action first:\n    go()\n  view:\n    button \"Count\" press=first\ncomponent Spare:\n  resource size = go() as shape number else empty()\n  view:\n    text `${size}`\n";
+/// The same page, which shows that component on iOS.
+const PHONE_GO: &str = "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page\n  state count = 0\n  action go:\n    count = 1\n  action first:\n    go()\n  view:\n    column:\n      button \"Count\" press=first\n      if page.platform == \"ios\":\n        Phone()\ncomponent Phone:\n  resource size = go() as shape number else empty()\n  view:\n    text `${size}`\n";
 /// The page never shows `Spare`.
 const SPARE: &str = "component App:\n  view:\n    text \"Hello\"\ncomponent Spare:\n  state names = \"\"\n  action receive(files: Picked[]):\n    names = \"chosen\"\n  view:\n    column:\n      input type=\"file\" change=receive aria-label=\"File\"\n      text names\n";
 
@@ -608,6 +612,10 @@ fn each_import_that_a_page_cannot_run_is_marked_where_it_stands() {
                 "import { measure } from 'local/lens';\nexport const go = async () => measure();\n";
             let name = format!("{setting}an action of the same name");
             judge(name, settings, LENS, &[], OWN_GO, script, "");
+            let name = format!("{setting}an action, and a source of a component not shown");
+            judge(name, settings, LENS, &[], SPARE_GO, script, "");
+            let name = format!("{setting}an action, and a source of an iOS component");
+            judge(name, settings, LENS, &[], PHONE_GO, script, "");
         }
         for (script, runs) in [
             (format!("«import '{LENS}';»{GO}"), true),

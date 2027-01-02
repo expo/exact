@@ -1,20 +1,54 @@
 //! The packages that TypeScript imports and the web does not have.
 use super::{line_span, Loader, Origin, Walked};
 use crate::{sources::platform::EntryCalls, PreflightDiagnostic};
+use contract_syntax::File;
 use exact_module_schema::local::page_script;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 impl Loader<'_, '_> {
+    /// The sources that the routes and the reached components ask for. A name that they only run as
+    /// an action or a command is not among them, whatever another component asks for.
+    fn requested(&self, names: &[String]) -> BTreeSet<String> {
+        let mut requested = BTreeSet::new();
+        let mut collect = |unit: usize, mut file: File| {
+            let names = contract_syntax::scope::requested_sources(&mut file).into_iter();
+            requested.extend(names.filter(|name| !self.names_module(unit, name)));
+        };
+        let routes = self.units[0].file.routes.clone();
+        collect(
+            0,
+            File {
+                routes,
+                ..File::default()
+            },
+        );
+        for (unit, index) in self.reached(self.imports.as_ref(), true, names).1 {
+            let loaded = &self.units[unit];
+            let parts = loaded.parts.iter().filter(|part| part.component == index);
+            let members =
+                parts.map(|part| (part.unit, self.units[part.unit].file.members.as_ref()));
+            let own = (unit, Some(&loaded.file.components[index]));
+            for (unit, component) in std::iter::once(own).chain(members) {
+                let mut file = File::default();
+                file.components.extend(component.cloned());
+                collect(unit, file);
+            }
+        }
+        requested
+    }
+
     /// Refuse the import of such a package where a page that runs `app.ts` has it. A page that does
     /// not run `app.ts` leaves the package out, as it does a call for another platform. The web
     /// publisher refuses what only it can judge: an import without a name, which one setting of
-    /// app.json erases, and the import of a page that runs `app.ts` only for its files.
+    /// app.json erases, and the import of a page that runs `app.ts` only for its files. The units
+    /// hold the components as the web selects them.
     pub(in crate::sources) fn select_page_script(
         &mut self,
         files: &[Walked],
         compiled: &BTreeSet<String>,
         manifest: &Value,
+        names: &[String],
         calls: &mut EntryCalls,
     ) {
         let bare: BTreeSet<_> = files
@@ -46,16 +80,7 @@ impl Loader<'_, '_> {
         }
         let library = exact_library_build::sources(self.app_root, exact_library_build::Host::Web)
             .unwrap_or_default();
-        let mut named = BTreeSet::new();
-        for unit in 0..self.units.len() {
-            let names = contract_syntax::scope::requested_sources(&mut self.units[unit].file);
-            named.extend(
-                names
-                    .into_iter()
-                    .filter(|name| !self.names_module(unit, name)),
-            );
-        }
-        let run = calls.run.get_or_insert_with(|| calls.written.clone());
+        calls.run.get_or_insert_with(|| calls.written.clone());
         let requests: BTreeSet<_> = self
             .units
             .iter()
@@ -63,9 +88,8 @@ impl Loader<'_, '_> {
             .filter(|source| !source.lines.is_empty())
             .map(|source| &source.name)
             .collect();
-        let sources = named.iter().any(|name| {
-            run.contains_key(name)
-                && name != "empty"
+        let sources = self.requested(names).iter().any(|name| {
+            name != "empty"
                 && !exact_plan::host_owned_source(name)
                 && !requests.contains(name)
                 && !library.contains(name)
