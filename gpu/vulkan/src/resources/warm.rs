@@ -5,7 +5,8 @@
 //! every thread that makes a product's pipelines has first made and destroyed this one: the
 //! thread that owns the device as the device opens, and a kept thread as it starts. The
 //! pipeline is no product's: two modules of its own, a layout with no set and one colour
-//! target, made with no pipeline cache.
+//! target, made with no pipeline cache. A device whose saved cache loaded warms no thread,
+//! as its pipelines come from there, and some drivers read in their compiler for this one.
 use super::*;
 use crate::{kept, presentation_mode::Warmth};
 
@@ -29,9 +30,9 @@ pub(crate) struct Launch<W: Warmth> {
 }
 
 impl<W: Warmth> Launch<W> {
-    /// Opens with the calling thread warmed, or fails where warming it lost the device. A
-    /// device a probe's setting opened cold warms nothing and has nothing to warm from until
-    /// the probe asks.
+    /// Opens with the calling thread warmed unless a saved cache loaded, or fails where
+    /// warming it lost the device. A device a probe's setting opened cold warms nothing and
+    /// has nothing to warm from until the probe asks.
     pub fn open(cx: &Rc<ffi::Context>) -> ffi::Result<Self> {
         let mut launch = Self {
             kept: kept::Kept::default(),
@@ -44,7 +45,9 @@ impl<W: Warmth> Launch<W> {
         if launch.placed {
             return Ok(launch);
         }
-        launch.warm(cx)?;
+        if !cx.saved {
+            launch.warm(cx)?;
+        }
         Ok(launch)
     }
 

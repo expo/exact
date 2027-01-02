@@ -5,6 +5,8 @@ use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, Opcode, Value};
 use std::path::Path;
 
+mod long_chains;
+
 struct Empty;
 impl DataSource for Empty {
     fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {

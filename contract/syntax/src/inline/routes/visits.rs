@@ -8,6 +8,7 @@ pub(in crate::inline) fn visit_inputs(
     root: &super::Component,
     owners: &[super::Owner],
     visits: &std::collections::BTreeMap<String, (super::Owner, String)>,
+    (file, calls): (&File, &[crate::inline::OwnedRow]),
     refused: &mut super::super::Refused,
 ) -> Vec<(usize, usize, bool)> {
     use super::Owner;
@@ -60,6 +61,21 @@ pub(in crate::inline) fn visit_inputs(
                     span: r.span,
                 }
             };
+            // A key cannot help a state that starts from what only the arm has.
+            let outside = |why: &str| {
+                let Some(call) = calls.iter().find(|row| keyed && row.name == r.name) else {
+                    return refuse(why);
+                };
+                let resource = r.name.split('#').next().unwrap();
+                let input = name.split('#').next().unwrap();
+                let called = file.components.iter().find(|c| c.name == call.component);
+                let caller = called.map_or(call.component.as_str(), |c| c.declared_name());
+                super::SyntaxError {
+                    id: "syntax-child-request-state",
+                    message: format!("`{caller}`'s resource `{resource}` follows a state that starts from `{input}`, which an arm around this call owns or binds. Pass `{caller}` a value from outside the arm, or ask in a component outside it and pass the answer."),
+                    span: call.span,
+                }
+            };
             let Some(&slot) = slots.get(name.as_str()) else {
                 if before.is_some() && settled.contains(name.as_str()) {
                     refused.push((r.name.clone(), refuse("before its input state initializes")));
@@ -79,7 +95,7 @@ pub(in crate::inline) fn visit_inputs(
                     continue 'request;
                 }
                 if name.contains('#') && name != *entry && !settled.contains(name.as_str()) {
-                    refused.push((r.name.clone(), refuse("outside its visit")));
+                    refused.push((r.name.clone(), outside("outside its visit")));
                     continue 'request;
                 }
                 continue;
@@ -88,7 +104,7 @@ pub(in crate::inline) fn visit_inputs(
                 continue;
             }
             if owners[slot] != *owner || !matches!(owner, Owner::Arm { .. }) {
-                refused.push((r.name.clone(), refuse("from another owner")));
+                refused.push((r.name.clone(), outside("from another owner")));
                 continue 'request;
             }
             if before.is_some_and(|i| slot >= i) {

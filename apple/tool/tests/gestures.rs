@@ -20,6 +20,12 @@ fn list_menu_targets_the_held_row_or_its_selection() -> Result<()> {
 }
 
 #[test]
+#[ignore = "drags a photo on an owned simulator"]
+fn winning_pan_moves_the_sheet_before_release() -> Result<()> {
+    drag_test("gestures/photo-pan", "photo-pan", "testPhotoPan")
+}
+
+#[test]
 #[ignore = "pinches a grid and scrolls it on an owned simulator"]
 fn pinch_grid() -> Result<()> {
     drag_test("gestures/d2-pinch-rest", "d2-pinch-rest", "testPinchGrid")
@@ -237,6 +243,8 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     );
     assert_eq!(samples["rotation"], serde_json::json!([1, 0]));
     assert_eq!(samples["ends"], "a150a100b100");
+    assert_eq!(samples["stranded"], 0);
+    assert_eq!(samples["midpointOfPinch"], "120,240/1");
     assert_eq!(samples["blocks"], true);
     let destinations = &samples["destinations"];
     for name in [

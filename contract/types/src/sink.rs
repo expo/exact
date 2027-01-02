@@ -42,6 +42,10 @@ impl Refusal for TypeError {
     fn names(&self, id: &str) -> bool {
         self.id == id
     }
+
+    fn places(&self, id: &str, at: &mut Vec<Span>) {
+        at.extend(self.names(id).then_some(self.span));
+    }
 }
 
 impl std::fmt::Display for TypeError {
