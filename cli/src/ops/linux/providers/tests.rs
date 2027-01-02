@@ -444,7 +444,9 @@ fn an_app_with_packages_links_the_player_only_if_it_moves_something() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        fs::write(root.join("app.json"), manifest).unwrap();
+        let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        manifest["grants"] = serde_json::json!(["clipboard.write"]);
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
         let (head, view) = source.split_once("  view:\n").unwrap();
         let build = |moves: &str| {
             let action = match head.contains("  action share:") {
