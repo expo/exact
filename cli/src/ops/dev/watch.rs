@@ -268,6 +268,7 @@ pub struct InputWatch {
     seen: Snapshot,
     scratch: Snapshot,
     watch_ios: bool,
+    web_scripts: Option<Box<WebScripts>>,
     scripts: Option<Box<exact_js_ts_build::calls::WatchInputs>>,
     ts_imports: Option<Vec<(PathBuf, Option<Stamp>)>>,
     data: Option<Data>,
@@ -359,6 +360,7 @@ impl InputWatch {
             surface_path,
             readers: BTreeMap::new(),
             watch_ios: false,
+            web_scripts: None,
             scripts: None,
             ts_imports: None,
             data: None,
@@ -417,6 +419,14 @@ impl InputWatch {
     /// made, and show nothing if so. The save stays pending, and [`Self::rebuild`] builds it next.
     /// A build that a person asked for is always shown, and so is one after [`HOLD`].
     pub fn superseded(&mut self) -> bool {
+        self.superseded_by(None)
+    }
+
+    fn web_only(&self) -> bool {
+        !self.watch_ios && self.ts_imports.is_none() && self.data.is_none()
+    }
+
+    pub(super) fn superseded_by(&mut self, web: Option<&[PathBuf]>) -> bool {
         let over = |since: SystemTime| since.elapsed().map_or(true, |held| held >= HOLD);
         if self.changed.is_none() || self.held.is_some_and(over) {
             return false;
@@ -430,7 +440,14 @@ impl InputWatch {
         );
         // A file that was written again with the same contents replaces nothing.
         let data = self.data.as_ref().map(Data::read);
-        let newer = self.differing(data.as_ref()).iter().any(|path| {
+        let mut edits = self.differing(data.as_ref());
+        // A save can introduce an import. Only this build knows which scripts it read.
+        if let Some(paths) = web.filter(|_| self.web_only() && !edits.is_empty()) {
+            if let Some(scripts) = WebScripts::new(&self.root, paths) {
+                edits.retain(|path| scripts.uses(&self.root, path));
+            }
+        }
+        let newer = edits.iter().any(|path| {
             let known = self.contents.get(path).and_then(|(_, digest)| *digest);
             known.is_none() || path.is_symlink() || digest(path) != known
         });
@@ -673,6 +690,11 @@ impl InputWatch {
     }
 
     pub fn observe(&mut self, target: SourceTarget, paths: Vec<PathBuf>, complete: bool) {
+        if matches!(target, SourceTarget::Web) {
+            self.web_scripts = complete
+                .then(|| WebScripts::new(&self.root, &paths))
+                .flatten();
+        }
         self.observe_since(target, paths, complete, self.captured);
     }
 
@@ -681,12 +703,17 @@ impl InputWatch {
         self.captured = SystemTime::now() + 2 * TIME_STEP;
     }
 
+    pub(super) fn watch_ios_preview(&mut self) {
+        self.watch_ios = true;
+    }
+
     pub(super) fn observe_preview(
         &mut self,
         paths: Vec<PathBuf>,
         complete: bool,
         started: SystemTime,
     ) {
+        self.watch_ios_preview();
         self.observe_since(SourceTarget::IosPreview, paths, complete, started);
     }
 
@@ -789,6 +816,13 @@ impl InputWatch {
             }
             std::mem::swap(&mut self.seen, &mut self.scratch);
             self.refresh_contents(changed.as_mut());
+            // Keep the pre-build stamps even for unused scripts. A concurrent edit
+            // can make one of them an import while this build is running.
+            if self.web_only() {
+                if let (Some(edits), Some(scripts)) = (&mut changed, &self.web_scripts) {
+                    edits.retain(|path| scripts.uses(&self.root, path));
+                }
+            }
             // A lookup without a pre-build stamp needs a catch-up. Prefer a save in the same scan.
             self.trigger = changed.as_ref().and_then(|paths| {
                 paths
@@ -929,6 +963,52 @@ pub(super) fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     }
     #[cfg(not(unix))]
     None
+}
+
+/// The publisher reports TypeScript resolution, including unsuccessful probes.
+/// Other inputs can come from whole directories, independently of imports.
+pub(super) struct WebScripts(BTreeSet<PathBuf>);
+
+impl WebScripts {
+    pub(super) fn new<'a>(
+        root: &Path,
+        paths: impl IntoIterator<Item = &'a PathBuf>,
+    ) -> Option<Box<Self>> {
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("app.json")).ok()?).ok()?;
+        if manifest.get("before_build").is_some() {
+            return None;
+        }
+        let mut scripts = BTreeSet::new();
+        for path in paths {
+            // The publisher could not find every script.
+            if path == root {
+                return None;
+            }
+            if path.extension() == Some(OsStr::new("ts")) {
+                scripts.insert(path.clone());
+                if let Ok(target) = path.canonicalize() {
+                    scripts.insert(target);
+                }
+            }
+        }
+        Some(Box::new(Self(scripts)))
+    }
+
+    pub(super) fn uses(&self, root: &Path, path: &Path) -> bool {
+        if path.extension() != Some(OsStr::new("ts")) || self.0.contains(path) {
+            return true;
+        }
+        let Ok(relative) = path.strip_prefix(root) else {
+            return true;
+        };
+        // Module diagnostics and asset publication enumerate these trees.
+        relative.starts_with("modules")
+            || relative.starts_with("assets")
+            || relative == Path::new("app.ts")
+            || path.to_string_lossy().ends_with(".d.ts")
+            || path.is_symlink()
+    }
 }
 
 /// The files that a change to the app's directory can touch.

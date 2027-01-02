@@ -161,6 +161,59 @@ fn an_update_runs_from_the_next_launch_with_both_its_files() {
 }
 
 #[test]
+#[cfg(feature = "pictures")]
+fn only_verified_pictures_of_the_running_release_are_read() {
+    let mut app = App::new();
+    app.fixture.envelope.target = "android-arm64".into();
+    let linked = &mut app.fixture.envelope.linked_capabilities;
+    linked.insert(exact_delivery::ANDROID_PICTURES.into());
+    for (path, bytes) in [("mark", b"blue".as_slice()), ("menu", b"green")] {
+        let digest = encode_hex(blob(bytes).sha256);
+        linked.insert(format!(
+            "{ANDROID_HOST}.file:assets/{path}.png#{}",
+            &digest[..16]
+        ));
+    }
+    let names = [
+        "assets/mark.png",
+        "assets/menu.png",
+        "assets/absent.png",
+        "assets/cover",
+    ]
+    .map(str::to_owned);
+    app.update(
+        &app.launch(),
+        1,
+        &[
+            ("app.plan", b"page"),
+            (&names[0], b"blue"),
+            (&names[1], b"green"),
+            (&names[3], b"unbound"),
+        ],
+    );
+    let updates = app.launch();
+    assert_eq!(
+        updates.files(&names).unwrap(),
+        Some(vec![
+            Some(b"blue".to_vec()),
+            Some(b"green".to_vec()),
+            None,
+            None
+        ])
+    );
+    let digest = encode_hex(blob(b"blue").sha256);
+    let file = std::fs::read_dir(app.fixture.dir.path().join("updates"))
+        .unwrap()
+        .map(|dir| dir.unwrap().path().join("blobs").join(&digest))
+        .find(|file| file.is_file())
+        .unwrap();
+    std::fs::write(file, b"blur").unwrap();
+    assert!(updates.files(&names).is_err());
+    updates.refuse().unwrap();
+    assert!(updates.files(&names).unwrap().is_none());
+}
+
+#[test]
 fn a_file_the_update_leaves_out_is_not_taken_from_the_apk() {
     let app = App::new();
     let updates = app.launch();

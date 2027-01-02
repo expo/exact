@@ -434,7 +434,7 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
             assert_eq!(selected.archive_plan.share_files, files);
             assert_eq!(swift.contains("class ShareCopies"), files);
             assert_eq!(swift.contains("didFailToShareItems"), answers || files);
-            assert_eq!(swift.contains("registerDataRepresentation"), html);
+            assert_eq!(swift.contains("UTType.html"), html);
             assert_eq!(swift.contains("if kind == 105"), preview);
             assert_eq!(swift.contains("toolbar.delegate is MacToolbarHost"), anchor);
         }

@@ -905,6 +905,18 @@ If a view outgrows its space, the views after it get new numbers and a page
 that has loaded one of them reloads once. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.
 
+The browser can keep a private copy of a public script at
+`/regions/<digest>.js`. The development server sends
+`Cache-Control: private, no-cache` and an `ETag` after checking the file's
+SHA-256 against its name. On a repeat request it checks access and the file
+again. A matching `If-None-Match` gets a `304` with no body. Editing a view
+gives its script a new URL. The page still supplies integrity hashes.
+
+This applies only to whole scripts on the main development origin without
+a query string. Documents, live updates, inspector tables, scripts on the
+separate preview origin and scripts without a matching digest keep
+`Cache-Control: no-store`. Language files have their own revalidation rule.
+
 In the output of `exact --static-web build APP --out dist --json`,
 `result.route_loading.separate` lists the routes whose views load on first
 use. If there are none, `blocked_by` gives the reasons.

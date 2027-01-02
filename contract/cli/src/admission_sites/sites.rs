@@ -284,9 +284,9 @@ impl SourceMap {
                 }
             }
         }
-        if !apple {
+        if !apple && target != "web" {
             for (&call, &span) in &sites.share_previews {
-                if !skips_share(full, call, target, target == "web" || !reads.is_empty()) {
+                if !skips_share(full, call, target, !reads.is_empty()) {
                     errors.push(refusal(
                         "share-preview-target",
                         span,
