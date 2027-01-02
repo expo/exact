@@ -96,6 +96,7 @@ pub(in crate::desktop) fn channels(
         #[cfg(feature = "event-streams")]
         streams: String::new(),
         settings: None,
+        record: None,
         seen: Default::default(),
         turns: None,
         entry,
