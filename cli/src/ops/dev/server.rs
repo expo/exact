@@ -552,6 +552,8 @@ impl DevServer {
             let repeated =
                 !force && self.last_unpublished_error.as_deref() == Some(summary.as_str());
             self.last_unpublished_error = Some(summary.clone());
+            // The save can have repaired them, and no check follows.
+            self.show_findings(None);
             return BuildOutcome {
                 source_paths,
                 passed: false,

@@ -51,7 +51,7 @@ impl Checker {
         self.read.clear();
     }
 
-    /// Run `check` for the page of `generation`. Without one, the page leaves nothing out.
+    /// Run `check`, if there is one, for the page of `generation`.
     pub(super) fn start(
         &mut self,
         generation: u64,
@@ -60,10 +60,7 @@ impl Checker {
         check: Option<impl FnOnce(&mut WholeCache, &Arc<AtomicBool>) -> Found + Send + 'static>,
     ) {
         self.stop();
-        let Some(check) = check else {
-            self.failed = false;
-            return;
-        };
+        let Some(check) = check else { return };
         let stop = Arc::new(AtomicBool::new(false));
         let (before, mut cache) = (self.stopped.take(), std::mem::take(&mut self.cache));
         let stopped = Arc::clone(&stop);
@@ -148,8 +145,11 @@ impl DevServer {
         built: &[PathBuf],
         started: SystemTime,
     ) {
-        let check = check.map(|check| {
-            move |cache: &mut WholeCache, stop: &Arc<AtomicBool>| check.run(cache, stop)
+        // A page that leaves nothing out has passed in full, which ends the errors told before it.
+        let check = (check.is_some() || self.omitted.failed).then(|| {
+            |cache: &mut WholeCache, stop: &Arc<AtomicBool>| {
+                check.map_or_else(Found::default, |check| check.run(cache, stop))
+            }
         });
         self.omitted.start(self.generation, started, built, check);
     }

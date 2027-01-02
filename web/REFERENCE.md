@@ -477,9 +477,10 @@ exact dev (web): check failed (48291-1767355200000-1). The page leaves out these
 ```
 
 The name in parentheses is the version that the errors belong to. If you save
-before the check ends, it stops, and a new one follows the next version. If the
-page itself has an error, you see that one first. When a check finds no errors,
-nothing is printed unless the one before it found some.
+before the check ends, it stops, and a new one follows the next version. A build
+also clears the notice, even if it fails and the page stays. If the page itself
+has an error, you see that one first. Once an error that was printed is gone, the
+terminal says so. Otherwise a check without errors prints nothing.
 
 `exact check web`, `exact build web`, `exact dev web --once` and
 `exact dev web --release` check every branch first and fail on an error in it.

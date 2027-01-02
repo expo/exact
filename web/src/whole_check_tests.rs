@@ -1,8 +1,6 @@
-use crate::{regressions_tests::fixture, Build, DevSession, WholeCache, WholeCheck};
-use std::sync::{
-    atomic::{AtomicBool, Ordering::Relaxed},
-    Arc,
-};
+use super::*;
+use crate::{regressions_tests::fixture, DevSession};
+use std::sync::atomic::Ordering::Relaxed;
 
 const HIDDEN: &str = r#"component App:
   view:
@@ -75,19 +73,7 @@ fn only_a_page_that_passes_and_leaves_something_out_has_a_check() {
         assert_eq!(built.exit_code, code, "{source}{}", built.text);
         assert!(check.is_none(), "{source}");
     }
-    // The second pass, which moves the state of an arm, clears the error of the first.
-    let (_dir, options) = fixture(
-        r#"component App:
-  view:
-    svg viewBox="0 0 24 24":
-      if true:
-        Dot()
-component Dot:
-  state inks = ["red", "blue"]
-  view:
-    circle r=3 fill=(first(inks) ?? "red")
-"#,
-    );
+    let (_dir, options) = fixture(MOVED);
     let (built, _, check) = DevSession::default().build_page(&at(&options, "page", true));
     assert_eq!(built.exit_code, 0, "{}", built.text);
     assert_eq!(
@@ -96,6 +82,18 @@ component Dot:
         "the check has to look again"
     );
 }
+
+/// The second pass, which moves the state of an arm, clears the error of the first.
+const MOVED: &str = r#"component App:
+  view:
+    svg viewBox="0 0 24 24":
+      if true:
+        Dot()
+component Dot:
+  state inks = ["red", "blue"]
+  view:
+    circle r=3 fill=(first(inks) ?? "red")
+"#;
 
 #[test]
 fn a_stopped_check_projects_no_page() {
@@ -110,4 +108,47 @@ fn a_stopped_check_projects_no_page() {
         "{errors:?}"
     );
     assert_eq!(cache.site.projections, 0);
+}
+
+#[test]
+fn a_stopped_check_does_not_look_again() {
+    for stopped in [false, true] {
+        let (_dir, options) = fixture(MOVED);
+        let (_, _, check) = DevSession::default().build_page(&at(&options, "page", true));
+        let check = check.unwrap();
+        let again = Arc::new(AtomicBool::new(false));
+        let heard = again.clone();
+        let jobs = CheckJobs {
+            stop: Some(Arc::new(AtomicBool::new(stopped))),
+            listen: Some(Arc::new(move |told| {
+                heard.fetch_or(matches!(told, Provisional::Again(_)), Relaxed);
+            })),
+            ..CheckJobs::default()
+        };
+        let settings = Check {
+            jobs: &jobs,
+            assets: Some(check.assets),
+            outer_fit: false,
+            may_retry: true,
+            cold_entries: ColdEntries::Automatic,
+            drawing_transport: drawing::Transport::Worker,
+        };
+        let checked = settings.run(
+            &check.options,
+            &check.plan,
+            (&mut None, &mut None),
+            &mut None,
+            &mut Path::canonicalize,
+        );
+        assert_eq!(checked.is_err(), stopped);
+        assert_eq!(again.load(Relaxed), !stopped);
+    }
+}
+
+#[test]
+fn a_check_beside_a_page_takes_at_most_half_of_the_threads() {
+    let workers = |jobs, available| beside(NonZeroUsize::new(jobs), available).get();
+    assert_eq!([workers(0, 1), workers(0, 2), workers(0, 6)], [1, 1, 3]);
+    assert_eq!(workers(0, 64), 4, "a build uses at most 8");
+    assert_eq!([workers(1, 64), workers(5, 64), workers(12, 6)], [1, 2, 3]);
 }

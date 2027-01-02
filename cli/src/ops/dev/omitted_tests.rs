@@ -160,6 +160,51 @@ fn seeded_an_error_from_before_an_edit_is_refused() {
 }
 
 #[test]
+fn a_refused_save_takes_the_errors_of_the_page_before_it() {
+    let (_dir, root) = app(APP);
+    let manifest =
+        r#"{"app":{"id":"com.example.omitted","name":"Omitted"},"compiler":{"maxSites":12}}"#;
+    fs::write(root.join("app.json"), manifest).unwrap();
+    let mut inputs = InputWatch::new(&root);
+    let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    assert!(report(&mut server, &mut inputs).is_some());
+    let shown = |server: &DevServer| {
+        let path = format!("/__exact_dev/version?{}&check=1&texts", first.revision);
+        get(server, &path).1
+    };
+    assert_eq!(shown(&server), first.revision);
+
+    // The save repairs the error and goes over the compiler's budget, which keeps the page.
+    let repaired = APP.replace(" aria-controls=\"absent\"", "");
+    let large = "        text \"More\"\n".repeat(12);
+    save(&root, &format!("{repaired}{large}"));
+    let refused = server.refresh();
+    assert!(!refused.passed && refused.revision == first.revision);
+    assert_eq!(shown(&server), format!("{}\n0\n", first.revision));
+
+    // Undoing both brings the same page and its errors back.
+    save(&root, APP);
+    assert_eq!(server.refresh().revision, first.revision);
+    assert!(report(&mut server, &mut inputs).is_some());
+}
+
+#[test]
+fn a_page_that_no_longer_leaves_the_error_out_says_that_it_is_gone() {
+    let (_dir, root) = app(APP);
+    let mut inputs = InputWatch::new(&root);
+    let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
+    assert!(server.refresh().passed);
+    assert!(report(&mut server, &mut inputs).is_some());
+    save(&root, "component App:\n  view:\n    text \"Ready\"\n");
+    assert!(server.refresh().passed);
+    let told = report(&mut server, &mut inputs).unwrap();
+    assert!(told.contains("no errors now"), "{told}");
+    assert!(server.refresh().passed && !server.omitted.is_running());
+}
+
+#[test]
 fn what_only_the_check_read_is_watched() {
     let (_dir, root) = app("component App:\n  view:\n    text \"Ready\"\n");
     let outside = tempfile::tempdir().unwrap();

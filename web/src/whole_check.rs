@@ -85,7 +85,7 @@ impl Check<'_> {
         let Err(errors) = checked else {
             return Ok(());
         };
-        if !may_retry {
+        if !may_retry || first.findings.go_on().is_err() {
             return Err(errors);
         }
         // The page can depend on state that its emitted plan has outside the condition.
@@ -133,6 +133,15 @@ pub struct WholeCheck {
     pub(crate) jobs: Option<NonZeroUsize>,
 }
 
+/// Half of the threads that a build limited to `jobs` could use, and at least one.
+fn beside(jobs: Option<NonZeroUsize>, available: usize) -> NonZeroUsize {
+    let build = CheckJobs {
+        limit: jobs,
+        ..CheckJobs::default()
+    };
+    NonZeroUsize::new(build.workers(available).count / 2).unwrap_or(NonZeroUsize::MIN)
+}
+
 impl WholeCheck {
     /// The errors of the whole plan, and the files that the check looked up. It works on at most
     /// half of the threads that the build could use. Once `stop` is set it ends soon, and the
@@ -143,13 +152,8 @@ impl WholeCheck {
         stop: &Arc<AtomicBool>,
     ) -> (Vec<Diagnostic>, Vec<PathBuf>) {
         let available = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-        let limit = CheckJobs {
-            limit: self.jobs,
-            ..CheckJobs::default()
-        };
         let jobs = CheckJobs {
-            limit: NonZeroUsize::new(limit.workers(available).count / 2)
-                .or(Some(NonZeroUsize::MIN)),
+            limit: Some(beside(self.jobs, available)),
             stop: Some(stop.clone()),
             ..CheckJobs::default()
         };
