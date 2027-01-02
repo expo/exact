@@ -544,8 +544,15 @@ impl Editor {
         }
         control.finish_input(&Window { port, editor: self })?;
         let repeat = msg.lParam & (1 << 30) != 0;
-        let message = port.targets.field_key(control.id, name, held, repeat);
-        port.post_field(message.with_key(crate::key_code(msg.wParam, msg.lParam)))
+        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+        let mut message = (port.targets)
+            .field_key(control.id, name, held, repeat)
+            .with_key(crate::key_code(msg.wParam, msg.lParam));
+        #[cfg(feature = "copy-text")]
+        if !repeat {
+            message.press = Some(port.targets.copies.lock().unwrap().interval());
+        }
+        port.post_field(message)
     }
 
     /// The message for a key that the editor leaves to the page, which may have heard it already.

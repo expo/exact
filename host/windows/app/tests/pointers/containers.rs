@@ -510,17 +510,24 @@ fn a_slider_that_its_listener_takes_away_ends_the_press() {
   action down:
     log = `${log}down; `
     off = true
+    OPEN
   view:
     column width=300 height=400:
       input type="range" value=50 GONE pointerdown=down pointermove=say("move") pointerup=say("up") pointercancel=say("cancel") input=moved("input") change=moved("change") aria-label="Level" width=200 height=40
       text log testId="log"
+      dialog id="over" aria-label="Over":
+        button "Close"
 "##;
-    for gone in ["disabled=off", r#"display=(off ? "none" : "flex")"#] {
-        let mut display = open(&source.replace("GONE", gone));
+    for (gone, opens) in [
+        ("disabled=off", ""),
+        (r#"display=(off ? "none" : "flex")"#, ""),
+        ("", r#"showModal("over")"#),
+    ] {
+        let mut display = open(&source.replace("GONE", gone).replace("OPEN", opens));
         send(&mut display, [Resize((300, 400), 96), Expose]);
         send(&mut display, [MouseDown(20, 20, NONE), Expose]);
         send(&mut display, [drag(60, 20, NONE), MouseUp(60, 20, NONE)]);
         let log = display.host.text("log").unwrap();
-        assert_eq!(log, "down; cancel; ", "{gone}");
+        assert_eq!(log, "down; cancel; ", "{gone}{opens}");
     }
 }

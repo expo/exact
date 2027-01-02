@@ -53,6 +53,12 @@ pub fn layout(key: u16, held: Held, graph: bool) -> Option<Value> {
     character.map(Value::Character)
 }
 
+/// Whether the right Alt is down for the message that the window hears now.
+#[cfg(feature = "forms")]
+pub fn right_alt() -> bool {
+    unsafe { GetKeyState(VK_RMENU.into()) < 0 }
+}
+
 /// Whether a key types something with AltGr in the keyboard's layout.
 #[cfg(feature = "forms")]
 pub fn has_graph() -> bool {
