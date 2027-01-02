@@ -305,6 +305,28 @@ fn touch_action_keeps_the_initial_direction() -> Result<()> {
 }
 
 #[test]
+#[ignore = "draws on four pads on an owned iOS simulator"]
+fn a_pad_keeps_the_finger_that_touch_action_leaves_to_it() -> Result<()> {
+    // The host of `exact dev ios` keeps its frames apart from the engine's.
+    build::prebuild_resident()?;
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("app.contract");
+    fs::copy(
+        root().join("apps/hello/app.json"),
+        dir.path().join("app.json"),
+    )?;
+    fs::write(&source, include_str!("gestures/touch-pad/app.contract"))?;
+    let resident = build::build_resident_from("touch-pad", &dir.path().join("out"), &source)?;
+    drag(
+        &resident,
+        "touch-pad",
+        "testTouchPad",
+        Simulator::named_for_automation,
+    )?;
+    drag_test("gestures/touch-pad", "touch-pad", "testTouchPad")
+}
+
+#[test]
 #[ignore = "drives two fingers, a scroll and a sheet on an owned iOS simulator"]
 fn a_pointer_hold_has_one_end() -> Result<()> {
     drag_test("gestures/pointer", "pointer", "testPointer")
@@ -362,19 +384,33 @@ fn drag_test_on(
         development: false,
         reference: false,
     };
-    let product = build::build_app_core_from(options, app, &source)?;
+    drag(
+        &build::build_app_core_from(options, app, &source)?,
+        app,
+        test,
+        create,
+    )
+}
+
+fn drag(
+    product: &build::Product,
+    app: &str,
+    test: &str,
+    create: fn(&str) -> Result<Simulator>,
+) -> Result<()> {
     let observer = concat!(
         include_str!("gestures/Drags.swift"),
         include_str!("gestures/TouchDirections.swift"),
         include_str!("gestures/DownCapture.swift"),
         include_str!("gestures/RowGrip.swift"),
+        include_str!("gestures/TouchPad.swift"),
         include_str!("gestures/ListModifiers.swift")
     )
     .replace("PRODUCT_IDENTIFIER", &product.identifier);
     let name = format!("{app}-{}", std::process::id());
     let mut device = create(&name)?;
     let result = device
-        .install(&product)
+        .install(product)
         .and_then(|_| ui::run_xctest(&device, test, &observer));
     let deleted = device.delete();
     result?;

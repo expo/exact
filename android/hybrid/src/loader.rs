@@ -3,6 +3,12 @@ use exact_core_engine::HttpOwner;
 
 impl Session {
     pub(crate) fn pump_loader(&mut self, now_ms: u64) {
+        // A login that changes during this pump counts as not pumped, and the wake pumps again.
+        #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
+        if self.pumped_login != self.engine.seen_auth_epoch() {
+            self.pumped_login = self.engine.seen_auth_epoch();
+            self.owes_drain = true;
+        }
         #[cfg(all(exact_native, exact_geometry_observers))]
         {
             self.sizes.now_ms = self.sizes.now_ms.max(now_ms);

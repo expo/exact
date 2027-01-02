@@ -365,6 +365,10 @@ impl Session {
             self.pending_theme_refresh = true;
         }
         self.flight = FlightState::Idle;
+        #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
+        {
+            self.owes_drain = true;
+        }
         true
     }
 
@@ -498,10 +502,6 @@ impl Session {
                             self.snapshot_back_guarded = false;
                         }
                     }
-                    #[cfg(all(exact_native, exact_hrefs))]
-                    {
-                        self.snapshot_auth_epoch = self.engine.seen_auth_epoch();
-                    }
                     chosen = Some((rev, ack, renamed, rev_has_pos_only_move));
                     break;
                 }
@@ -515,6 +515,10 @@ impl Session {
                     return None;
                 }
             }
+        }
+        #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
+        {
+            self.owes_drain = false;
         }
         // The rows that show are known once the scene is laid out, and the page that
         // `scrollBy(x, y)` moves once the commands are drained.

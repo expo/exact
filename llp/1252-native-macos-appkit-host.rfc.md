@@ -2617,10 +2617,13 @@ Retire its requests and subscriptions on navigation reset or window close.
 Check the issuing epoch before delivering a reply. The app manages its
 own credentials with `exact:secrets` and sends requests with `exact:http`.
 
-In an account window the account
-door owns the actor. It dispatches compiled sources separately and
-does not install their libraries in the actor. Refuse direct imports
-from `exact:app` and `exact:table` there before linking.
+On macOS and iOS the account door gives each window a worker for the
+current login. Bind `exact:app` and `exact:table` to the compiled exports
+and table schemas when the worker starts. Only sources in `dataActor.sources`
+share module state in that window. Other TypeScript calls start with fresh
+state. Compiled sources run on the library thread. A login change retires
+every worker. The door refuses outstanding replies from the previous login
+before they can write to the collection.
 
 A local collection sends compiled calls to its window's worker once
 the initial read finishes. The first sample can then write a row.
