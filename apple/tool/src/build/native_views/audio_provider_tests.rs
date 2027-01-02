@@ -612,7 +612,15 @@ fn run_incoming(name: &str, entry: &std::path::Path) -> crate::Result<()> {
         } else {
             device.start(&product, &[&port])?;
         }
-        let deadline = Instant::now() + Duration::from_secs(if child.is_some() { 120 } else { 20 });
+        // On a fresh simulator, UIKit can still be waiting for the device configuration
+        // after bootstatus returns. Allow the boot interval only until the first request.
+        let calls = Duration::from_secs(20);
+        let mut deadline = Instant::now()
+            + if child.is_some() {
+                Duration::from_secs(20 * 60)
+            } else {
+                calls
+            };
         for (kind, suffix, scenes) in [
             ("incoming", 29, 0),
             ("answer", 29, 0),
@@ -632,6 +640,7 @@ fn run_incoming(name: &str, entry: &std::path::Path) -> crate::Result<()> {
                     Err(e) => return Err(format!("waiting for {kind}: {e}").into()),
                 }
             };
+            deadline = deadline.min(Instant::now() + calls);
             socket.set_nonblocking(false)?;
             socket.set_read_timeout(Some(Duration::from_secs(5)))?;
             let mut lines = BufReader::new(&socket).lines();
