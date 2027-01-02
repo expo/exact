@@ -27,10 +27,10 @@ component Leaf(label: string):
     text label
 "#;
 
-/// The shared `MyBtn` calls of a page with this target, these calls and this many others.
-fn shared(target: &str, calls: &str, others: usize, options: crate::LowerOptions) -> usize {
+/// A page with this target, these calls and this many others.
+fn page(target: &str, calls: &str, others: usize) -> String {
     let others = "      Leaf(label=\"leaf\")\n".repeat(others);
-    let source = format!(
+    format!(
         r#"component App:
   provide:
     key = "a"
@@ -43,8 +43,12 @@ fn shared(target: &str, calls: &str, others: usize, options: crate::LowerOptions
       button "Go" press=go
       button "Other" id="other"
 {others}{calls}{PARTS}"#
-    );
-    shared_in(&source, options)
+    )
+}
+
+/// The shared `MyBtn` calls of that page.
+fn shared(target: &str, calls: &str, others: usize, options: crate::LowerOptions) -> usize {
+    shared_in(&page(target, calls, others), options)
 }
 
 /// The shared `MyBtn` calls of an app.
@@ -123,26 +127,16 @@ fn a_template_argument_names_a_fixed_id() {
     }
 }
 
-/// A route can be drawn in an authored loop over the stack instead of an `outlet`.
+/// Several visits of one route can be open in an authored loop over the stack.
 #[test]
-fn an_authored_stack_counts_the_ids_of_its_screens() {
-    for (ids, expected) in [(["a", "b"], 2), (["a", "a"], 0)] {
+fn an_authored_stack_repeats_the_ids_of_its_screens() {
+    for (id, expected) in [("", 2), (", id=\"a\"", 0), (", id=`a-${e.id}`", 2)] {
         for others in OTHERS {
             let others = "      Leaf(label=\"leaf\")\n".repeat(others);
-            let screens = ["home", "doc"].iter().zip(ids).map(|(name, id)| {
-                format!(
-                    r#"        if e.name == "{name}":
-          column navigationKey=`${{e.id}}`:
-            MyBtn(label="{name}", id="{id}"):
-              text "{name}"
-"#
-                )
-            });
-            let screens: String = screens.collect();
+            let call = format!("            MyBtn(label=\"b\"{id}):\n              text \"b\"\n");
             let source = format!(
                 r#"routes nav:
-  home "/"
-  doc "/docs"
+  doc "/"
 component App:
   action go:
     focus("a")
@@ -150,11 +144,72 @@ component App:
     column:
       button "Go" press=go
 {others}      for e in stack(nav) key=e.id:
-{screens}{PARTS}"#
+        if e.name == "doc":
+          column navigationKey=`${{e.id}}`:
+{call}{call}{PARTS}"#
             );
-            assert_eq!(shared_in(&source, web()), expected, "{ids:?}");
+            assert_eq!(shared_in(&source, web()), expected, "{id}");
         }
     }
+}
+
+/// Expansion can fold these to a fixed id, so equal ones stay inline and the publisher names them.
+#[test]
+fn an_id_that_expansion_can_fold_counts_as_fixed() {
+    let calls = ["p", "q"].map(|kind| format!("      Made(kind=\"{kind}\")\n"));
+    let row = "      for i in [\"1\", \"2\"] key=i:\n        Made(kind=\"a\")\n";
+    for (id, derive, shares) in [
+        ("made", "  derive made = kind\n", true),
+        (
+            "made",
+            "  derive made = `${half}a`\n  derive half = kind\n",
+            true,
+        ),
+        ("(\"x-\" + kind)", "", true),
+        // These can equal any fixed id, so no call shares.
+        ("(kind == \"a\" ? \"a\" : \"b\")", "", false),
+        ("key", "", false),
+    ] {
+        let made = format!(
+            "component Made(kind: string):\n{derive}  view:\n    MyBtn(label=kind, id={id}):\n      text kind\n"
+        );
+        for others in OTHERS {
+            let count = |calls: &str| {
+                let source = page("a", calls, others) + &made + "data key: string = \"a\"\n";
+                shared_in(&source, web())
+            };
+            assert_eq!(count(&calls.concat()) > 0, shares, "{id}");
+            assert_eq!(count(row), 0, "{id} {derive}");
+        }
+    }
+}
+
+/// Each derive reads the one before it twice, so tracing every read would not end.
+#[test]
+fn a_chain_of_derives_is_traced_within_a_bound() {
+    let chain: String = (1..40)
+        .map(|n| format!("  derive d{n} = `${{d{}}}${{d{}}}`\n", n - 1, n - 1))
+        .collect();
+    let calls = "      Long(kind=\"p\")\n      Long(kind=\"q\")\n";
+    let long = format!(
+        "component Long(kind: string):\n  derive d0 = kind\n{chain}  view:\n    MyBtn(label=kind, id=d39):\n      text kind\n"
+    );
+    assert_eq!(shared_in(&(page("a", calls, 8) + &long), web()), 0);
+}
+
+/// The costs report gives this reason when no call of a component can share either.
+#[test]
+fn the_reason_names_a_repeated_id() {
+    let row = "      for i in [\"1\", \"2\"] key=i:\n        MyBtn(label=i, id=\"a\"):\n          text i\n";
+    let options = crate::LowerOptions {
+        capture_framing_census: true,
+        ..web()
+    };
+    let source = page("a", &row.repeat(2), 0);
+    let (_, census) = lower_with_options(&source, None, crate::ComponentTier::Frames, options);
+    let components = census.unwrap().components;
+    let button = components.iter().find(|c| c.name == "MyBtn").unwrap();
+    assert_eq!(button.rejection_reason.as_deref(), Some("repeated-id"));
 }
 
 /// The calls do not show the literal that a provider passes.

@@ -1,7 +1,7 @@
 //! The ids that components write and name.
 
 use super::*;
-use contract_syntax::TemplatePart;
+use contract_syntax::{inline::routes::collect_expr_idents, BinOp, TemplatePart};
 
 /// The values by which `c` names an `id` that it does not write itself in the same arm or in one
 /// around it, each with the names bound there.
@@ -77,12 +77,13 @@ impl Around<'_> {
 enum Piece {
     Text(String),
     Prop(String),
-    /// An inject. Expansion replaces it with its provider's value, which can be any fixed id.
+    /// A value that expansion can fix and that is not known here, such as an inject or a
+    /// condition on a prop. It can equal any fixed id.
     Open,
 }
 
 /// The ids that one call writes, each with the number of elements that have it, where 2 stands
-/// for any larger number. An id that depends on a state or a row is left out.
+/// for any larger number. An id that only a state or a row decides is left out.
 type Ids = BTreeMap<Vec<Piece>, usize>;
 
 /// A chain of wrappers can write a new id for every path through it. Past this many ids in the
@@ -94,7 +95,7 @@ const MAX_IDS: usize = 1 << 16;
 /// stays inline.
 pub(super) struct RepeatedIds<'a> {
     written: BTreeMap<&'a str, Ids>,
-    /// `None` when each fixed id counts as repeated: past [`MAX_IDS`], or beside an injected id.
+    /// `None` when each fixed id counts as repeated: past [`MAX_IDS`], or beside an open id.
     texts: Option<HashSet<String>>,
 }
 
@@ -149,7 +150,6 @@ impl<'a> RepeatedIds<'a> {
 
     /// The ids of one call of `c`, whose callees are in `written`.
     fn write(&self, file: &'a File, c: &'a Component, redraws: &mut BTreeSet<&'a str>) -> Ids {
-        let slot = file.routes.as_ref().map(|r| r.slot.as_str());
         let mut own = Ids::new();
         let mut add = |id: Vec<Piece>, count: usize| {
             if !id.is_empty() {
@@ -165,7 +165,7 @@ impl<'a> RepeatedIds<'a> {
                 match n {
                     Node::Element { attrs, .. } => {
                         let id = attrs.iter().find(|a| a.name == "id");
-                        if let Some(id) = id.and_then(|a| pieces(&a.value, c, &bound)) {
+                        if let Some(id) = id.and_then(|a| pieces(file, &a.value, c, &bound)) {
                             add(id, times);
                         }
                     }
@@ -178,12 +178,6 @@ impl<'a> RepeatedIds<'a> {
                         if redraws.contains(name.as_str()) {
                             inside = 2;
                         }
-                    }
-                    // Each screen counts once, as a page of an `outlet` does.
-                    Node::Each { list, .. }
-                        if slot.is_some_and(|slot| crate::routes::is_stack_list(list, slot)) =>
-                    {
-                        inside = 1
                     }
                     Node::Each { .. } if !n.is_keyed_use() => inside = 2,
                     Node::Children { .. } | Node::Slot { .. } => {
@@ -265,28 +259,72 @@ fn fixed(id: &[Piece]) -> Option<&str> {
     }
 }
 
-/// The `id` of an element of `c` as text and props of `c`, or `None` when it reads anything else.
-/// The publisher names no copy after another expression, so those can share.
-fn pieces(value: &Expr, c: &Component, bound: &[&str]) -> Option<Vec<Piece>> {
+/// The `id` of an element of `c` as text and props of `c`, or `None` when it is absent or only a
+/// state or a row decides it. The publisher names no copy after such an id, so those can share.
+fn pieces(file: &File, value: &Expr, c: &Component, bound: &[&str]) -> Option<Vec<Piece>> {
+    // Derives can read one another twice each. Past this many values the id counts as open.
+    trace(file, value, c, bound, &mut 256)
+}
+
+fn trace(
+    file: &File,
+    value: &Expr,
+    c: &Component,
+    bound: &[&str],
+    left: &mut usize,
+) -> Option<Vec<Piece>> {
+    let open = Some(vec![Piece::Open]);
+    if *left == 0 {
+        return open;
+    }
+    *left -= 1;
+    let text = |e: &Expr| matches!(untyped(e), Expr::Str(..) | Expr::Template(..));
     let piece = match untyped(value) {
+        Expr::None(_) => return None,
+        Expr::Some(value, _) => return trace(file, value, c, bound, left),
         Expr::Template(parts, _) => {
             return join(parts.iter().map(|part| match part {
                 TemplatePart::Text(text) => Some(vec![Piece::Text(text.clone())]),
-                TemplatePart::Expr(value) => pieces(value, c, bound),
+                TemplatePart::Expr(value) => trace(file, value, c, bound, left),
             }))
+        }
+        // Both sides of such a sum are strings.
+        Expr::Binary(BinOp::Add, a, b, _) if text(a) || text(b) => {
+            return join([a, b].into_iter().map(|e| trace(file, e, c, bound, left)))
         }
         Expr::Str(text, _) => Piece::Text(text.clone()),
         Expr::Number(n, _) => Piece::Text(exact_plan::bytecode::js_number(*n)),
         Expr::Ident(name, _) => {
-            let injected =
-                || !bound.contains(&&**name) && c.injects.iter().any(|i| i.name == *name);
-            match contract_syntax::inline::visible_prop(c, name, bound) {
+            if bound.contains(&&**name) || c.states.iter().any(|s| s.name == *name) {
+                return None;
+            }
+            if let Some(derive) = c.derives.iter().find(|d| d.name == *name) {
+                return trace(file, &derive.expr, c, &[], left);
+            }
+            match c.props.iter().find(|p| p.name == *name) {
                 Some(prop) => Piece::Prop(prop.name.clone()),
-                None if injected() => Piece::Open,
+                None if c.injects.iter().any(|i| i.name == *name)
+                    || file.data_decls().iter().any(|d| d.name == *name) =>
+                {
+                    Piece::Open
+                }
                 None => return None,
             }
         }
-        _ => return None,
+        // Expansion can fold any other value that reads something fixed, or nothing.
+        value => {
+            let mut names = BTreeSet::new();
+            collect_expr_idents(value, &mut BTreeSet::new(), &mut names);
+            let computed = |name: String| {
+                let name = Expr::Ident(name, value.span());
+                trace(file, &name, c, bound, left).is_none()
+            };
+            return if !names.is_empty() && names.into_iter().all(computed) {
+                None
+            } else {
+                open
+            };
+        }
     };
     join([Some(vec![piece])].into_iter())
 }
@@ -304,10 +342,13 @@ fn pass(
         match part {
             Piece::Text(_) | Piece::Open => Some(vec![part.clone()]),
             Piece::Prop(prop) => match args.iter().find(|a| a.name == *prop) {
-                Some(arg) => pieces(&arg.value, caller, bound),
+                Some(arg) => pieces(file, &arg.value, caller, bound),
                 // A default is written outside the caller and reads none of its names.
-                None => pieces(file.prop_default(name, prop)?, caller, bound)
-                    .filter(|parts| parts.iter().all(|part| matches!(part, Piece::Text(_)))),
+                None => match untyped(file.prop_default(name, prop)?) {
+                    Expr::None(_) => None,
+                    Expr::Str(text, _) => Some(vec![Piece::Text(text.clone())]),
+                    _ => Some(vec![Piece::Open]),
+                },
             },
         }
     }))

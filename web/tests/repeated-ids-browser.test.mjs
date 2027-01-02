@@ -635,3 +635,65 @@ ${buttonParts}`, '/', async page => {
   await press(page, 'Docs');
   expect(await pressed(page, 'Go docs')).toBe('docs');
 });
+
+published('a command finds the element of its own visit when a route is open twice', 'visit-targets', `routes nav:
+  home "/"
+    sort "/sort/:id"
+component App:
+  action go:
+    focus("field-search")
+  action open(to: string):
+    nav = push(nav, to)
+  view:
+    column:
+${leaves}      Field(label="p", kind="p")
+      Field(label="q", kind="q")
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\`:
+            button "One" press=open("/sort/1")
+        if e.name == "sort":
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 background-color="white":
+            button "Two" press=open("/sort/2")
+            button \`Go \${e.params.id}\` press=go
+            Field(label=e.params.id, kind="search")
+component Field(label: string, kind: string):
+  derive target = \`field-\${kind}\`
+  view:
+    MyBtn(label=label, id=target):
+      text label
+${buttonParts}`, '/', async page => {
+  await press(page, 'One');
+  expect(await pressed(page, 'Go 1')).toBe('1');
+  await press(page, 'Two');
+  expect(await pressed(page, 'Go 2')).toBe('2');
+  await page.goBack();
+  expect(await pressed(page, 'Go 1')).toBe('1');
+});
+
+for (const [how, derive, id, target] of [
+  ['a derive', '  derive target = kind\n', 'target', 'a'],
+  ['a sum', '', '("x-" + kind)', 'x-a'],
+  ['a condition', '', '(kind == "p" ? "other" : kind)', 'a'],
+]) published(`a command finds the element of its own row when ${how} makes the id`, `row-${target}-${derive.length}-${id.length}`, `component App:
+  action go:
+    focus("${target}")
+  view:
+    column:
+${leaves}${button('"s"')}${button('"t"')}      Field(label="p", kind="p")
+      Field(label="q", kind="q")
+      for row in ["1", "2"] key=row:
+        column:
+          button \`Go \${row}\` press=go
+          Field(label=row, kind="a")
+component Field(label: string, kind: string):
+${derive}  state downs = 0
+  action down:
+    downs = downs + 1
+  view:
+    button id=${id} appearance="none" pointerdown=down testId=label:
+      text \`\${downs}\`
+${buttonParts}`, '/', async page => {
+  expect(await pressed(page, 'Go 2')).toBe('2');
+  expect(await pressed(page, 'Go 1')).toBe('1');
+});
