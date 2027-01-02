@@ -231,7 +231,7 @@ function routeFenceCommit(){
   /*asks{*/routeFenceWait(payload.w);/*}else{*//*}asks*/
   routeFenceNext=null;
   routeAuthGen=payload.g;
-  /*saves{*/persistFence(()=>{payload.s=routeAfStore(payload);});/*}else{*/routeAfStore(payload);/*}saves*/
+  /*saves{*/persistFence(payload);/*}else{*/routeAfStore(payload);/*}saves*/
   /*guards{*/try{routeAfBc?.postMessage(payload);}catch{}/*}else{*//*}guards*/
 }
 /*}else{*//*}local-fence*//*guards{*/function routeFenceSync(gen,url,cleared/*asks{*/,wait/*}else{*//*}asks*//*saves{*/,stored/*}else{*//*}saves*/){const cur=Math.max(0,routeAfNum(routeAuthGen)),ng=cleared?Math.max(cur+1,Date.now()):routeAfNum(gen);if(ng<0||(!cleared&&ng<=cur))return;/*restored{*/routeEndRestored();/*}else{*//*}restored*/routeAuthGen=String(ng);/*fresh{*/routeAfTab();/*}else{*//*}fresh*/if(cleared)routeCleared=routeAuthGen;
@@ -243,14 +243,15 @@ function routeFenceCommit(){
     if(arrived)turn.receive({navigationType:'traverse'});
   }/*}else{*//*}split-blur*/
   /*fence-sends{*/const refresh=typeof $fenceSends==='function'&&$fenceSends();/*}else{*//*}fence-sends*/
-  let safeUrl='/';
+  /*saves{*/if(typeof persistReset==='function')persistReset(cleared||stored===false,stored&&ng);
+  /*}else{*//*}saves*/let safeUrl='/';
   if(typeof url==='string'&&url)try{safeUrl=routeURL(url,true).url;}catch{}
-  /*stays{*/let stays=false;/*}else{*//*}stays*/
+  /*restored{*/let stays=false;/*}else{*//*}restored*/
   routeFenceBusy=true;
   try{
     /*client{*/$clientFence/*}else{*/turn/*}client*/((/*client{*/refused/*}else{*//*}client*/)=>{
-      /*saves{*/if(typeof persistReset==='function')persistReset(stored&&routeAfNum(routeAfRead()?.g)<ng);
-      /*}else{*//*}saves*//*fence-sends{*/if(refresh)refresh();/*}else{*//*}fence-sends*/
+      /*fresh{*/if(typeof $hearReset==='function')$hearReset(routeAuthGen,true);
+      /*}else{*//*}fresh*//*fence-sends{*/if(refresh)refresh();/*}else{*//*}fence-sends*/
       /*answers{*/$dropAnswers();/*}else{*//*}answers*/
       /*refusable-tabs{*/routeRefused=true;/*}else{*//*}refusable-tabs*/
       /*client{*/if(refused)return;/*}else{*//*}client*/
@@ -258,7 +259,7 @@ function routeFenceCommit(){
         if([nav.stack,...(nav.tabs??[]).map(t=>t[1])].every(stack=>stack.every(e=>{
           const {redirected,held}=routeAdmit(routeURL(e[2],true));
           return !redirected&&!held;
-        })))/*stays{*/return stays=true;/*}else{*/return;/*}stays*/
+        })))/*restored{*/return stays=true;/*}else{*/return;/*}restored*/
       }catch{}
       nav=routeMove('open',typeof routeShape==='function'?routeShape({tabs:[],tab:'',next:nav.next}):{stack:[],next:nav.next},safeUrl);
     });
@@ -268,10 +269,10 @@ function routeFenceCommit(){
 function routeFencePoll(){
   const rec=routeAfRead();
   if(!rec){if(routeAuthGen!=='0'&&routeAuthGen!==routeCleared)routeFenceSync(null,'/',true);}
-  else if(rec.n!==routeTabNonce&&routeAfNum(rec.g)>routeAfNum(routeAuthGen))routeFenceSync(rec.g,rec.u,false/*asks{*/,rec.w/*}else{*//*}asks*/);
+  else if(rec.n!==routeTabNonce&&routeAfNum(rec.g)>routeAfNum(routeAuthGen))routeFenceSync(rec.g,rec.u,false/*asks{*/,rec.w/*}else{*//*}asks*//*saves{*/,rec.s/*}else{*//*}saves*/);
   /*asks{*/if(routeWaiting)routeFenceAsk();/*}else{*//*}asks*/
 }
-if(typeof addEventListener==='function'){addEventListener('pagehide',()=>{/*fence-calls{*/if(routeCalls.length)routeFenceTell(true);/*}else{*//*}fence-calls*/try{routeAfBc?.close();}catch{}routeAfBc=null;});addEventListener('pageshow',e=>{if(e.persisted){if(!routeAfBc)routeAfBc=routeAfOpenBc();routeFencePoll();}});addEventListener('storage',e=>{if(e.key===null){routeFenceSync(null,'/',true);return;}if(e.key===routeAfKey){if(e.newValue===null)routeFenceSync(null,'/',true);else try{const d=JSON.parse(e.newValue);if(d&&d.n!==routeTabNonce)routeFenceSync(d.g,d.u,false/*asks{*/,d.w/*}else{*//*}asks*/);}catch{routeFenceSync(null,'/',true);}}});if(typeof document!=='undefined')document.addEventListener?.('visibilitychange',()=>{if(!document.hidden)routeFencePoll();});}/*}else{*//*}guards*//*}else{*//*}auth-fence*/
+if(typeof addEventListener==='function'){addEventListener('pagehide',()=>{/*fence-calls{*/if(routeCalls.length)routeFenceTell(true);/*}else{*//*}fence-calls*/try{routeAfBc?.close();}catch{}routeAfBc=null;});addEventListener('pageshow',e=>{if(e.persisted){if(!routeAfBc)routeAfBc=routeAfOpenBc();routeFencePoll();}});addEventListener('storage',e=>{if(e.key===null){routeFenceSync(null,'/',true);return;}if(e.key===routeAfKey){if(e.newValue===null)routeFenceSync(null,'/',true);else try{const d=JSON.parse(e.newValue);if(d&&d.n!==routeTabNonce)routeFenceSync(d.g,d.u,false/*asks{*/,d.w/*}else{*//*}asks*//*saves{*/,d.s/*}else{*//*}saves*/);}catch{routeFenceSync(null,'/',true);}}});if(typeof document!=='undefined')document.addEventListener?.('visibilitychange',()=>{if(!document.hidden)routeFencePoll();});}/*}else{*//*}guards*//*}else{*//*}auth-fence*/
 function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*commit-blur{*/,arrival/*}else{*//*}commit-blur*/){
   const old=published?record=readRecord():current(),state={/*startup{*/scope:routeScope,router:published,/*}else{*//*cold-continuation{*/scope:routeScope,/*}else{*//*}cold-continuation*//*}startup*//*commit-blur{*/...arrival,/*}else{*//*}commit-blur*/...old,...fields/*auth-fence{*/,authGen:/*local-fence{*/fields.router&&routeFenceNext||/*}else{*//*}local-fence*/routeAuthGen/*}else{*//*}auth-fence*/};
   /*owner-kept{*//*startup{*/state.kept??=keptCopy();/*}else{*//*}startup*//*}else{*//*}owner-kept*/

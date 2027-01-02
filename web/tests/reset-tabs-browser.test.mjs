@@ -380,9 +380,11 @@ component App:
   state token = "ann"
   mutation bought as shape string
     keep 5m for token
+  mutation witness as shape string
   action change:
     token = "bo"
   action buy:
+    witness = some("sent")
     send bought = order(token)
   action leave:
     nav = reset(nav, "/")
@@ -392,6 +394,7 @@ component App:
       button "Buy" press=buy
       button "Leave" press=leave
       text (bought ?? "-") testId="answer"
+      text (witness ?? "-") testId="witness"
 `;
 const servers={},asked=[],pairs=[],answers={'Bearer ann':['Oak']};
 let root,browser,person,held,late;
@@ -864,6 +867,7 @@ test('a tab ends its sends and drops their answers when another tab changes the 
 },30000);
 
 test('an answer that the browser keeps for one token is not given to the next',async()=>{
+  asked.length=0;
   const context=await browser.newContext();
   try{
     const page=await context.newPage();
@@ -880,15 +884,24 @@ test('an answer that the browser keeps for one token is not given to the next',a
   }finally{await context.close();}
 },30000);
 
-for(const storage of ['available','blocked']){
+for(const storage of ['available','blocked','stale','late','full','partial']){
   test(`a reset over the channel ends old sends before their handlers run with storage ${storage}`,async()=>{
     const context=await browser.newContext();
     try{
       const first=await context.newPage(),second=await context.newPage();
-      await first.addInitScript(blocked=>{
-        addEventListener('storage',event=>event.stopImmediatePropagation());
-        if(blocked)Object.defineProperty(window,'localStorage',{get(){throw Error('blocked');}});
-      },storage==='blocked');
+      await first.addInitScript(storage=>{
+        if(storage!=='partial')addEventListener('storage',event=>event.stopImmediatePropagation());
+        if(storage==='blocked')Object.defineProperty(window,'localStorage',{get(){throw Error('blocked');}});
+        if(storage==='stale'||storage==='late'){
+          const get=Storage.prototype.getItem;
+          Storage.prototype.getItem=function(key){
+            const value=get.call(this,key);
+            if(!value||!key.startsWith('exact:af:'))return value;
+            if(storage==='late')Storage.prototype.getItem=get;
+            return null;
+          };
+        }
+      },storage);
       for(const page of [first,second])await visit(page,servers.ending,'/login');
       await press(first,'Start');
       await press(first,'Mark');
@@ -904,16 +917,23 @@ for(const storage of ['available','blocked']){
       await shows(first,'ended','old|-|-');
       await shows(first,'started','old|old|old|false|false');
       await shows(first,'local','local');
+      if(storage==='full'||storage==='partial')await second.evaluate(storage=>{
+        const set=Storage.prototype.setItem;
+        Storage.prototype.setItem=function(key,value){
+          if(this===localStorage&&(storage==='full'||value==='"bo"'))throw new DOMException('full','QuotaExceededError');
+          return set.call(this,key,value);
+        };
+      },storage);
       person='Fir';
       await press(second,'Leave');
       await first.waitForFunction(()=>document.querySelector('[data-testid="ran"]').textContent);
       const state=await Promise.all(['ran','ended','started','local'].map(id=>first.getByTestId(id).textContent()));
-      const next=storage==='blocked'?'':'bo';
+      const next=storage==='available'||storage==='late'?'bo':'';
       expect(state).toEqual([`#${next}@login`,'-|unknown|unknown','new|-|-|true|true','local']);
-      person='Fir';
       late.resolve();
       await shows(first,'started','new|Fir|Fir|false|false');
       expect(tokens).toEqual(['ann','ann',next,next]);
+      await shows(first,'who',next+'@login');
     }finally{
       late?.resolve();
       late=undefined;
@@ -930,8 +950,9 @@ test('a kept GET keeps its answer across a sibling reset but asks again with ano
     for(const page of [first,second])await visit(page,servers.kept);
     await press(first,'Buy');
     await shows(first,'answer','Bearer ann');
+    await shows(first,'witness','sent');
     await press(second,'Leave');
-    await first.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('exact:af:')));
+    await shows(first,'witness','-');
     expect(await first.getByTestId('answer').textContent()).toBe('Bearer ann');
     await press(first,'Change');
     await shows(first,'answer','-');
@@ -965,5 +986,39 @@ test('a reset drops a reply still waiting for its handler and refreshes after th
     await shows(first,'pending','idle');
     await first.waitForFunction(()=>document.querySelector('[data-testid="sends"]').textContent.includes('offline'));
     expect(await first.getByTestId('sends').textContent()).toBe('none|none|| offline');
+  }finally{await context.close();}
+},30000);
+
+test('the channel alone drops answers even when their requests have no arguments',async()=>{
+  const context=await browser.newContext();
+  person='Oak';
+  try{
+    const first=await context.newPage(),second=await context.newPage();
+    await first.addInitScript(()=>{
+      addEventListener('storage',event=>event.stopImmediatePropagation());
+      Object.defineProperty(window,'localStorage',{get(){throw Error('blocked');}});
+    });
+    for(const page of [first,second])await visit(page,servers.refresh,'/login');
+    await shows(first,'rows','Oak');
+    person='Fir';
+    await press(second,'Bo');
+    await shows(first,'rows','Fir');
+    await shows(first,'token','');
+  }finally{await context.close();}
+},30000);
+
+test('a tab still hears a saved value if the writer left a reset unfinished',async()=>{
+  const context=await browser.newContext();
+  try{
+    const first=await context.newPage(),second=await context.newPage();
+    for(const page of [first,second])await visit(page,servers.sends,'/login');
+    await press(second,'Ann');
+    await shows(first,'token','ann');
+    await second.evaluate(()=>{
+      const keys=Object.keys(localStorage);
+      localStorage.setItem('exact:saves:'+keys.find(key=>key.startsWith('exact:af:')),Date.now());
+      localStorage.setItem(keys.find(key=>localStorage.getItem(key)==='"ann"'),'"bo"');
+    });
+    await shows(first,'token','bo');
   }finally{await context.close();}
 },30000);

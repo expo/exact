@@ -75,13 +75,18 @@ function persistOpen(name) {
   return value;
 }
 /*origin{*//*shares{*/// What another tab has saved since. `named` is the key of an event, whose value can be gone.
-function persistNews(named) {
+function persistNews(named/*guarded{*/, reset/*}else{*//*}guarded*/) {
   const news = [];
-  /*account{*/if (!persistPartition) return news;
+  /*guarded{*/// The channel can overtake the individual storage events. Take all keys together.
+  if (persistAwait && routeAfNum(routeAfRead()?.g) < persistAwait) return reset ? null : news;
+  persistAwait = 0;
+  /*}else{*//*}guarded*//*account{*/if (!persistPartition) return news;
   /*}else{*//*}account*/try {
     for (const row of PERSIST_SLOTS) {
       /*window{*/if (row[4]) continue;/*}else{*//*}window*/
-      const raw = globalThis.localStorage.getItem(row[1]);
+      /*guarded{*/// A failed save left the earlier login in storage. Wait for a new write to this key.
+      if (row.unread && !reset && named !== row[1]) continue;
+      /*}else{*//*}guarded*/const raw = globalThis.localStorage.getItem(row[1]);
       // An imported value is saved under its own key until it changes.
       if (raw === null && named !== row[1]/*settings{*/ && globalThis.localStorage.getItem(row[1] + ':import')/*}else{*//*}settings*/) continue;
       const value = raw === null ? row.initial : persistDecode(row, raw);
@@ -89,12 +94,13 @@ function persistNews(named) {
       const next = persistSnapshot(value);
       if (next !== row.saved) news.push([row, value, next]);
     }
-  } catch { return []; }
+  } catch { return /*guarded{*/reset ? null : /*}else{*//*}guarded*/[]; }
   return news;
 }
 // `heard` keeps `persistSave` from storing the value again. A refused turn leaves `saved` alone.
 function persistHear(named) {
   for (const [row, value, next] of persistNews(named)) {
+    /*guarded{*/row.unread = false;/*}else{*//*}guarded*/
     row.heard = next;
     write(row[0], value);
   }
@@ -204,34 +210,42 @@ function persistRemove(index, initial) {
   }
 }
 /*}else{*//*}forgets*//*fences{*/// Another tab takes the values with the `reset`, so they are stored before it hears of that.
-function persistFence(commit) {
+function persistFence(payload) {
   const saves = 'exact:saves:' + routeAfKey;
   try { globalThis.localStorage.setItem(saves, Date.now()); } catch {}
   /*forget{*/for (const [run, ...args] of browserCommands ?? []) if (run === persistRemove) run(...args);
   /*}else{*//*}forget*/persistSave();
-  commit();
+  /*guarded{*/// Only the channel needs to say whether the reset has reached shared storage.
+  if (PERSIST_SLOTS.some(row => !row[4] && row.lost)) payload.s = false;
+  if (routeAfStore(payload) && payload.s !== false) payload.s = true;
+  /*}else{*/routeAfStore(payload);/*}guarded*/
   try { globalThis.localStorage.removeItem(saves); } catch {}
 }
-// A guard reads the saved slots in this turn, before ordinary writes settle. A tab that
-// cannot read the new login must leave the old one even if only the channel reached it.
-function persistReset(missing) {
+/*guarded{*/// A guard and a handler both read these slots. Take them before either can run.
+let persistAwait;
+function persistReset(missing, generation) {
+  persistAwait = generation;
   const values = read();
-  try { globalThis.localStorage.length; } catch { missing = true; }
-  if (missing) {
-    for (const row of PERSIST_SLOTS) {
-      if (row[4]) continue;
+  const news = !missing && persistNews(null, true);
+  for (const row of PERSIST_SLOTS) {
+    if (row[4]) continue;
+    row.unread = missing;
+    if (!news) {
       values[row[0]] = row.initial;
       row.saved = persistSnapshot(row.initial);
     }
-  } else {
-    for (const [row, value, next] of persistNews()) {
-      values[row[0]] = value;
-      row.saved = next;
-    }
+  }
+  for (const [row, value, next] of news || []) {
+    values[row[0]] = value;
+    row.saved = next;
   }
   restore(values);
+  // A tab can miss the events. Check again before the handlers take their turn.
+  if (persistAwait) setTimeout(() => {
+    if (persistAwait === generation && persistNews().length) persistAdopt();
+  }, 0);
 }
-/*}else{*//*}fences*/function persistSave(/*forget{*/rows/*}else{*//*}forget*/) {/*account{*/
+/*}else{*//*}guarded*//*}else{*//*}fences*/function persistSave(/*forget{*/rows/*}else{*//*}forget*/) {/*account{*/
   if (!persistPartition) return;/*}else{*//*}account*/
   const values = read();
   for (const row of /*forget{*/rows ?? /*}else{*//*}forget*/PERSIST_SLOTS) {
