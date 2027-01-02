@@ -27,6 +27,20 @@ fn h1_to_h6_are_headings_of_their_level() {
 }
 
 #[test]
+fn a_heading_holds_one_link() {
+    let linked = view("h2:\n  link \"Fair opens\" href=\"https://a.test\"");
+    contract::compile(&linked).unwrap();
+    let loose = linked.replace("h2:", "h2   :");
+    assert_eq!(
+        contract_syntax::fmt::format(&loose),
+        contract_syntax::fmt::format(&linked)
+    );
+    let two = linked.clone() + "        text \"Today\"\n";
+    let e = contract::compile(&two).unwrap_err();
+    assert_eq!(e.id, "lower-leaf-children", "{e}");
+}
+
+#[test]
 fn a_fn_body_may_start_on_the_next_line() {
     let app = "component App\n  view\n    text (mood(5))\n";
     same(

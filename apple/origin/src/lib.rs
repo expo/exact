@@ -6,6 +6,8 @@ mod attempt;
 mod clock;
 mod directory;
 mod presentation;
+#[cfg(any(test, feature = "rows"))]
+mod rows;
 
 #[cfg(all(feature = "windows", not(feature = "startup-probe")))]
 mod windows;
@@ -143,6 +145,8 @@ pub(crate) struct Product {
     wakes: bool,
     read: fn(&[u8], Admission) -> Result<CollectionPlan, exact_plan::collection::Error>,
     product_links: ProductLinks<CollectionLinks>,
+    #[cfg(feature = "rows")]
+    rows: Option<rows::Labels>,
 }
 
 const _: () = assert!(std::mem::offset_of!(Product, links) == 0);
@@ -159,6 +163,8 @@ impl Product {
                 collection: const { CollectionLinks::FLAT.with_resource_pages() },
                 writer: None,
             },
+            #[cfg(feature = "rows")]
+            rows: None,
         }
     }
 
@@ -327,6 +333,13 @@ fn accepts_update(product: Product, installed: &[u8], candidate: &[u8]) -> Resul
     if product.clock != ClockEntries::for_plan(&plan) || product.clock.wake != product.wakes {
         return Err("Changed the collection clock".into());
     }
+    // The layout above holds the collection and the fields that label its rows.
+    #[cfg(feature = "rows")]
+    if let Some(rows::Labels { url, .. }) = product.rows.filter(|labels| labels.search) {
+        exact_core_route::Routes::new(plan.plan())?
+            .template_route(&url)
+            .map_err(|why| format!("No page opens the rows at {url} ({why})"))?;
+    }
     product
         .links
         .check_origin_plan(plan.plan(), || plan.needs_account_classification())?;
@@ -383,6 +396,8 @@ fn start_with_registry(
         wakes,
         read,
         product_links,
+        #[cfg(feature = "rows")]
+        rows,
     } = product();
     let plan =
         read(&envelope, Admission::Open).map_err(|error| StartRefused::envelope(&path, error))?;
@@ -402,6 +417,15 @@ fn start_with_registry(
             why: Why::Engine(reason),
         })?;
     let partition = collection_partition(&plan.plan().app_id, name);
+    #[cfg(feature = "rows")]
+    let rows = rows
+        .map(|labels| rows::Tracked::new(plan.plan(), name, labels))
+        .transpose()
+        .map_err(|reason| StartRefused {
+            name: name.to_owned(),
+            path: path.clone(),
+            why: Why::Engine(reason),
+        })?;
     let row_pairs = registry.row_pairs;
     #[cfg(all(feature = "windows", not(feature = "startup-probe")))]
     let (wake, open) = windows::opener(
@@ -426,6 +450,8 @@ fn start_with_registry(
                 partition,
                 #[cfg(feature = "startup-probe")]
                 probe,
+                #[cfg(feature = "rows")]
+                rows,
             )
         },
         descriptor,

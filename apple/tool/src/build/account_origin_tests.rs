@@ -1183,7 +1183,7 @@ export async function welcome() { return {subject: await read("totp.entries") ==
 }
 
 /// A sign-in app that keeps files of the account from `app.ts`.
-fn files_app(edits: &[(&str, &str)]) -> tempfile::TempDir {
+pub(in crate::build) fn files_app(edits: &[(&str, &str)]) -> tempfile::TempDir {
     let mut all = vec![
         ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
         ("      button \"Sign in\"", "      text greeting.subject\n      button \"Sign in\""),

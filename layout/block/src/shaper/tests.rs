@@ -116,3 +116,31 @@ fn delivered_glyphs_are_copied_in_one_poll_up_to_the_limit() {
         }
     }
 }
+
+#[test]
+fn a_missing_line_feed_reply_keeps_the_deterministic_fallback() {
+    let input = ShapeInput {
+        paragraph: "a\n".into(),
+        target: 1..2,
+        context: 1..2,
+        font: FontId(2),
+        features: Default::default(),
+        level: BidiLevel(0),
+        script: Script(0),
+        lang: Lang::default(),
+        metric_revision: 0,
+    };
+    let mut shaper = BatchShaper::default();
+    let req = input.request();
+    assert!(shaper.poll_shape(&req).is_pending());
+    assert_eq!(shaper.pending.len(), 1);
+    shaper.deliver(&[Err(ShapeFailure::Unavailable)]);
+    let Poll::Ready(run) = shaper.poll_shape(&req) else {
+        panic!("missing line feed did not resolve")
+    };
+    assert_eq!(run.font, input.font);
+    assert_eq!(
+        run.glyphs,
+        DeterministicShaper::default().shape(&req).glyphs
+    );
+}

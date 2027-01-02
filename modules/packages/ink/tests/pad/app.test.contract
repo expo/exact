@@ -1,0 +1,7 @@
+test "a stroke and an edit update the drawing but only the stroke increments the counter":
+  emit "ink" strokeEnded with { "strokes": [{ "points": [{ "x": 0.25, "y": 0.75 }], "color": "#004488", "width": 4, "tool": "pen" }], "count": 1 }
+  expect state ends == 1
+  emit "ink" edited with { "strokes": [], "count": 0 }
+  expect state ends == 1
+  expect state lines == []
+  expect no failures
