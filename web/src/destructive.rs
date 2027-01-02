@@ -35,7 +35,7 @@ impl Ink {
         }
     }
 
-    pub(crate) fn append_css(&self, css: &mut String, scheme: Option<&str>) {
+    pub(crate) fn append_css(&self, css: &mut String, scheme: Option<&str>, inherited_alert: bool) {
         const ROW: &str =
             ":is([popover][role=menu],[popover][role=menu]>[role=group]:not([popover]))>button";
         if self.menu {
@@ -48,19 +48,25 @@ impl Ink {
         if !self.system {
             return;
         }
-        css.push_str("button[data-destructive=true]:enabled");
+        let mut selector = String::from("button[data-destructive=true]:enabled");
         if self.own {
-            css.push_str(":not([data-exact-own-ink])");
+            selector.push_str(":not([data-exact-own-ink])");
         }
         if self.menu {
-            css.push_str(":not(");
-            css.push_str(ROW);
-            css.push(')');
+            selector.push_str(&format!(":not({ROW})"));
         }
+        css.push_str(&selector);
         css.push('{');
-        Self::red(css, scheme);
+        Self::red(css, scheme.filter(|_| !inherited_alert));
         // An ordinary pressable has an inline reset.
         css.push_str("!important}");
+        if let Some(scheme) = scheme.filter(|_| inherited_alert) {
+            css.push_str(":where(");
+            css.push_str(&selector);
+            css.push_str(":not([data-exact-inherit] *)){color-scheme:");
+            css.push_str(scheme);
+            css.push('}');
+        }
     }
 
     fn red(css: &mut String, scheme: Option<&str>) {
