@@ -410,7 +410,7 @@ impl ActivationCache {
 
 /// Adds the records of one script. A script of the whole app has about as many as the census, so
 /// this walks the two sorted tables side by side. It searches for the few of a single page.
-fn include(into: &mut Records, from: &Records) {
+pub(crate) fn include(into: &mut Records, from: &Records) {
     if from.len() < into.len() / 16 {
         for (key, classes) in from {
             match into.get_mut(key) {
