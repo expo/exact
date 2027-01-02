@@ -930,7 +930,7 @@ mod domain {
         let Some(slot) = slot else {
             let (steps, ret) = decode_choice(b, &p.code_at(expr))?;
             if PROJECT && expr == b.expr {
-                if let Some(values) = projection::projected(p, b, &steps, ret) {
+                if let Some(values) = projection::projected::<SELECT>(p, b, &steps, ret) {
                     return values.into_iter().try_for_each(add);
                 }
             }

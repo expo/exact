@@ -62,8 +62,14 @@ fn optional(p: &Plan, steps: &[Step], ret: u64) -> Option<Vec<Value>> {
         let mut read = |steps: &[Step]| {
             match steps {
                 [(_, Opcode::None, _)] => (),
-                [(_, op, arg), (_, Opcode::Some, _)] => {
-                    let value = literal(p, *op, *arg)?;
+                [inner @ .., (_, Opcode::Some, _)] => {
+                    let value = match inner {
+                        [(_, op, arg)] => literal(p, *op, *arg)?,
+                        [(_, Opcode::Number, bits), (_, Opcode::Neg, _)] => {
+                            Value::Number(-f64::from_bits(*bits))
+                        }
+                        _ => return None,
+                    };
                     value.conforms(p, ty).then_some(())?;
                     values.push(value);
                 }
@@ -122,7 +128,12 @@ fn records(p: &Plan, code: Code, index: usize, list: bool) -> Option<Vec<Value>>
     (count > 0 && values.len() as u64 == count).then_some(values)
 }
 
-pub(super) fn projected(p: &Plan, b: &BindingsRow, steps: &[Step], ret: u64) -> Option<Vec<Value>> {
+pub(super) fn projected<const SELECT: u32>(
+    p: &Plan,
+    b: &BindingsRow,
+    steps: &[Step],
+    ret: u64,
+) -> Option<Vec<Value>> {
     use crate::vocab::PropId;
     // Other properties retain their own rules for values supplied at runtime.
     if b.kind != exact_plan::BindingKind::Style
@@ -134,8 +145,25 @@ pub(super) fn projected(p: &Plan, b: &BindingsRow, steps: &[Step], ret: u64) -> 
     }
     if b.is_style(super::StyleId::Animation) && matches!(steps.last(), Some((_, Opcode::Concat, _)))
     {
-        return animation(p, b, steps);
+        return if const { SELECT & crate::GUARD_CALLS != 0 } {
+            animation::<{ crate::GUARD_CALLS }>(p, b, steps)
+        } else {
+            animation::<0>(p, b, steps)
+        };
     }
+    if const { SELECT & crate::COMPONENTS != 0 } {
+        projected_field::<true>(p, b, steps, ret)
+    } else {
+        projected_field::<false>(p, b, steps, ret)
+    }
+}
+
+fn projected_field<const COMPONENTS: bool>(
+    p: &Plan,
+    b: &BindingsRow,
+    steps: &[Step],
+    ret: u64,
+) -> Option<Vec<Value>> {
     if let Some(values) = optional(p, steps, ret) {
         return Some(values);
     }
@@ -154,7 +182,7 @@ pub(super) fn projected(p: &Plan, b: &BindingsRow, steps: &[Step], ret: u64) -> 
                 .iter()
                 .filter(|n| crate::node_bindings(p, n).any(|row| row == *b))
             {
-                let region = crate::guard_source::<true>(p, node.arm, id, source)?;
+                let region = crate::guard_source::<COMPONENTS>(p, node.arm, id, source)?;
                 let subject = region.subject;
                 let rows = if let Some(slot) = crate::direct(&p.code_at(subject), Opcode::LoadSlot)
                 {
@@ -174,7 +202,7 @@ pub(super) fn projected(p: &Plan, b: &BindingsRow, steps: &[Step], ret: u64) -> 
 
 // The compiler composes longhands into one template. Keep one varying
 // string between fixed text runs, so the number of results stays linear.
-fn animation(p: &Plan, b: &BindingsRow, steps: &[Step]) -> Option<Vec<Value>> {
+fn animation<const SELECT: u32>(p: &Plan, b: &BindingsRow, steps: &[Step]) -> Option<Vec<Value>> {
     use Opcode::{Concat, LoadSlot, Str};
     let [(_, Str, first), rest @ ..] = steps else {
         return None;
@@ -201,7 +229,7 @@ fn animation(p: &Plan, b: &BindingsRow, steps: &[Step]) -> Option<Vec<Value>> {
     if let [(_, LoadSlot, slot)] = expr {
         choices = members(p, root_type(p, exact_plan::SlotsId(*slot as u32))?)?;
     } else {
-        super::branch::<0>(p, b, expr, *join, &mut choices, &mut Default::default(), 0)?;
+        super::branch::<SELECT>(p, b, expr, *join, &mut choices, &mut Default::default(), 0)?;
     }
     choices
         .into_iter()

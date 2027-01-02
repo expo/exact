@@ -332,6 +332,9 @@ fn optional_rotation_checks_the_initial_value_and_each_write() {
         Some(values)
     };
     let values = check(source).unwrap();
+    assert!(check(&source.replace("some(10)", "some(-10)"))
+        .unwrap()
+        .contains(&Value::Number(-10.)));
     assert!(values.contains(&Value::Number(10.)));
     assert!(values.contains(&Value::Option(None)));
     let dynamic = source
@@ -460,4 +463,30 @@ component Card():
             "{style:?}"
         );
     }
+}
+
+#[test]
+fn duration_guard_requires_selected_calls() {
+    let p = contract::compile(
+        r#"component App:
+  state items: string[] = ["fast"]
+  view:
+    view animation-duration=(items.includes("fast") ? "100ms" : "200ms")
+"#,
+    )
+    .unwrap();
+    let b = p
+        .bindings
+        .iter()
+        .find(|b| b.is_style(exact_schema::StyleId::Animation))
+        .unwrap();
+    assert!(crate::code::guarded_values::<0>(&p, &b, |_| Some(())).is_none());
+    let mut choices = Vec::new();
+    crate::code::guarded_values::<GUARD_CALLS>(&p, &b, |v| {
+        choices.push(v);
+        Some(())
+    })
+    .unwrap();
+    assert_eq!(choices.len(), 2);
+    assert_eq!(guard_calls(&p), GUARD_CALLS);
 }
