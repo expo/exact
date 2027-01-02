@@ -144,7 +144,7 @@ impl Labels {
             let bytes = run.bytes.start as u32..run.bytes.end as u32;
             Some(Moved::of(run.line_look.as_deref()?, bytes, Some(run.ink)))
         });
-        caption.underline(&moved.flatten().collect::<Vec<_>>());
+        caption.draw_lines(&moved.flatten().collect::<Vec<_>>());
         caption
     }
 

@@ -6,7 +6,7 @@ use crate::{
 };
 use exact_scene::Paint;
 
-/// An element with a box of its own, one that hears the pointer or one that takes a press.
+/// An element with a box of its own, or one that takes a press or hears the pointer.
 #[derive(Clone, PartialEq)]
 pub(super) struct Span {
     pub target: Target,
@@ -54,18 +54,18 @@ impl Parts {
     fn moves_lines(&self) -> bool {
         self.line_looks
             .iter()
-            .any(|(_, look)| !look.underlines.is_empty())
+            .any(|(_, look)| !look.placed.is_empty())
     }
 }
 
-/// Whether a label of this control cannot draw all of its underlines.
+/// Whether a label of this control cannot draw all of its lines.
 pub(super) fn moves_lines(c: &Control) -> bool {
     c.inner
         .as_ref()
         .is_some_and(|inner| inner.parts.moves_lines())
 }
 
-/// Whether a text needs more than a label: for its underlines, for its elements, or to report what is selected.
+/// Whether a text needs more than a label: for its lines, for its elements, or to report what is selected.
 pub(super) fn needs_paragraph(c: &Control) -> bool {
     #[cfg(feature = "commands")]
     if c.meta.hears_selection {
@@ -78,10 +78,17 @@ pub(super) fn parts(c: &Control) -> Option<&Parts> {
     Some(&c.inner.as_ref()?.parts).filter(|p| !p.is_empty())
 }
 
+/// The words of a text that are widgets, in its order.
+pub(super) fn words(c: &Control) -> impl Iterator<Item = (Target, &native::Word)> {
+    let spans = parts(c).map_or(&[][..], |parts| &parts.spans);
+    spans
+        .iter()
+        .filter_map(|s| Some((s.target, s.word.as_deref()?)))
+}
+
 /// The word of a text that is this node.
 pub(super) fn word(c: &Control, node: u32) -> Option<(Target, &native::Word)> {
-    let span = parts(c)?.spans.iter().find(|s| s.target.node == node)?;
-    Some((span.target, span.word.as_deref()?))
+    words(c).find(|(target, _)| target.node == node)
 }
 
 #[derive(Clone, PartialEq)]
@@ -331,8 +338,8 @@ fn lines(label: &Label) -> Vec<Line> {
 }
 
 glib::wrapper! {
-    /// A label with the boxes of its elements behind its text, and its symbols and the underlines
-    /// that Pango cannot place over it. Each word with a press is a widget over the label.
+    /// A label with the boxes of its elements behind its text, and its symbols and the lines that
+    /// Pango cannot place over it. Each word with a press is a widget over the label.
     pub(super) struct Paragraph(ObjectSubclass<ParagraphData>)
         @extends Widget,
         @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
@@ -342,13 +349,15 @@ glib::wrapper! {
 pub(super) struct ParagraphData {
     label: std::cell::OnceCell<Label>,
     input: std::cell::OnceCell<Sender<Action>>,
+    #[cfg(feature = "commands")]
+    pointer: std::cell::OnceCell<native::crossing::Pointers>,
     parts: RefCell<Parts>,
     /// In the order of the text.
     words: RefCell<Vec<Widget>>,
     /// Where the lines stood when the words were last placed over them.
     align: Cell<f32>,
     moved: RefCell<Vec<Moved>>,
-    /// The pixels that the underlines lie on, and what tells when these change.
+    /// The pixels that the lines lie on, and what tells when these change.
     pixels: Cell<Pixels>,
     painted: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
     dark: Cell<bool>,
@@ -424,7 +433,7 @@ impl WidgetImpl for ParagraphData {
         self.parent_snapshot(snapshot);
         #[cfg(feature = "commands")]
         self.report(&lines);
-        self.underline(snapshot, label, &lines);
+        self.draw_moved(snapshot, label, &lines);
         if parts.spaces.iter().all(|p| p.graphic.is_none()) {
             return;
         }
@@ -459,7 +468,14 @@ impl ParagraphData {
             let Some(word) = &span.word else { continue };
             let kept = old.iter().position(|w| word.fits(w, span.target));
             let widget = kept.map(|at| old.swap_remove(at));
-            let widget = widget.unwrap_or_else(|| word.mount(span.target, input));
+            let widget = widget.unwrap_or_else(|| {
+                word.mount(
+                    span.target,
+                    input,
+                    #[cfg(feature = "commands")]
+                    self.pointer.get_or_init(Default::default),
+                )
+            });
             let before = words.last().or(paragraph.first_child().as_ref()).cloned();
             widget.insert_after(&*paragraph, before.as_ref());
             word.apply(&widget);
@@ -485,7 +501,7 @@ impl ParagraphData {
         }
     }
 
-    fn underline(&self, snapshot: &gtk4::Snapshot, label: &Label, lines: &[Line]) {
+    fn draw_moved(&self, snapshot: &gtk4::Snapshot, label: &Label, lines: &[Line]) {
         let moved = self.moved.borrow();
         if moved.is_empty() {
             return;
@@ -583,7 +599,8 @@ fn seeded_an_underline_lies_on_the_pixels_of_the_window() {
     let layout = pango::Layout::new(&context);
     layout.set_text("HHH");
     let look = crate::paint::LineLook {
-        underlines: [crate::paint::Underline {
+        placed: [crate::paint::Placed {
+            through: false,
             ink: None,
             offset: Some(4.),
             around: None,
@@ -747,6 +764,12 @@ impl Paragraph {
         });
     }
 
+    /// Its words share the pointer with the other elements of the window.
+    #[cfg(feature = "commands")]
+    pub fn follow_pointer(&self, pointer: native::crossing::Pointers) {
+        self.imp().pointer.get_or_init(|| pointer);
+    }
+
     pub fn label(&self) -> &Label {
         self.imp().label.get().expect("a paragraph keeps its label")
     }
@@ -756,7 +779,7 @@ impl Paragraph {
         self.set_overflow(self.label().overflow());
         imp.dark.set(c.palette.dark);
         let old = imp.parts.replace(parts(c).cloned().unwrap_or_default());
-        imp.moved.replace(text::moved(c));
+        imp.moved.replace(text::moved_over_label(c));
         if imp.moved.borrow().is_empty() {
             imp.leave_pixels();
         }
@@ -777,6 +800,14 @@ impl Paragraph {
         let words = self.imp().words.borrow();
         let mut words = words.iter();
         words.find(|w| native::target(w) == Some(target)).cloned()
+    }
+
+    pub fn has_words(&self) -> bool {
+        !self.imp().words.borrow().is_empty()
+    }
+
+    pub fn words(&self) -> Vec<Widget> {
+        self.imp().words.borrow().clone()
     }
 
     #[cfg(test)]

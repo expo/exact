@@ -89,6 +89,38 @@ private class Attachments {
 internal fun commonType(types: Set<String>): String =
     types.singleOrNull() ?: "${types.map { it.substringBefore('/') }.distinct().singleOrNull() ?: "*"}/*"
 
+/** The receiver sees this name. Only the random identifier locates the file. */
+internal fun pictureName(title: String, index: Int): String {
+    val stem = StringBuilder()
+    var bytes = 0
+    var offset = 0
+    while (offset < title.length) {
+        val c = title.codePointAt(offset)
+        offset += Character.charCount(c)
+        if (Character.isISOControl(c) || c in 0x2028..0x202e || c in 0x2066..0x2069 ||
+            c == 0x061c || c == 0x200e || c == 0x200f || "/\\:*\"<>|?".indexOf(c.toChar()) >= 0 && c <= 0xffff
+        ) continue
+        bytes += when {
+            c < 128 -> 1
+            c < 2048 -> 2
+            c < 65536 -> 3
+            else -> 4
+        }
+        stem.appendCodePoint(c)
+        if (bytes > 220) {
+            val clusters = java.util.regex.Pattern.compile("\\X").matcher(stem)
+            var last = 0
+            while (clusters.find()) last = clusters.start()
+            stem.setLength(last)
+            break
+        }
+    }
+    val clean = stem.toString().trim { it == '.' || it.isWhitespace() }
+    val base = if (clean.endsWith(".png", true)) clean.dropLast(4).trimEnd { it == '.' || it.isWhitespace() } else clean
+    val suffix = if (index == 0) "" else " ${index + 1}"
+    return base.ifEmpty { "Image" } + suffix + ".png"
+}
+
 private fun ExactActivity.attach(bitmaps: List<Bitmap>, paths: List<SharedPath>, send: Intent): Attachments {
     val attached = Attachments()
     try {
@@ -109,7 +141,9 @@ private fun ExactActivity.attach(bitmaps: List<Bitmap>, paths: List<SharedPath>,
                 types.add(checkNotNull(contentResolver.getType(address)))
             }
             attached.pictures.getOrNull(i)?.let {
-                streams.add(Uri.parse("content://$packageName.exact-share/${it.name}"))
+                val title = send.getStringExtra(Intent.EXTRA_TITLE).orEmpty()
+                val query = if (title.isEmpty()) "" else "?name=" + Uri.encode(pictureName(title, i))
+                streams.add(Uri.parse("content://$packageName.exact-share/${it.name}$query"))
                 types.add("image/png")
             }
         }

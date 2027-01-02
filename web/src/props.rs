@@ -148,7 +148,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::PreventsAppTermination => NotYet("Remove `-exact-prevents-app-termination` outside macOS."),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
         P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
-        P::ConfirmLeave => NotYet("Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard."),
+        P::ConfirmLeave => Attribute("data-exact-leave", Printer::Presence, Target::Any),
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
         P::GlassUnion => NotYet("Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
@@ -414,8 +414,8 @@ pub(crate) use data_names::{data_name, ACTIVE_SITE_WORD};
 #[path = "paint_parts.rs"]
 mod paint_parts;
 pub(crate) use paint_parts::{
-    bar_action, fills_slider, install_rules, part_rule, pressable_reset, range_min, slider_paint,
-    stepped_range, surface_paint, SCRIPT_ROOT,
+    bar_action, fills_slider, install_rules, menu_row, part_rule, pressable_reset, range_min,
+    slider_paint, stepped_range, surface_paint, SCRIPT_ROOT,
 };
 
 pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool {

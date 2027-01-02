@@ -9,27 +9,43 @@ fn ownerTop(c: Chain) -> number = match entries(c).at(0) { case some(e) => entry
 fn relatedTop(c: Chain, name: string) -> number = match entries(c).filter(e => related(e, name)).at(0) { case some(e) => entryTop(e), case none => -1 }
 routes nav:
   home "/":
+    detail "/detail"
     form "/form" modal detents="large":
       options "/form/options" modal detents="50%,large"
+  redirect "/old-detail" -> detail
 component App:
   resource chain = exactNativeChain("nested-probe") as shape Chain
-  action open:
-    nav = push(nav, "/form")
+  action open(url: string):
+    nav = push(nav, url)
   action options:
     nav = push(nav, "/form/options")
+  state removed = false
+  action delete:
+    removed = true
+    nav = back(nav)
   action close:
     nav = back(nav)
   view:
-    main navigationKey=`${top(nav).id}` navigationBack="close" width="100%" height="100%":
+    main navigate=open navigationKey=`${top(nav).id}` navigationBack="close" width="100%" height="100%":
       for e in stack(nav) key=e.id:
         if e.name == "home":
           column navigationKey=`${e.id}` position="absolute" inset=0:
-            button press=open:
-              text "Open form"
+            list listStyle="plain" flex=1 min-height=0:
+              section:
+                if !removed:
+                  link href="/form" height=56:
+                    text "Open form"
+                link href="/old-detail" height=56:
+                  text "Push detail"
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            button "Return" press=close
         if e.name == "form":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
             button press=options:
               text "Options"
+            button "Close form" press=close
+            button "Delete" press=delete
         if e.name == "options":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
             column id="nested-probe" width=270 height=100:

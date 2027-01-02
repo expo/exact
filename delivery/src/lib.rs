@@ -526,12 +526,51 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
     if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
         return Err(Error::Envelope(format!("grant {grant}")));
     }
-    let mut missing =
+    #[cfg(feature = "android-pictures")]
+    let android =
+        envelope.target == "android-arm64" || envelope.linked_capabilities.contains(ANDROID_HOST);
+    #[cfg(feature = "android-pictures")]
+    if android {
+        let apk_readers = envelope
+            .linked_capabilities
+            .iter()
+            .filter_map(|cap| cap.strip_prefix(ANDROID_APK_PICTURES))
+            .collect::<Vec<_>>();
+        for (name, file) in &manifest.assets {
+            if !android_picture(name) {
+                continue;
+            }
+            let binding = picture_binding(name, file);
+            // Every APK can read the bytes that it shipped.
+            let shipped = envelope.linked_capabilities.contains(&binding);
+            if !shipped && !envelope.linked_capabilities.contains(ANDROID_PICTURES) {
+                return Err(Error::Envelope(format!(
+                    "picture {name} (requires an APK with {ANDROID_PICTURES})"
+                )));
+            }
+            if !shipped && !apk_readers.is_empty() && name.starts_with("assets/") {
+                return Err(Error::Envelope(format!(
+                    "picture {name} is read from the APK by {}",
+                    apk_readers.join(", ")
+                )));
+            }
+            if !manifest.linked_capabilities.contains(&binding) {
+                return Err(Error::Envelope(format!(
+                    "picture {name} requires {binding}"
+                )));
+            }
+        }
+    }
+    let missing =
         missing_capabilities(&manifest.linked_capabilities, &envelope.linked_capabilities)
             .map_err(|what| {
                 Error::Envelope(format!("{what}, which only a new binary can change"))
             })?;
-    if let Some(cap) = missing.next() {
+    for cap in missing {
+        #[cfg(feature = "android-pictures")]
+        if android && supplied_picture(manifest, cap) {
+            continue;
+        }
         return Err(Error::Envelope(format!("capability {cap}")));
     }
     if !manifest.schema.reads(manifest.schema.writes)
@@ -826,6 +865,60 @@ pub fn mac_plan_binding(name: &str, bytes: &[u8]) -> String {
 
 pub const MAC_PLAN: &str = "host.macos.v1.plan:";
 pub const ANDROID_HOST: &str = "host.android.v1";
+pub const ANDROID_APK_PICTURES: &str = "host.android.v1.apk-pictures:";
+pub const ANDROID_PICTURES: &str = "host.android.v1.pictures";
+
+pub const ANDROID_PICTURE_EXTENSIONS: [&str; 8] = [
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
+];
+
+#[cfg(feature = "android-pictures")]
+pub fn android_picture(name: &str) -> bool {
+    if name.contains('\\')
+        || name
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.'))
+    {
+        return false;
+    }
+    if name.starts_with("ExactImages/") {
+        return name
+            .strip_suffix(".png")
+            .and_then(|s| s.rsplit_once('.'))
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"));
+    }
+    name.starts_with("assets/")
+        && name.rfind('.').is_some_and(|dot| {
+            ANDROID_PICTURE_EXTENSIONS
+                .iter()
+                .any(|ext| name[dot..].eq_ignore_ascii_case(ext))
+        })
+}
+
+#[cfg(feature = "android-pictures")]
+fn picture_binding(name: &str, file: &Blob) -> String {
+    format!(
+        "{ANDROID_HOST}.file:{name}#{}",
+        &encode_hex(file.sha256)[..16]
+    )
+}
+
+// A release can replace a bundled picture only with the bytes its build named.
+#[cfg(feature = "android-pictures")]
+fn supplied_picture(manifest: &BundleManifest, cap: &str) -> bool {
+    let Some((name, _)) = cap
+        .strip_prefix("host.android.v1.file:")
+        .and_then(|s| s.rsplit_once('#'))
+    else {
+        return false;
+    };
+    android_picture(name)
+        && manifest
+            .assets
+            .get(name)
+            .is_some_and(|file| cap == picture_binding(name, file))
+}
+
 pub const ANDROID_PLAN: &str = "host.android.v1.plan:";
 pub const ANDROID_COLLECTION: HostFile = HostFile {
     feature: "host.android.v1.collection",

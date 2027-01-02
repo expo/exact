@@ -14,7 +14,7 @@ component App:
   action answered:
     answers = answers + 1
   action ask(link: string):
-    send outcome = share(title="Review", url=link)
+    send outcome = share(title="Review", url=link, preview="#chart")
   action missing(id: string):
     send outcome = share(files=[id])
   state wide = false
