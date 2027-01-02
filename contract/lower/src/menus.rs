@@ -1249,7 +1249,9 @@ impl Lowerer<'_> {
             } else {
                 "toggle"
             };
-            Some(to == id && how == hide)
+            // HTML has no letter case in `popovertargetaction`.
+            let hides = how == hide || !dialog && how.eq_ignore_ascii_case(hide);
+            Some(to == id && hides)
         };
         let how = format!("`{target}=\"{id}\" {action}=\"{hide}\"`");
         let refuse = |row: &Row, why: String| {

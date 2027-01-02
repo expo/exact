@@ -5,7 +5,7 @@ use super::popover_commands::{self as commanded, Asked};
 use super::*;
 #[cfg(feature = "context-menus")]
 use crate::host::shortcut::Ask;
-use exact_core_engine::terminal_menus::Binding;
+use exact_core_engine::terminal_menus::{Binding, Occurrence};
 #[cfg(feature = "context-menus")]
 use exact_engine_api::{MenuRequest, PointerType};
 
@@ -135,7 +135,7 @@ impl Stack {
         self.buttons[i].iter().map(|b| b.0).chain(by)
     }
 
-    fn target(&self, of: exact_core_engine::terminal_menus::Occurrence) -> Target {
+    fn target(&self, of: Occurrence) -> Target {
         Target {
             visit: self.active,
             node: of.node,
@@ -537,10 +537,20 @@ impl Layer {
     }
 }
 
+/// Where a press began. Its release can close what the whole press was outside of.
+struct LightPress {
+    at: (f64, f64),
+    /// The automatic popover that it began in, or on whose button.
+    on: Option<Occurrence>,
+    /// The popovers that were open.
+    open: Vec<Occurrence>,
+}
+
 #[derive(Default)]
 struct Shown {
     stack: Stack,
     layers: Vec<Layer>,
+    press: Option<LightPress>,
     outside: bool,
     /// What had the focus before a context menu.
     back: Option<glib::WeakRef<Widget>>,
@@ -615,10 +625,49 @@ impl Shown {
         }
     }
 
-    /// The layer that a press on `hit` closes, with those that it leads to.
-    fn left(&self, hit: Option<&Widget>) -> Option<usize> {
+    /// The layer that holds `hit`, or that it opens or closes.
+    fn on(&self, hit: Option<&Widget>) -> Option<usize> {
         let on = |l: &Layer| hit.is_some_and(|h| l.holds(h) || l.answers(h));
-        let on = self.layers.iter().rposition(on);
+        self.layers.iter().rposition(on)
+    }
+
+    /// The automatic popover that a press on `hit` is in. A manual panel counts as the popover
+    /// that it opened from.
+    fn automatic(&self, hit: Option<&Widget>) -> Option<Occurrence> {
+        let mut around = std::iter::successors(self.on(hit), |&i| self.parent(i));
+        let automatic = around.find(|&i| !self.panel(i).is_some_and(|p| p.manual));
+        automatic.map(|i| self.stack.bindings[i].root)
+    }
+
+    fn begin_light_press(&mut self, hit: Option<&Widget>, at: (f64, f64)) {
+        self.press = Some(LightPress {
+            at,
+            on: self.automatic(hit),
+            open: self.stack.bindings.iter().map(|b| b.root).collect(),
+        });
+    }
+
+    /// The layer that the end of a press on `hit` closes, by the rule of [light dismissal]: the
+    /// press began and ended outside it. What a secondary press or a finger opened by asking for a
+    /// context menu stays, because that press is still down then.
+    ///
+    /// [light dismissal]: https://html.spec.whatwg.org/multipage/popover.html#popover-light-dismiss
+    fn end_light_press(
+        &self,
+        press: &LightPress,
+        hit: Option<&Widget>,
+        primary: bool,
+    ) -> Option<usize> {
+        let depth = self.left(hit)?;
+        let open = &self.stack.bindings[depth];
+        let asked = open.anchor.is_some() || !primary;
+        let stays = asked && !press.open.contains(&open.root);
+        (!stays && self.automatic(hit) == press.on).then_some(depth)
+    }
+
+    /// The layer that a press on `hit` is outside of, with those that it leads to.
+    fn left(&self, hit: Option<&Widget>) -> Option<usize> {
+        let on = self.on(hit);
         if !PANELS {
             return on
                 .is_none()
@@ -798,19 +847,42 @@ impl Display {
         let send = tx.clone();
         press.set_button(0);
         press.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let hit = |click: &gtk4::GestureClick, x, y| {
+            let window = click.widget()?;
+            window.pick(x, y, gtk4::PickFlags::DEFAULT)
+        };
         press.connect_pressed(move |click, _, x, y| {
+            let hit = hit(click, x, y);
+            state.borrow_mut().begin_light_press(hit.as_ref(), (x, y));
+        });
+        let state = shown.clone();
+        press.connect_cancel(move |_, _| {
+            state.borrow_mut().press = None;
+        });
+        let state = shown.clone();
+        press.connect_released(move |click, _, x, y| {
             let mut shown = state.borrow_mut();
-            if shown.layers.is_empty() {
+            let Some((press, window)) = shown.press.take().zip(click.widget()) else {
+                return;
+            };
+            let touch = click
+                .device()
+                .is_some_and(|d| d.source() == gdk::InputSource::Touchscreen);
+            let (left, top) = press.at;
+            // A finger that scrolls presses nothing.
+            if touch && window.drag_check_threshold(left as i32, top as i32, x as i32, y as i32) {
                 return;
             }
-            let hit = click
-                .widget()
-                .and_then(|w| w.pick(x, y, gtk4::PickFlags::DEFAULT));
-            if let Some(depth) = shown.left(hit.as_ref()) {
+            let primary = click.current_button() == gdk::BUTTON_PRIMARY && !touch;
+            let hit = hit(click, x, y);
+            if let Some(depth) = shown.end_light_press(&press, hit.as_ref(), primary) {
                 shown.outside = true;
                 shown.dismiss(&send, depth);
                 let asked = shown.stack.bindings[depth].anchor.is_some();
-                let back = shown.back.as_ref().filter(|_| asked);
+                // The press can have given the focus to what it landed on.
+                let focus = window.root().and_then(|w| w.focus());
+                let kept = focus.is_none_or(|w| shown.layers.iter().any(|l| l.holds(&w)));
+                let back = shown.back.as_ref().filter(|_| asked && kept);
                 let back = back.and_then(|w| w.upgrade());
                 drop(shown);
                 // What the click lands on can then take the focus.
@@ -1103,6 +1175,7 @@ impl Display {
             back: back.filter(|_| menus(&stack)),
             stack,
             layers,
+            press: previous.press.take(),
             outside: false,
             held: None,
         };

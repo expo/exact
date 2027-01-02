@@ -615,20 +615,22 @@ async fn press_outside() {
         hand.eventually(|_| types(&hand).is_some()).await;
         types(&hand).unwrap()
     };
-    // The panel closes while the button of the pointer is still down.
+    // The press moves the focus as it begins, and closes the panel as it ends.
     let note = open().await;
     let page = first::<gtk4::Text>(&hand.says("Plain").unwrap().parent().unwrap());
     let page = page.filter(|w| *w != note).unwrap();
     hand.over(page.upcast_ref(), 0.5, &["mousedown", "1"]).await;
-    hand.gone("Third").await;
+    hand.eventually(|_| types(&hand).as_ref() == Some(&page.clone().upcast()))
+        .await;
+    assert!(hand.says("Third").is_some());
     hand.run(&["mouseup", "1"]).await;
+    hand.gone("Third").await;
     hand.key("a").await;
     hand.shows("Page a.").await;
     open().await;
     let keep = hand.button("Keep");
-    hand.over(&keep, 0.5, &["mousedown", "1"]).await;
+    hand.click_in("1", &keep, 0.5).await;
     hand.gone("Third").await;
-    hand.run(&["mouseup", "1"]).await;
     hand.shows("Kept").await;
     hand.focused("Keep").await;
     hand.click("1", "Keep").await;
@@ -658,6 +660,70 @@ async fn press_outside() {
 fn a_press_outside_leaves_the_focus_where_it_lands() {
     let name = "a_press_outside_leaves_the_focus_where_it_lands";
     run(name, APART, press_outside());
+}
+
+const CROSSED: &str = r#"component App:
+  state page = 0
+  state inside = 0
+  action press:
+    page = page + 1
+  action touch:
+    inside = inside + 1
+  view:
+    column width=500 height=400 gap=8 align-items="flex-start":
+      button "Open" popovertarget="card" width=100
+      box height=200
+      button `Page ${page}` press=press width=100
+      column id="card" popover="auto" ROLE width=140 height=100:
+        button `Inside ${inside}` press=touch width=100
+"#;
+
+/// A press that crosses the edge of a popover, and one on its button that ends elsewhere, leave it
+/// open. Each click inside shows that it is open still, and that the press before it did nothing.
+async fn cross_the_edge() {
+    let hand = Hand::opened("Open").await;
+    let button = |text: &str| hand.button(text);
+    hand.click("1", "Open").await;
+    hand.shows("Inside 0").await;
+    for (at, (from, to)) in [("Inside", "Page"), ("Page", "Inside"), ("Open", "Page")]
+        .into_iter()
+        .enumerate()
+    {
+        let named = |name: &str| match name {
+            "Inside" => button(&format!("Inside {at}")),
+            "Page" => button("Page 0"),
+            name => button(name),
+        };
+        let (begins, ends) = (named(from), named(to));
+        hand.over(&begins, 0.5, &["mousedown", "1"]).await;
+        hand.over(&ends, 0.5, &["mouseup", "1"]).await;
+        hand.click("1", &format!("Inside {at}")).await;
+        hand.shows(&format!("Inside {}", at + 1)).await;
+    }
+    let page = button("Page 0");
+    hand.over(&page, 0.5, &["mousedown", "1"]).await;
+    hand.paints().await;
+    assert!(hand.says("Inside 3").is_some());
+    hand.run(&["mouseup", "1"]).await;
+    hand.gone("Inside 3").await;
+    hand.shows("Page 1").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_press_that_crosses_the_edge_of_a_panel_leaves_it_open() {
+    let name = "a_press_that_crosses_the_edge_of_a_panel_leaves_it_open";
+    let source = CROSSED.replace(" ROLE", "");
+    run(name, &source, cross_the_edge());
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_press_that_crosses_the_edge_of_a_menu_leaves_it_open() {
+    let name = "a_press_that_crosses_the_edge_of_a_menu_leaves_it_open";
+    let source = CROSSED.replace("ROLE", "role=\"menu\"");
+    run(name, &source, cross_the_edge());
 }
 
 async fn open_apart() {
