@@ -1,5 +1,6 @@
 //! The script that adopts the controls of a published page, and the change listener it shares with the row writer.
 use super::*;
+use crate::{control_emission::select_template, events::compact_script};
 
 impl Hooks {
     #[rustfmt::skip]
@@ -9,11 +10,12 @@ impl Hooks {
         }
         let gestures = !self.ordinary && self.routed && (self.presses || choices);
         if self.input_text() && !startup && !gestures {
-            return Ok(self.text_history());
+            return Ok(self.settle() + &self.text_history());
         }
         // A select without a value has nothing to repair.
         let free = pick(self.select_default, "&&!(n.localName==='select'&&n.model===undefined)");
         let unread = optional(self.unread, || format!("const controlObserve=e=>{{const n=e.target;if(n._control===1&&!n._reader{free})controlRepair(n)}};r.addEventListener('input',controlObserve,true);"));
+        let settle = self.settle();
         let restore = self.input || self.change;
         let select = pick(self.select, if self.ordinary {
             "n.localName==='select'?n.options[n._choices?.get(n.model)??0]?.value:"
@@ -122,7 +124,7 @@ impl Hooks {
         let shared = pick(self.routed, "r._controlOffers??=");
         let kept = optional(self.change, || format!("const controlOffers={shared}new Set();addEventListener('pagehide',e=>{{if(!hidden&&e.persisted)for(const n of controlOffers){{{freeze_work}controlEnd(n);}}}});"));
         if !gestures {
-            return Ok(owned(&format!("{unread}{restored}{kept}")).into_owned());
+            return Ok(owned(&format!("{settle}{unread}{restored}{kept}")).into_owned());
         }
         let observations = include_str!("observe.js");
         let gesture_events = if self.text || self.editable {
@@ -152,9 +154,19 @@ impl Hooks {
         } else {
             observations
         };
-        let parsed = pick(!early, "if(performance.getEntriesByType('navigation')[0]?.type==='back_forward'){const parsed=()=>setTimeout(()=>setTimeout(()=>controlSnapshot()));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',parsed,{once:true});else parsed();}");
+        let first = pick(!settle.is_empty(), "controlSettle();");
+        let parsed = optional(!early, || "if(performance.getEntriesByType('navigation')[0]?.type==='back_forward'){const parsed=()=>setTimeout(()=>setTimeout(()=>{/*control.settle*/controlSnapshot()}));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',parsed,{once:true});else parsed();}".replace("/*control.settle*/", first));
 
-        Ok(owned(&format!("{unread}{restored}{observations}{parsed}{kept}")).into_owned())
+        Ok(owned(&format!("{settle}{unread}{restored}{observations}{parsed}{kept}")).into_owned())
+    }
+
+    fn settle(&self) -> String {
+        optional(self.keeps_visits && (self.selected || self.several), || {
+            let script = compact_script(include_str!("settle.js"))
+                .replace("/*control.targets*/", self.textarea_targets());
+            let script = select_template(&script, "fields", self.selected);
+            select_template(&script, "choices", self.several)
+        })
     }
 
     // Native blur delivers a pending edit first. Only that field's trusted

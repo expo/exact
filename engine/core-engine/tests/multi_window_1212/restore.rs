@@ -112,12 +112,47 @@ fn unnamed_windows_restore_independent_values() {
     check(&explicit, "", false, "/library");
     let slot = plan.restoration_state[0].slot;
     fresh.settle_root_state(vec![(slot, Value::str(&"é".repeat(8192)))]);
-    assert!(fresh.export_nav_snapshot().is_none());
+    // Values over the limit are not saved, but the page is.
+    let page = fresh.export_nav_snapshot().unwrap();
+    let mut reopened = open(8, "/");
+    reopened.restore_nav_snapshot(&page).unwrap();
+    check(&reopened, "", false, "/library");
     app.broadcast_fence(6, "/".into());
     assert!(a.export_nav_snapshot().is_none());
     assert!(a.restore_nav_snapshot(&saved_a).is_err());
     check(&a, "", false, "/");
     assert!(open(7, "/").restore_nav_snapshot(&saved_b).is_err());
+}
+
+#[test]
+fn a_window_saved_by_another_version_keeps_the_values_that_still_fit() {
+    use exact_plan::Value;
+    let open = |source: &str, url: &str| {
+        let mut window =
+            CoreEngine::new(&contract::compile(source).unwrap(), 1, host(600.)).unwrap();
+        window.open(url).unwrap();
+        window
+    };
+    let mut old = open(LIBRARY, "/library");
+    old.act_by_name("first", &[]).unwrap();
+    let saved = old.export_nav_snapshot().unwrap();
+
+    // The new version adds a state, drops `collapsed`, and keeps one text in place of the numbers.
+    let next = LIBRARY
+        .replace("  state collapsed = false restore\n", "  state added = 0\n")
+        .replace("    collapsed = true\n", "")
+        .replace("state marks = [1, 2]", "state marks = \"none\"")
+        .replace("    marks = [3]\n", "");
+    let mut window = open(&next, "/");
+    window.restore_nav_snapshot(&saved).unwrap();
+    assert_eq!(window.url(), "/library");
+    for (name, value) in [
+        ("selection", Value::str("A")),
+        ("note", Value::some(Value::str("line\nend"))),
+        ("marks", Value::str("none")),
+    ] {
+        assert_eq!(window.slot_by_name(name), Some(&value), "{name}");
+    }
 }
 
 #[test]

@@ -1060,8 +1060,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Err("window state does not apply to this launch".into());
         }
         if let Some(scope) = self.window_scope()? {
-            let values = record.strip_prefix(&scope);
-            let writes = values.and_then(|text| self.read_window_values(text));
+            let writes = self.read_window_values(&scope, record);
             return Ok((writes.ok_or("invalid window state or stale schema")?, None));
         }
         Ok((Vec::new(), Some(record)))
@@ -1110,7 +1109,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let scope = self.window_scope().ok().flatten();
             let restored = waiting
                 .zip(scope)
-                .and_then(|(record, scope)| self.read_window_values(record.strip_prefix(&scope)?));
+                .and_then(|(record, scope)| self.read_window_values(&scope, &record));
             // A state that the record leaves out must not keep the value from before the sign-in.
             for (id, value) in restored.into_iter().flatten() {
                 writes.retain(|(slot, _)| *slot != id);
@@ -1144,25 +1143,38 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(text)
     }
 
+    /// The values of a record with the routes and account of `scope`. If its root states differ,
+    /// each value returns to the state that still has its name and accepts it.
     #[cfg(exact_restoration_state)]
-    fn read_window_values(&self, text: &str) -> Option<WindowWrites> {
-        let mut lines = text.split_terminator('\n');
-        let mut writes = Vec::new();
-        for row in &self.plan.restoration_state {
-            let slot = self.plan.slot(row.slot);
-            let line = lines.next()?;
-            if line.is_empty() {
-                continue;
-            }
-            let value = line
-                .strip_prefix(self.plan.str(slot.name))?
-                .strip_prefix('=')?;
-            writes.push((
-                row.slot,
-                exact_plan_observe::restore(&self.plan, slot.ty, value.as_bytes())?,
-            ));
+    fn read_window_values(&self, scope: &str, record: &str) -> Option<WindowWrites> {
+        let (saved, text) = record.split_once('\n')?;
+        let [mut live, mut old] = [scope.strip_suffix('\n')?, saved].map(|s| s.splitn(3, ' '));
+        let routes = live.next()? == old.next()?;
+        let same_states = live.next()? == old.next()?;
+        if !routes || live.next()? != old.next()? {
+            return None;
         }
-        lines.next().is_none().then_some(writes)
+        let rows = &self.plan.restoration_state;
+        if same_states && text.split_terminator('\n').count() != rows.len() {
+            return None;
+        }
+        let mut writes = Vec::new();
+        for line in text.split_terminator('\n').filter(|line| !line.is_empty()) {
+            let (name, value) = line.split_once('=')?;
+            let slot = (rows.iter().map(|row| row.slot))
+                .find(|slot| self.plan.str(self.plan.slot(*slot).name) == name);
+            let value = slot.and_then(|slot| {
+                let ty = self.plan.slot(slot).ty;
+                let value = exact_plan_observe::restore(&self.plan, ty, value.as_bytes())?;
+                Some((slot, value))
+            });
+            match value {
+                Some(write) => writes.push(write),
+                None if same_states => return None,
+                None => {}
+            }
+        }
+        Some(writes)
     }
 
     #[cfg(exact_restoration_state)]
@@ -1225,8 +1237,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let text = format!("EXWS1 {} {record}", self.window.seen_auth_epoch);
             if text.len() > exact_plan::WINDOW_STATE_LIMIT {
                 #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
-                eprintln!("Exact could not save the window because its state exceeds 16 KiB.");
-                return None;
+                eprintln!("Exact saved the window without its state, which exceeds 16 KiB.");
+                // The page does not count toward the limit.
+                return self.route_snapshot();
             }
             let mut bytes = text.into_bytes();
             bytes.push(0);

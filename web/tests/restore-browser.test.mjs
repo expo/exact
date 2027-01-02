@@ -79,6 +79,41 @@ component App:
       button "Leave" press=leave
       text(selection, testId="kept")
 `;
+// Both screens stay in the page until the document is left. A new document has only the top one.
+const screens=`routes nav:
+  home "/" Home
+  item "/item" Item
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  action open:
+    nav = push(nav, "/item")
+  view:
+    column:
+      Fields(name="home")
+      button "Open" press=open
+component Item:
+  view:
+    Fields(name="item")
+component Fields(name: string):
+  state note = ""
+  state done = false
+  state tags = ["a"]
+  action tick(on: bool):
+    done = on
+  action tag(next: string[]):
+    tags = next
+  view:
+    column:
+      input bind=note aria-label="Note" testId=\`\${name}-note\`
+      input type="checkbox" checked=done change=tick aria-label="Done" testId=\`\${name}-done\`
+      select multiple=true change=tag aria-label="Tags" testId=\`\${name}-tags\`:
+        option "a" value="a" selected=(tags.includes("a"))
+        option "b" value="b" selected=(tags.includes("b"))
+      text(\`\${note} \${done} \${tags.join(",")}\`, testId=\`\${name}-kept\`)
+`;
 // The hourly units also run this file in Firefox and WebKit.
 const engine=process.env.EXACT_WINDOW_BROWSER||'chromium';
 const key='exact:persist:v1:dev.exact.tabs:selection';
@@ -99,6 +134,7 @@ beforeAll(async()=>{
   // Without tabs, a login page has no refused page under it and stays where it is.
   servers.pages=publish('pages',guarded.replaceAll('  tab ','  '));
   servers.session=publish('session',session);
+  servers.screens=publish('screens',screens);
   browser=await suiteBrowser(engine);
 },120000);
 afterAll(async()=>{
@@ -216,6 +252,22 @@ test('every frame after Back from another page has the kept value',()=>tabs(serv
   expect(await page.evaluate(()=>frames_)).toEqual(Array(5).fill('A true A 3'));
 }));
 
+test('Back from another page leaves the fields of each screen to that screen',()=>tabs(servers.screens,async open=>{
+  const page=await open(),fill=async(name,note,done,tags)=>{
+    await page.getByTestId(name+'-note').fill(note);
+    await page.getByTestId(name+'-done').setChecked(done);
+    await page.getByTestId(name+'-tags').selectOption(tags);
+  };
+  await fill('home','first',true,['a','b']);
+  await press(page,'Open');
+  await fill('item','second',false,['b']);
+  await page.goto(new URL('/elsewhere',servers.screens.url).href);
+  await page.goBack({waitUntil:'load'});
+  expect(await read(page,'item-kept')).toBe('second false b');
+  expect(await page.getByTestId('item-note').inputValue()).toBe('second');
+  expect(await page.getByTestId('item-done').isChecked()).toBe(false);
+  expect(await page.getByTestId('item-tags').evaluate(n=>Array.from(n.selectedOptions,o=>o.value))).toEqual(['b']);
+}));
 test('a value over 16 KiB or of another type is not kept, and the console names the key',()=>tabs(servers.release,async open=>{
   const page=await open(),said=[];
   page.on('console',message=>said.push(message.text()));

@@ -175,6 +175,7 @@ pub(crate) fn script(
     controls.picks = page.cold.picks.is_some();
     controls.cold_ime = page.cold.reader;
     controls.persisted_text = page.cold.persisted_text;
+    controls.keeps_visits = instance_slots.keeps();
     if !census.split_regions && !plan.facts.tx_split {
         controls.fresh_only(page.cold_control.is_some(), page.cold);
     }
