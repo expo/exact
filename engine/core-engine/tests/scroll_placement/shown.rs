@@ -763,6 +763,14 @@ pub fn exercise(command: &mut Command) {
     }
     // A page of 50 rows arrives in front and 50 leave at the end.
     let ask = "reachstart=ask";
+    // Report both positions so the host cannot coalesce the return to the start.
+    let approach = |options: &str| {
+        if options == ask {
+            "1 flush drain -1 flush drain "
+        } else {
+            ""
+        }
+    };
     for (start, options, steps, finish) in [
         (400., "", "turn =2000 lift queue", 2400.),
         (400., "", "-40 turn =2000 -60 lift queue", 2300.),
@@ -776,10 +784,11 @@ pub fn exercise(command: &mut Command) {
         // A row between the visible ones is no page.
         (0., ask, "tuck =0 lift queue", 0.),
     ] {
-        errors.extend(Case::open(start, 200, 40, options, false).run(&mut host, steps, finish));
+        let steps = format!("{}{steps}", approach(options));
+        errors.extend(Case::open(start, 200, 40, options, false).run(&mut host, &steps, finish));
     }
     for (start, options, finish) in [(0., "", 0.), (0., ask, 80.), (20., ask, 100.)] {
-        let steps = format!("page ={} lift queue", finish - start);
+        let steps = format!("{}page ={} lift queue", approach(options), finish - start);
         errors.extend(Case::open(start, 200, 40, options, true).run(&mut host, &steps, finish));
     }
     if cfg!(exact_android_canvas) {

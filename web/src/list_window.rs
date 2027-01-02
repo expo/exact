@@ -1017,6 +1017,7 @@ const LEFTWARD: &[(&str, &str)] = &[
     ("window.scrollTo({[state.edge]:", "windowTo(state,window,{at:"),
     // The browser clamps the offset when the direction changes. The reader did not move there.
     ("function windowMoved(state){", "function windowMoved(state){if(state.across)windowTurn(state);"),
+    ("function windowTravel(state){", "function windowTravel(state){if(state.across)windowTurn(state);"),
     (";left:'", ";inset-inline-start:'"),
     ("state.across?'paddingLeft'", "state.across?'paddingInlineStart'"),
     ("node.getBoundingClientRect()[state.edge]+(state.across?node.clientLeft:", "state.turn*node.getBoundingClientRect()[state.edge]+(state.across?state.turn<0?node.offsetWidth-node.clientWidth-node.clientLeft:node.clientLeft:"),

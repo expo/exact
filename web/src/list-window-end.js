@@ -31,6 +31,7 @@ function windowStay(state,rows){
   }
   state.edited=0;
   const end=state.seenEnd=windowEnd(state),y=state.seenAt=port.scrollTop,at=y-(state.inset??0);
+  /*start{*/state.startAt=y;/*}else{*//*}start*/
   if(!state.opened&&rows.length){
     const last=Math.min(rows.length,rowAt(at+port.clientHeight)+1);
     let i=rowAt(Math.max(0,at));

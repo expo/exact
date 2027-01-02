@@ -70,6 +70,15 @@ struct RowFacts {
     bytes: usize,
     panels: Option<Rc<crate::tabs::Facts>>,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum StartEdge {
+    /// The net travel since the wait began, negative toward the start. A taller viewport adds
+    /// its growth until the next report, because a host can move the rows by as much.
+    Waiting(f64),
+    Ready,
+    Fired,
+}
+
 #[derive(Clone)]
 pub(crate) struct List {
     site: Rc<SoleSite>,
@@ -127,7 +136,7 @@ pub(crate) struct List {
     /// presenter may skip intermediate edits or place the same frame twice.
     anchor_shift: f64,
     placement: placement::Placement,
-    start_armed: bool,
+    start_edge: StartEdge,
     edge_armed: bool,
     /// A mounted row was rendered again since its height was last measured: the extent
     /// the list holds may be stale until a report measures it.
@@ -639,7 +648,7 @@ impl List {
             jump_range: None,
             anchor_shift: 0.,
             placement,
-            start_armed: true,
+            start_edge: StartEdge::Waiting(0.),
             edge_armed: true,
             remeasure: false,
             mounts: Default::default(),
@@ -993,7 +1002,7 @@ impl List {
                         index.push_front(row.identity.clone()).map_err(corrupt)?;
                         self.staged_prefix.push(row);
                     }
-                    self.start_armed = true;
+                    self.start_edge = StartEdge::Waiting(0.);
                 } else {
                     for (_, row) in found.keyed {
                         index.push_back(row.identity.clone()).map_err(corrupt)?;
@@ -1033,7 +1042,7 @@ impl List {
                 self.remember_rows(&index, self.offset);
             }
             if found.len == 0 {
-                self.start_armed = true;
+                self.start_edge = StartEdge::Waiting(0.);
                 self.edge_armed = true;
             }
             if body_changed {
@@ -1092,7 +1101,9 @@ impl List {
         let survived = summary.survived;
         let position = |i| index.position(&self.row(i).identity);
         let old_last = old_len.checked_sub(1).and_then(position);
-        self.start_armed |= items.is_empty() || summary.start_paged;
+        if items.is_empty() || summary.start_paged {
+            self.start_edge = StartEdge::Waiting(0.);
+        }
         self.edge_armed |= items.is_empty()
             || old_last.is_some_and(|i| i + 1 < items.len() || items.len() > old_len);
         let prefix_same =

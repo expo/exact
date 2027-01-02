@@ -156,7 +156,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             hi = hi.min(bottom_edge);
         }
         if self.handler(id, EventKind::Reachstart).is_some() {
-            if !list.start_armed {
+            if list.start_edge == StartEdge::Fired {
                 return None;
             }
             let band = list.options.margin.resolve(height)[0] + height * 2.0;

@@ -322,16 +322,17 @@ fn a_small_step_can_cross_a_reach_margin_without_changing_rows() {
     let held = mounted_rows(&s, id);
     let prepare = crate::lists::WindowTarget::Prepare(None);
     assert_eq!(
-        s.report_window(id, 21.75).unwrap().edge,
+        s.report_window(id, 21.25).unwrap().edge,
         Some(EventKind::Reachstart)
     );
-    assert_eq!(s.report_window(id, 21.75).unwrap().edge, None);
-    assert_eq!(s.measure_window(id, 21.75, prepare).unwrap().edge, None);
-    assert_eq!(s.report_window(id, 21.75).unwrap().edge, None);
+    assert_eq!(s.report_window(id, 21.25).unwrap().edge, None);
+    assert_eq!(s.measure_window(id, 21.25, prepare).unwrap().edge, None);
+    assert_eq!(s.report_window(id, 21.25).unwrap().edge, None);
     assert_eq!(s.measure_window(id, 22.25, prepare).unwrap().edge, None);
-    assert_eq!(s.measure_window(id, 21.75, prepare).unwrap().edge, None);
+    assert_eq!(s.measure_window(id, 21.25, prepare).unwrap().edge, None);
+    assert_eq!(s.report_window(id, 21.25).unwrap().edge, None);
     assert_eq!(
-        s.report_window(id, 21.75).unwrap().edge,
+        s.report_window(id, 20.25).unwrap().edge,
         Some(EventKind::Reachstart)
     );
     assert_eq!(mounted_rows(&s, id), held);
@@ -910,6 +911,7 @@ fn a_page_at_the_start_goes_in_front_of_the_reader_and_behind_a_leading_row() {
         for (action, row) in [Some(21), Some(20), None].into_iter().enumerate() {
             let mut s = boot(&source);
             let id = s.target("list").unwrap();
+            settle(&mut s, id, 1.);
             settle(&mut s, id, 0.);
             let (_, end) = s.window_position(id).unwrap();
             s.report_list(id, 0., end, false, crate::PLACEMENT_PIXEL);

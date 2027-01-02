@@ -12,6 +12,7 @@ function windowTurn(state){
   if(state.padded)state.inset=parseFloat(getComputedStyle(node).paddingInlineStart)||0;
   /*snaps{*/if(state.marks)windowMarks(state,state.offset);/*}else{*//*}snaps*/
   Element.prototype.scrollTo.call(node,{left:turn*(state.offset+(state.inset??0)),behavior:'instant'});
+  /*start{*/state.startAt=state.port.scrollTop;/*}else{*//*}start*/
   /*holds-end{*/
   // A reader who stays at the end goes to the end in the new direction.
   if(state.hold){state.seenAt=state.port.scrollTop;state.seenEnd=undefined;}

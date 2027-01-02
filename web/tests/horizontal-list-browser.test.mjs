@@ -204,6 +204,9 @@ published('a new estimate keeps the item at the edge in its place', 'strip-estim
 published('the ends of a strip report once each', 'strip-edges',
   strip(`${fixed} reachstart=early reachend=late reach-margin="100px" keep-mounted=[7]`, square), '/', async page => {
     await frames(page);
+    expect(await text(page, 'edges')).toBe('');
+    await scroll(page, 2);
+    await scroll(page, 1);
     expect(await text(page, 'edges')).toBe('start ');
     await scroll(page, 100_000);
     expect(await text(page, 'edges')).toBe('start ');

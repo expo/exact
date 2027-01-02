@@ -2479,7 +2479,7 @@ component Groceries:
             text i
 ```
 
-- Every host draws a virtualized list and sends `reachstart` and `reachend`.
+- Every host draws a virtualized list and sends `reachstart` and `reachend`. If the rows overflow the viewport, `reachstart` waits for the reader or the app to scroll toward the start, including after earlier rows arrive.
 - On iOS, macOS, Android and the web, the rows on screen stay in place when keyed rows arrive or leave above them, also during a scroll. A reader at the very start sees new first rows instead. With `reachstart` the list has asked for those rows, so the reader stays there too. The [long list recipe](../../@main/contract/reference/docs/recipes/long-lists.md) pages in both directions.
 - On Windows, the rows on screen also stay in place when keyed rows arrive or leave in front of them, in vertical and sideways virtualized lists. A list at its very start shows the new first rows, even when `reachstart` asked for them.
 - On the web, iOS, Android, Linux and Windows and in standalone macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. On iOS and macOS, both also work in an app that uses a collection or draws a canvas. On iOS, both also work in `exact dev ios`. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.

@@ -120,6 +120,7 @@ published('a strip from the right builds the items near the screen', 'leftward',
     for (const [key, [from]] of Object.entries(seen.items)) near(from, key * 104 - at, key);
     if (at === 50_000) expect(await text(page, 'edges')).not.toContain('end');
     if (at === end) expect(await text(page, 'edges')).toContain('end');
+    expect((await text(page, 'edges')).includes('start')).toBe(at === 300);
   }
 }, [], {}, engine);
 
@@ -223,6 +224,20 @@ published('a strip that follows its end stays there when its direction changes',
     await press(page, 'Turn');
     near((await rest(page)).items[700][0], 0, 'away from the end');
   }, [], {}, engine);
+
+published('a change of direction is no travel toward the start', 'leftward-turn-start', app(`${plain} reach-margin="20000px" reachstart=early`, square), '/', async page => {
+  await press(page, 'Turn');
+  await scroll(page, 3000);
+  await rest(page);
+  for (const at of [-3000, 3000]) {
+    await press(page, 'Turn');
+    expect((await rest(page)).at).toBe(at);
+    expect(await text(page, 'edges')).toBe('');
+  }
+  await scroll(page, 2990);
+  await rest(page);
+  expect(await text(page, 'edges')).toBe('start ');
+}, [], {}, engine);
 
 published('a change of direction during a smooth scroll leaves the items in place', 'leftward-turn-glide', app(plain, unequal), '/', async page => {
   for (const leftward of [false, true]) {

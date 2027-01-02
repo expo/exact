@@ -314,6 +314,13 @@ published('only the mounted list reports its edge', 'window-edges', edges, '/', 
   };
   for (const [starts, ends] of [['0347', '1256'], ['26', '37']]) {
     if (seen) await press(page, 'Flip');
+    await reports('');
+    for (const top of [1, 0]) {
+      await page.evaluate(({starts, top}) => {
+        for (const id of starts) document.querySelector(`[data-testid=f${id}]`).scrollTop = top;
+      }, {starts, top});
+      await settle(page);
+    }
     await reports(starts);
     await press(page, `f${ends[0]} row 0 0`);
     await page.evaluate(() => {
@@ -852,3 +859,139 @@ published('a counter above a shared list visits no row keys', 'window-counter',
     expect(await page.getByTestId('own').getAttribute('aria-label')).toBe('Later');
     expect(await work()).toEqual(before);
   });
+
+for (const count of [23, 1])
+  published(`reachstart waits for travel only on overflow with ${count} rows`, `travel-${count}`, `component App:
+  state count = ${count}
+  state starts = 0
+  action earlier:
+    starts = starts + 1
+    if count >= 23:
+      count = count + 1
+  view:
+    column:
+      text starts testId="starts"
+      list testId="rows" height=133 listStyle="none" virtualized=true estimated-item-height=100 reach-margin="2400px" scroll-start="end" reachstart=earlier:
+        for i in range(count) key=(count - i):
+          view height=100
+`, '/', async page => {
+    const check = async (top, starts) => {
+      await settle(page);
+      expect(await text(page, 'starts')).toBe(String(starts));
+      expect(await page.getByTestId('rows').evaluate(n => n.scrollTop)).toBe(top);
+    };
+    if (count === 1) return check(0, 1);
+    await check(2167, 0);
+    await scroll('rows', 2166)(page);
+    await check(2266, 1);
+    await scroll('rows', 2265)(page);
+    await check(2365, 2);
+  });
+
+published('reachstart uses the document scroll range including list padding', 'document-start', `component App:
+  state starts = 0
+  action earlier:
+    starts = starts + 1
+  view:
+    column:
+      text starts testId="starts"
+      list testId="rows" display="block" max-height="none" padding-bottom=1200 listStyle="none" virtualized=true estimated-item-height=100 reachstart=earlier:
+        for i in range(1) key=i:
+          view height=100
+`, '/', async page => {
+  await settle(page);
+  expect(await page.evaluate(() => document.scrollingElement.scrollHeight > innerHeight)).toBe(true);
+  expect(await text(page, 'starts')).toBe('0');
+  for (const y of [2, 1]) {
+    await page.evaluate(y => scrollTo(0, y), y);
+    await settle(page);
+  }
+  expect(await text(page, 'starts')).toBe('1');
+});
+
+published('reachstart sees a step at a rounded scroll limit', 'fraction-start', `component App:
+  state starts = 0
+  action earlier:
+    starts = starts + 1
+  view:
+    column:
+      text starts testId="starts"
+      list testId="rows" height=133.5 listStyle="none" virtualized=true estimated-item-height=100 reach-margin="5000px" reachstart=earlier:
+        for i in range(23) key=i:
+          view height=100
+`, '/', async page => {
+  await settle(page);
+  const rows = page.getByTestId('rows');
+  await rows.evaluate(n => { n.style.zoom = 2; n.scrollTop = 1e5; });
+  await settle(page);
+  expect(await text(page, 'starts')).toBe('0');
+  const top = await rows.evaluate(n => n.scrollTop);
+  await rows.evaluate(n => { n.scrollTop -= 0.5; });
+  await settle(page);
+  expect(await rows.evaluate(n => n.scrollTop)).toBeLessThan(top);
+  expect(await text(page, 'starts')).toBe('1');
+});
+
+published('reachstart tracks a followed end within one band', 'follow-start', `component App:
+  state count = 23
+  state starts = 0
+  action append:
+    count = count + 1
+  action earlier:
+    starts = starts + 1
+  view:
+    column:
+      button "Append" press=append
+      text starts testId="starts"
+      list testId="rows" height=133 listStyle="none" virtualized=true estimated-item-height=100 reach-margin="2500px" scroll-start="end" scrollFollowEnd=true reachstart=earlier:
+        for i in range(count) key=i:
+          view height=100
+`, '/', async page => {
+  await settle(page);
+  await press(page, 'Append');
+  await settle(page);
+  const rows = page.getByTestId('rows');
+  expect(await rows.evaluate(n => n.scrollTop)).toBe(2267);
+  await rows.evaluate(n => { n.style.height = '134px'; });
+  await settle(page);
+  expect(await rows.evaluate(n => n.scrollTop)).toBe(2266);
+  expect(await text(page, 'starts')).toBe('0');
+  await scroll('rows', 2265)(page);
+  await settle(page);
+  expect(await text(page, 'starts')).toBe('1');
+});
+
+published('a key and a taller port in one frame are no travel toward the start', 'composer-start', `component App:
+  state draft = ""
+  state starts = 0
+  action edit(value: string):
+    draft = value
+  action earlier:
+    starts = starts + 1
+  view:
+    column:
+      input aria-label="Draft" testId="draft" value=draft input=edit
+      text starts testId="starts"
+      list testId="rows" height=133 listStyle="none" virtualized=true estimated-item-height=100 reach-margin="2500px" scroll-start="end" scrollFollowEnd=true reachstart=earlier:
+        for i in range(23) key=i:
+          view height=100
+`, '/', async page => {
+  await settle(page);
+  const rows = page.getByTestId('rows');
+  await rows.evaluate(n => {
+    n.style.height = '143px';
+    document.querySelector('[data-testid=draft]').dispatchEvent(new Event('input', {bubbles: true}));
+  });
+  await settle(page);
+  expect(await rows.evaluate(n => n.scrollTop)).toBe(2157);
+  expect(await text(page, 'starts')).toBe('0');
+  // Each step comes after the frame's scroll events and before its band.
+  await rows.evaluate(async n => {
+    for (let i = 0; i < 4; i++) {
+      await new Promise(requestAnimationFrame);
+      n.scrollTop -= 3;
+    }
+  });
+  await settle(page);
+  expect(await text(page, 'starts')).toBe('1');
+});

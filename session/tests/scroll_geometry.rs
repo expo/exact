@@ -61,6 +61,10 @@ impl Walk {
     fn scroll(&self, to: &str) -> Value {
         self.run(&["scroll", "rows", "--to", to])
     }
+    fn step_back_to_start(&self) {
+        self.run(&["scroll", "rows", "--by", "1"]);
+        self.scroll("start");
+    }
     fn hits(&self, expected: &str) {
         assert_eq!(self.run(&["show", "hits"])["texts"], json!([expected]));
     }
@@ -80,7 +84,7 @@ fn vertical(name: &str) -> Walk {
 #[test]
 fn leaving_and_reentering_each_edge_rearms_once() {
     let w = vertical("edge-exit");
-    w.scroll("start");
+    w.step_back_to_start();
     w.scroll("start");
     w.hits("1/0");
     w.scroll("end");
@@ -95,23 +99,24 @@ fn leaving_and_reentering_each_edge_rearms_once() {
 #[test]
 fn only_a_page_before_the_start_rearms_it_and_an_empty_list_resets_it() {
     let w = vertical("edge-pages");
-    w.scroll("start");
+    w.step_back_to_start();
     for action in ["empty", "grow", "reorder"] {
         w.run(&["press", action]);
-        w.scroll("start");
+        w.step_back_to_start();
         w.scroll("start");
         w.hits("1/0");
     }
     // Restore the key order before prepending a page.
     w.run(&["press", "reorder"]);
     w.run(&["press", "prepend"]);
-    w.scroll("start");
+    w.hits("1/0");
+    w.step_back_to_start();
     w.scroll("start");
     w.hits("2/0");
     w.run(&["press", "clear"]);
     w.scroll("start");
     w.run(&["press", "refill"]);
-    w.scroll("start");
+    w.step_back_to_start();
     w.scroll("start");
     w.hits("3/0");
 }
@@ -175,7 +180,7 @@ fn a_page_after_a_leading_row_rearms_the_start_once() {
         w.run(&["press", "prepend"]);
         // Unrelated arrivals cannot spend the page owed to the start.
         w.run(&["press", "empty"]);
-        w.scroll("start");
+        w.step_back_to_start();
         w.scroll("start");
         assert_eq!(starts(), expected);
     }
@@ -193,7 +198,7 @@ fn replacing_the_first_row_does_not_manufacture_a_page() {
             )
         },
     );
-    w.scroll("start");
+    w.step_back_to_start();
     w.run(&["press", "reorder"]);
     w.scroll("start");
     w.scroll("start");

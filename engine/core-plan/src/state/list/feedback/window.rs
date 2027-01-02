@@ -514,6 +514,14 @@ impl List {
             && self.placement.goal.is_none()
     }
 
+    pub(super) fn retry_edge(&mut self, kind: EventKind) {
+        match kind {
+            EventKind::Reachstart => self.start_edge = StartEdge::Ready,
+            EventKind::Reachend => self.edge_armed = true,
+            _ => {}
+        }
+    }
+
     /// `before` is the extent at the start of the pass. New heights below the offset do not
     /// unsettle a pass that `stands`.
     pub(super) fn feedback(
@@ -522,14 +530,16 @@ impl List {
         before: (f64, f64),
         stands: bool,
         bands: [Range<usize>; 4],
-        (handles_start, handles_end): (bool, bool),
+        (handles_start, handles_end, travel): (bool, bool, f64),
         marks: [f32; 2],
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
+        let limit = index.max_offset(height);
+        let maximum = limit + index.leading();
         let measured = index.bands_measured(bands) && self.sections_measured();
         // Preparation can rearm a consumed edge even when it cannot fire one.
         let mut edge = None;
-        if handles_start || handles_end || !self.start_armed || !self.edge_armed {
+        if handles_start || handles_end || self.start_edge == StartEdge::Fired || !self.edge_armed {
             let margin = self.options.margin.resolve(height);
             let rows = index
                 .window_band(self.offset, height, margin)
@@ -554,10 +564,30 @@ impl List {
                 !rows.is_empty() && rows.end == index.len()
             };
             let settled = measured && !self.stepping_back();
-            self.start_armed |= settled && !start;
+            let waiting = matches!(self.start_edge, StartEdge::Waiting(_));
+            if settled && !start && (handles_start || !waiting) {
+                self.start_edge = StartEdge::Waiting(0.);
+            } else if let (true, StartEdge::Waiting(moved)) = (handles_start, self.start_edge) {
+                // A host rounds a placement to its pixels, and a smaller range can move the
+                // reader back to its limit. Neither is a scroll.
+                let moved = if self.offset > limit - 1. {
+                    0.
+                } else {
+                    (moved + travel).min(0.)
+                };
+                self.start_edge = if moved <= -1. {
+                    StartEdge::Ready
+                } else {
+                    StartEdge::Waiting(moved)
+                };
+            }
             self.edge_armed |= settled && !end;
-            if handles_start && start && self.start_armed {
-                self.start_armed = false;
+            if handles_start
+                && start
+                && (self.start_edge == StartEdge::Ready
+                    || self.start_edge != StartEdge::Fired && measured && maximum < 1.)
+            {
+                self.start_edge = StartEdge::Fired;
                 edge = Some(EventKind::Reachstart);
             } else if handles_end && end && self.edge_armed {
                 self.edge_armed = false;
@@ -573,7 +603,7 @@ impl List {
         }
         Ok(WindowFeedback {
             offset: (self.offset + index.leading()).max(0.0),
-            maximum: index.max_offset(height) + index.leading(),
+            maximum,
             measured: measured && (extent == before || stands && extent.0 == before.0),
             edge,
         })
@@ -662,7 +692,7 @@ fn fixed_views_must_intersect_even_in_deep_padding() {
     let edges = [99., 100., 224., 3247., 3246., 3116., 3117.].map(|at| {
         list.offset = at - before.0;
         let bands = core::array::from_fn(|_| 0..0);
-        list.feedback(90., before, true, bands, (true, true), marks)
+        list.feedback(90., before, true, bands, (true, true, -1.), marks)
             .unwrap()
             .edge
     });

@@ -28,7 +28,8 @@ function windowRows(node,row){
       // during ResizeObserver delivery can invalidate that same delivery.
       const y=port===node?port.scrollTop/*padded{*/-(state.inset??0)/*}else{*//*}padded*/:scrollY;
       const h=port.clientHeight||innerHeight;
-      if(h&&state.rows&&Math.abs(y-state.offset)>h*0.35){
+      /*start{*/if(node._startQueue)windowTravel(state);
+      /*}else{*//*}start*/if(h&&state.rows&&Math.abs(y-state.offset)>h*0.35){
         if(state.frame){cancelAnimationFrame(state.frame);state.frame=0;}
         run();
         return;
@@ -237,7 +238,15 @@ function windowSlotStyle(top,slot){
     ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1/*section-gaps{*/,...(i+1===state.next.length&&{'data-section-end':''})/*}else{*//*}section-gaps*/}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*//*widgets{*/})/*}else{*//*}widgets*/,
     style:windowSlotStyle(state.offsetAt(/*patch-items{*//*proven{*/position/*}else{*/i/*}proven*//*}else{*/i/*}patch-items*/))},/*either-items{*/...(state.patchItems?{/*}else{*//*}either-items*//*patch-items{*/windowItem:row/*}else{*//*}patch-items*//*either-items{*/}:{/*}else{*//*}either-items*//*literal-items{*/children:[/*lazy{*/windowResolve(null,row)/*}else{*/row/*}lazy*/]/*}else{*//*}literal-items*//*either-items{*/})/*}else{*//*}either-items*/};
 }
-function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measured{*/,placing/*}else{*//*}measured*/){
+/*start{*/// Notes a scroll toward the start. A taller port or a shorter range can clamp the offset to its limit without one.
+function windowTravel(state){
+  const {port}=state,at=port.scrollTop,h=port.clientHeight||innerHeight,extent=port.scrollHeight;
+  const grown=Math.max(0,h-state.height);
+  // A fractional step can still be at the rounded limit.
+  if(at<state.startAt-grown&&(!grown&&extent>=state.startExtent||at<extent-h-1))state.towardStart=true;
+  state.startAt=at;
+}
+/*}else{*//*}start*/function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measured{*/,placing/*}else{*//*}measured*/){
   /*held-rows{*/if(state.refused)windowRows(node,state.refused);/*}else{*//*}held-rows*/
   const {rail,port,slots,next:rows,rowAt,offsetAt}=state;
   if(!node.isConnected/*keep{*/&&!state.requestPins/*}else{*//*}keep*/)return;
@@ -251,7 +260,9 @@ function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measur
     return state.queue();
   }
   state.at=scrollY;/*}else{*//*}presented*//*}else{*//*}covered*/
-  const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=/*loose{*/(state.slip||0)+(/*}else{*//*}loose*/state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0/*loose{*/)/*}else{*//*}loose*/;/*marks{*/if(state.before)state.inset+=parseFloat(getComputedStyle(state.before).height)||0;/*}else{*//*}marks*//*}else{*//*}padded*/
+  /*start{*/// A scroll in this frame has no event yet. Read it before this band places the list.
+  if(node._startQueue)windowTravel(state);
+  /*}else{*//*}start*/const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=/*loose{*/(state.slip||0)+(/*}else{*//*}loose*/state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0/*loose{*/)/*}else{*//*}loose*/;/*marks{*/if(state.before)state.inset+=parseFloat(getComputedStyle(state.before).height)||0;/*}else{*//*}marks*//*}else{*//*}padded*/
   /*holds-end{*/if(state.hold)windowMoved(state);/*}else{*//*}holds-end*/let actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/rect?-rect.top:port.scrollTop/*}else{*//*document-port{*/-rect.top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;/*snaps{*/if(state.was!==undefined){actual=state.was-(state.inset??0);state.was=undefined;}/*}else{*//*}snaps*//*exact{*/
   // The browser has already moved the offset to a place in the old layout. The item at rest keeps its place.
   const resized=state.exact&&windowResized(node,state)&&state.rows;if(resized)actual=state.offset;/*}else{*//*}exact*/
@@ -285,7 +296,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
     if(time===now&&(other.right<=rect.left||rect.right<=other.left))offset=actual;
     else port._windowShift=[now,rect];
   }
-  /*}else{*//*}document-kept-port*//*holds-end{*/if(state.hold){/*landing{*/if(landing!==undefined){state.stays=0;state.opened=true;}/*}else{*//*}landing*/const at=windowStay(state,rows);if(at!==undefined)offset=actual=at;}/*}else{*//*}holds-end*//*measured{*/if(placing){/*exact{*/state.offset=offset;/*}else{*//*}exact*//*snaps{*/if(state.marks)windowMarks(state,offset);/*}else{*//*}snaps*/if(changed)for(const [i,slot]of slots){/*work{*/windowWork.positions++;/*}else{*//*}work*/windowSlotStyle(offsetAt(i),slot);}if(offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*/state.move(offset);/*either-extent{*/else /*list.scroll-to*/}/*}else{*//*}either-extent*//*holds-end{*/if(state.hold)state.seenAt=port.scrollTop;/*}else{*//*}holds-end*/return;}/*}else{*//*}measured*/
+  /*}else{*//*}document-kept-port*//*holds-end{*/if(state.hold){/*landing{*/if(landing!==undefined){state.stays=0;state.opened=true;}/*}else{*//*}landing*/const at=windowStay(state,rows);if(at!==undefined)offset=actual=at;}/*}else{*//*}holds-end*//*measured{*/if(placing){/*exact{*/state.offset=offset;/*}else{*//*}exact*//*snaps{*/if(state.marks)windowMarks(state,offset);/*}else{*//*}snaps*/if(changed)for(const [i,slot]of slots){/*work{*/windowWork.positions++;/*}else{*//*}work*/windowSlotStyle(offsetAt(i),slot);}if(offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*/state.move(offset);/*either-extent{*/else /*list.scroll-to*/}/*}else{*//*}either-extent*//*holds-end{*/if(state.hold)state.seenAt=port.scrollTop;/*}else{*//*}holds-end*//*start{*/state.startAt=port.scrollTop;/*}else{*//*}start*/return;}/*}else{*//*}measured*/
   const shorter=state.shorter;
   if(shorter){
     state.shorter=false;
@@ -374,6 +385,8 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
   offset=requested;
   /*images{*//*either-images{*/if(state.fetches)/*}else{*//*}either-images*/windowImages(state);/*}else{*//*}images*//*pinned{*/state.pins=pins;/*}else{*//*}pinned*/
   if(/*landing{*/landing===undefined&&/*}else{*//*}landing*/offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*//*measured{*/state.move(offset);/*}else{*//*}measured*//*either-extent{*/else /*}else{*//*}either-extent*//*proven{*//*list.scroll-to*//*}else{*//*}proven*//*either-extent{*/}/*}else{*//*}either-extent*//*holds-end{*/if(state.hold)state.seenAt=port.scrollTop;/*}else{*//*}holds-end*/
+  /*start{*/// A correction can queue its own scroll event. Compare the next scroll with the accepted position.
+  if(node._startQueue)state.startAt=port.scrollTop;/*}else{*//*}start*/
 }
 function windowDropTree(node){/*intersection{*//*cold{*/if(!hidden)/*}else{*//*}cold*/retireIntersection(node);/*}else{*//*}intersection*//*lazy-scopes{*/if(node._windowScope){scopeRetire(node._windowScope,null);node._windowScope=null;}/*}else{*//*}lazy-scopes*/
   const state=windowLists.get(node);

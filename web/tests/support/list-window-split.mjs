@@ -277,20 +277,22 @@ export function registerSplitLists({ cli, root, frames, browser }) {
           await frames(page);
           return page.getByTestId('report').textContent();
         };
-        expect(await report()).toBe('1/0/0/0');
+        expect(await report()).toBe('0/0/0/0');
         const row = await page.getByText('r7', { exact: true }).elementHandle();
         await navigate();
-        expect(await report()).toBe('1/0/0/0');
+        expect(await report()).toBe('0/0/0/0');
         await scroll(100);
-        expect(await report()).toBe('1/0/100/1');
+        expect(await report()).toBe('0/0/100/1');
         expect(await row.evaluate(node => node.isConnected)).toBe(true);
         await scroll(1e6);
-        expect(await report()).toBe('1/1/1400/1');
+        expect(await report()).toBe('0/1/1400/1');
         await scroll(0);
         expect(await report()).toBe('1/1/0/1');
         await page.getByText(button).click();
         // The new row goes in front of the reader's, and the start is still within the reach margin.
-        expect(await report()).toBe('2/1/40/1');
+        expect(await report()).toBe('1/1/40/1');
+        await scroll(39);
+        expect(await report()).toBe('2/1/39/1');
       })), 60000);
 
   test('a split site leaves a complete fixed list with only the listener for Back after a reload', async () => {
