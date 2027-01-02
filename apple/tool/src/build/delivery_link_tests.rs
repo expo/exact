@@ -707,7 +707,12 @@ fn a_direct_import_needs_the_installed_function_and_signature() {
         runtime_abi: 1,
         plan_format: exact_plan::FORMAT_VERSION,
         grants: Default::default(),
-        linked_capabilities: [format!("{}{}", exact_delivery::IOS_APP_CODE, "0".repeat(64))].into(),
+        linked_capabilities: [format!(
+            "{}{}",
+            exact_delivery::IOS_APP_CODE,
+            "0".repeat(64)
+        )]
+        .into(),
         schema: exact_delivery::Schema {
             min_read: 1,
             max_read: 1,
