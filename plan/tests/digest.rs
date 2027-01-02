@@ -170,6 +170,10 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
         assert_eq!(cfg!(exact_route_results), code.contains("+route-results"));
         assert_eq!(cfg!(exact_resource_pages), code.contains("+resource-pages"));
+        assert_eq!(
+            cfg!(exact_mutation_failures),
+            code.contains("+mutation-failures")
+        );
         assert_eq!(cfg!(exact_send_keys), code.contains("+send-keys"));
         assert_eq!(cfg!(exact_code_shapes), code.contains("+code-shapes"));
     }
@@ -180,6 +184,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
         let code = Archive {
             paged: bits & 1 != 0,
             resource_pages: bits & (1 << 34) != 0,
+            mutation_failures: bits & (1 << 37) != 0,
             defaults: bits & 2 != 0,
             functions: bits & 4 != 0,
             live: bits & 8 != 0,

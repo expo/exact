@@ -209,6 +209,7 @@ fn readers(plan: &str) -> Selection {
         let code = Archive {
             paged: true,
             resource_pages: true,
+            mutation_failures: true,
             defaults,
             functions,
             live,
