@@ -370,7 +370,7 @@ fn reads_nothing(inst: &Instruction) -> bool {
 
 /// Whether `code` has the same value on a page and in the app that opens it. It then reads only
 /// the given item and root state that starts from constants, with no saved slot, address or locale behind it.
-pub(super) fn opens_alike(plan: &Plan, code: Code) -> bool {
+pub fn opens_alike(plan: &Plan, code: Code) -> bool {
     let host = [plan.router, plan.locale, plan.format];
     let (mut codes, mut seen) = (vec![code], HashSet::new());
     while let Some(code) = codes.pop() {

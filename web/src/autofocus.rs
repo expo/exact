@@ -60,6 +60,25 @@ pub(crate) fn on_arrival(plan: &Plan) -> bool {
             && crate::plan::has_prop(plan.view_bindings(), PropId::Autofocus)
 }
 
+/// Whether the document shows an `autofocus` field that a resource keeps disabled.
+fn waits(plan: &Plan, here: impl Fn(&NodesRow) -> bool) -> bool {
+    let disabled = |site| props::binding(plan, site, PropId::Disabled).map(|b| b.expr);
+    let inputs = requests(plan)
+        .filter(|(_, node, _)| here(node))
+        .flat_map(|(site, node, _)| {
+            let groups = crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
+                .map(|id| id.0 as usize)
+                .filter(|&id| props::direct(plan, id, PropId::SemanticTag) == Some("fieldset"));
+            std::iter::once(site).chain(groups).filter_map(disabled)
+        })
+        .collect();
+    let mut waits = false;
+    crate::active::view_inputs(plan, inputs, true, |op, _| {
+        waits |= crate::active::reads_resource(op)
+    });
+    waits
+}
+
 struct Selection {
     mounts: bool,
     invoker: bool,
@@ -116,6 +135,16 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page, census: &crate::census::Cens
     let live = !page.activation.is_empty();
     if census.embed.is_some() || !live && !page.autofocus {
         return;
+    }
+    if page.autofocus
+        && waits(plan, |node| {
+            shared || crate::regions::emitted_node(plan, node)
+        })
+    {
+        let root = crate::embed_build::script_root(census.fragment.as_deref());
+        let leave = pick(!page.adopts, "document.currentScript?.remove();");
+        let script = include_str!("autofocus/waiting.js").replace("/*root*/null", &root);
+        page.run_fixed(&(crate::events::compact_script(&script) + leave));
     }
     if let Some(selected) = select(plan, live, shared) {
         let root = crate::embed_build::script_root(census.fragment.as_deref());

@@ -30,7 +30,7 @@ use exact_plan_kernel_helpers::bridge;
 #[cfg(exact_engine_development)]
 pub(crate) use helpers::row_keys_for;
 use helpers::{parse_core_row_keys, static_resources, with_row_address};
-pub use index::{IndexTables, PlanIndex};
+pub use index::{opens_alike, IndexTables, PlanIndex};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;

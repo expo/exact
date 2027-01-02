@@ -1,6 +1,6 @@
 //! How a page's script takes over the published document and runs its first turn.
 use super::*;
-use std::fmt::Write;
+use std::{collections::BTreeSet, fmt::Write};
 
 /// Where the closing stage finds what this one wrote.
 pub(super) struct Boot {
@@ -148,6 +148,13 @@ pub(super) fn activate(
     let part = crate::routes::codec::keeps_part(plan);
     let opening = guards.then(|| crate::routes::requests::guard_opening(foreign, waits, part));
     let mut opening = opening.unwrap_or_default();
+    let mut projection = adoption_inputs.projection(plan, published);
+    let isolated = !cold_patch
+        && (!projection.is_empty() || adoption_inputs.initialize || adoption_inputs.restore_window);
+    let edited = !cold_patch
+        && !controls.ordinary
+        && (page.cold.reader || page.cold.choice_reader || page.cold.actions())
+        && !pending_placement(plan, false).is_empty();
     let answers = crate::request_answers::enabled(plan, census);
     let asks = js.len();
     let views = guards && data_module && plan.facts.route_options.client_shell;
@@ -159,8 +166,10 @@ pub(super) fn activate(
             page.cold.picks.is_some_and(|p| p.request),
         );
         let read = crate::request_answers::READ;
-        opening = format!("{read}{opening}{}", pick(guards, read));
-        if views {
+        // A split shell first asks which views to load. Only activation consumes the block.
+        opening = format!("arrived?.remove();{read}{opening}{}", pick(guards, read));
+        // The published view needs the reader's state outside activate().
+        if views || startup && isolated && edited {
             js.push_str(&reader);
         } else {
             opening.insert_str(0, &reader);
@@ -177,9 +186,11 @@ pub(super) fn activate(
         js.push_str(crate::region_tx::TX_BOOT_MARK);
     }
     let adopt = js.len();
-    let projection = adoption_inputs.projection(plan, published);
-    let isolated = !cold_patch
-        && (!projection.is_empty() || adoption_inputs.initialize || adoption_inputs.restore_window);
+    // Inspection matches every row, so a waiting label counts there too.
+    let inspected = development && !cold_patch && !pending_placement(plan, true).is_empty();
+    if inspected || isolated && edited {
+        projection.push_str(&pending_reads(plan, answers));
+    }
     let defer = isolated
         && platform
         && !adoption_inputs.structural
@@ -202,24 +213,30 @@ pub(super) fn activate(
         } else {
             adoption.patch("view()", "publishedView()")?;
         }
-    } else if !cold_patch
-        && !controls.ordinary
-        && (page.cold.reader || page.cold.choice_reader || page.cold.actions())
-        && pending_placement(plan)
-    {
-        // Until the gates run, pending() is false even for a read the document shows
-        // as pending. Adopt the first turn's rows before patching can overwrite an edit.
-        let cold = pick(
-            development,
-            "if(globalThis.exactSessionCold)adopt(r,view());else ",
-        );
-        js.push_str("const commit=commitView;");
-        adoption.patch(
-            "adopt(r,view());",
-            &format!("{cold}commitView=()=>{{commitView=commit;adopt(r,prepared);commit();}};"),
-        )?;
-        // A refused turn returns before commitView. Disarm it before replay or navigation.
-        after.insert_str(0, "commitView=commit;");
+    } else {
+        if inspected {
+            adoption_inputs.wire(plan, (head, js), &projection, false, None)?;
+        }
+        if edited {
+            // Until the gates run, pending() is false even for a read the document shows
+            // as pending. Adopt the first turn's rows before patching can overwrite an edit.
+            let cold = pick(
+                inspected,
+                "if(globalThis.exactSessionCold)adopt(r,publishedView());else ",
+            );
+            js.push_str("const commit=commitView;");
+            adoption.patch(
+                "adopt(r,view());",
+                &format!("{cold}commitView=()=>{{commitView=commit;adopt(r,prepared);commit();}};"),
+            )?;
+            // A refused turn returns before commitView. Disarm it before replay or navigation.
+            after.insert_str(0, "commitView=commit;");
+        } else if inspected {
+            adoption.patch(
+                "view()",
+                "(globalThis.exactSessionCold?publishedView():view())",
+            )?;
+        }
     }
     if guards {
         adoption = crate::routes::requests::unless_refused(&adoption, development);
@@ -372,23 +389,56 @@ pub(super) fn activate(
     })
 }
 
-fn pending_placement(plan: &Plan) -> bool {
+/// The reads whose wait decides which rows the document shows. A waiting label moves no
+/// other row, so it counts only with `labels`.
+fn pending_placement(plan: &Plan, labels: bool) -> BTreeSet<u32> {
     if plan.resources.is_empty() {
-        return false;
+        return BTreeSet::new();
     }
-    let mut pending = false;
     let inputs = plan
         .regions
         .iter()
         .filter(|r| crate::regions::included(plan, r.parent, r.arm))
-        .filter(|r| !waiting_label(plan, r))
+        .filter(|r| labels || !waiting_label(plan, r))
         .flat_map(|r| [r.subject, r.key])
         .collect();
+    pending_inputs(plan, inputs)
+}
+
+fn pending_inputs(plan: &Plan, inputs: Vec<exact_plan::Code>) -> BTreeSet<u32> {
+    let mut pending = BTreeSet::new();
     crate::active::view_inputs(plan, inputs, true, |op, id| {
-        pending |=
-            op == Opcode::PendingResource && !sources::platform(plan, &plan.resources[id as usize]);
+        if op == Opcode::PendingResource && !sources::platform(plan, &plan.resources[id as usize]) {
+            pending.insert(id);
+        }
     });
     pending
+}
+
+/// Mark the reads that the document shows as pending. Reading a server's `answers` has run the
+/// gates, so the reads then stand as that document shows them.
+fn pending_reads(plan: &Plan, answers: bool) -> String {
+    let mut marks = String::new();
+    for id in pending_placement(plan, true) {
+        let row = &plan.resources[id as usize];
+        // A gated family tracks pending keys per row. Its gate can read the row's item.
+        if row.initial.len != 0 || !row.each.is_empty() && !row.gate.is_empty() {
+            continue;
+        }
+        // The document calls a read pending unless opening state alone closes its gate.
+        let closes = row.gate.iter().next().is_some_and(|gate| {
+            exact_core_engine::style_snapshot::opens_alike(plan, plan.arg(gate).expr)
+        });
+        let pending = choose(closes, &format!("resources[{id}].gate()"), "true").to_owned();
+        let _ = write!(marks, "resources[{id}].pending={pending};");
+    }
+    if answers && !marks.is_empty() {
+        // A shell that refuses another address adopts its own root markup. A request
+        // document still shows the server's rows even if its answers were refused.
+        let rendered = choose(plan.facts.route_options.client_shell, "answered", "arrived");
+        return format!("if(!{rendered}){{{marks}}}");
+    }
+    marks
 }
 
 // A waiting label occupies the same place as the row it replaces. It has no
@@ -417,4 +467,28 @@ fn waiting_label(plan: &Plan, region: &exact_plan::RegionsRow) -> bool {
             || crate::plan::direct(plan, region.subject)
                 .is_some_and(|op| op.op == Opcode::PendingResource)
                 && second.node_type == NodeType::Control as u8)
+}
+
+#[test]
+fn a_closed_read_in_each_row_needs_no_pending_mark() {
+    let compiled = contract::compile(
+        r#"source read(id: number) -> number[]:
+  url "https://rows.example/list/{id}"
+component App:
+  view:
+    main:
+      for id in [1, 2] key=id:
+        Result(id=id)
+component Result(id: number):
+  resource items = read(id) when false as shape number[]
+  view:
+    column:
+      if !pending(items):
+        text "Ready"
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    assert_eq!(pending_placement(&plan, true), BTreeSet::from([0]));
+    assert!(pending_reads(&plan, false).is_empty());
 }

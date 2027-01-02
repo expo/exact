@@ -164,6 +164,8 @@ fn publish_request_adoption() {
             ("if item.name != \"\":", "if !pending(item):"),
         ],
     );
+    let inactive =
+        waiting(r#"product("9") when route.name == "shop" as shape Product else empty()"#);
     for (name, source) in [
         ("component", FIXTURE.to_owned()),
         ("words", FIXTURE.to_owned()),
@@ -183,6 +185,19 @@ fn publish_request_adoption() {
         ),
         ("root", root_state()),
         ("controls", controls()),
+        ("waiting", inactive.clone()),
+        ("shell-waiting", client(&inactive)),
+        (
+            // Its script waits for the first paint.
+            "waiting-large",
+            inactive + &parts("      "),
+        ),
+        (
+            "waiting-rows",
+            waiting(
+                r#"product(id) for id in (route.name == "product" ? ["1", "2"] : []) as shape Product"#,
+            ),
+        ),
         ("pending", submitted(&pending)),
         (
             "disabled",
@@ -204,7 +219,7 @@ fn publish_request_adoption() {
         ("signed", signed()),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
-        ("lazy-controls", drafts(&lazy(), "")),
+        ("lazy-controls", lazy_controls()),
         ("shared", mutation(FIXTURE)),
         ("split", split()),
         ("split-list", split_list()),
@@ -348,7 +363,15 @@ fn publish_request_adoption() {
             if words && !matches!(page, "answered" | "bare")
                 || matches!(
                     name,
-                    "scroll" | "commands" | "stateless" | "shell-forms" | "drawing"
+                    "scroll"
+                        | "commands"
+                        | "stateless"
+                        | "shell-forms"
+                        | "drawing"
+                        | "waiting"
+                        | "shell-waiting"
+                        | "waiting-large"
+                        | "waiting-rows"
                 ) && page != "answered"
             {
                 continue;

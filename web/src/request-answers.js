@@ -1,7 +1,6 @@
 // The answers that a server rendered this document with. Each pass seeds the answers to what the
 // gates ask for, as a delivery would. The next pass asks for what they opened.
 const arrived=document.querySelector('script[data-exact-answers]');
-arrived?.remove();
 /*shell*/
 function readAnswers(/*asked*/){
 const sent=arrived?.dataset;

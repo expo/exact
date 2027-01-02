@@ -53,12 +53,31 @@ pub(super) fn guarded_list() -> String {
 
 /// Enough view for a script that loads by itself.
 pub(super) fn lazy() -> String {
-    let part = |i| {
-        format!("        column gap=4:\n          text \"Part {i}\" font-size={}\n          text item.name\n", 12 + i % 5)
-    };
-    let parts: String = (0..360).map(part).collect();
     let back = "        link href=\"/\" testId=\"back\"";
+    let parts = parts("        ");
     replace(&root_state(), &[(back, &format!("{parts}{back}"))])
+}
+
+/// Stock opens the field and the product read. If only stock arrives, the launch script
+/// has no request of its own to wake the page.
+pub(super) fn lazy_controls() -> String {
+    replace(
+        &drafts(&lazy(), ""),
+        &[
+            (
+                "product(route.params.id) when open",
+                "product(route.params.id) when open && shelf.left == 3",
+            ),
+            (r#"if item.name != "":"#, "if shelf.left == 3:"),
+        ],
+    )
+}
+
+pub(super) fn parts(indent: &str) -> String {
+    let part = |i| {
+        format!("{indent}column gap=4:\n{indent}  text \"Part {i}\" font-size={}\n{indent}  text item.name\n", 12 + i % 5)
+    };
+    (0..360).map(part).collect()
 }
 
 pub(super) const ADD: &str = r#"source add(id: string) -> Cart:
@@ -366,6 +385,31 @@ pub(super) fn drafts(source: &str, persist: &str) -> String {
             ("  action follow", &state),
             (r#"        link href="/""#, view),
         ],
+    )
+}
+
+/// A field beside a branch that a saved state and `more` decide.
+pub(super) fn waiting(more: &str) -> String {
+    format!(
+        r#"routes nav:
+  shop "/" render=build:
+    product "/products/:id" render=request
+type Product = {{ name: string, price: number }}
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{{id}}"
+component App:
+  derive route = top(nav)
+  state show = true persist
+  state draft = ""
+  resource item = product(route.params.id) as shape Product else empty()
+  resource more = {more}
+  view:
+    main:
+      text item.name testId="name"
+      input aria-label="Draft" bind=draft
+      if show && !pending(more):
+        text "Ready"
+"#
     )
 }
 
