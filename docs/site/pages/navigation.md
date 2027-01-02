@@ -1374,7 +1374,7 @@ link href="/archive":
 
 An increased count has a filled background. A decreased count uses plain secondary text, the usual look on iPad and Mac. Omit `prominence` for the platform default. Zero disappears. A narrow row shortens the title first. VoiceOver reads the title and number once unless the link supplies its own `aria-label`.
 
-If picking another row would throw away a draft, put `-exact-confirm-leave` on the root of the routed editor. On iOS, iPadOS and macOS the editor can keep the draft in its own state. For example, give the deck above a title field.
+If picking another row would throw away a draft, put `-exact-confirm-leave` on the root of the routed editor. On iOS, iPadOS, macOS and the web the editor can keep the draft in its own state. For example, give the deck above a title field.
 
 ```text
 component Deck(name: string):
@@ -1389,9 +1389,11 @@ With a draft in Birds, picking Trees leaves Birds selected and asks before repla
 
 Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request.
 
-On a Mac, Escape chooses **Keep Editing**. A [Mac workspace](platforms/macos.md) with a `saveButton` also offers **Save**. If the write fails, the window shows an error and keeps the editor open. Once the write succeeds and the unsaved indicator clears, the router checks `-exact-confirm-leave` again. If another field still has edits, the window asks again before leaving.
+On the web, the question also covers the browser's own Back and Forward. The browser moves before it tells the page, so the address changes for a moment and then returns. The history keeps every entry, and after **Discard** the draft does not come back with Forward. A browser without the [Navigation API](https://developer.mozilla.org/en-US/docs/Web/API/Navigation_API) loses the entries after the page that the person chose. Reloading, closing the tab or following a link to another site shows the browser's own question instead, in its own words. A browser asks it only if the person has used the page. An app that uses `-exact-confirm-leave` sends its whole navigation script with the first page.
 
-See the [two-note editor](../../@main/apple/tool/tests/navigation/departure/app.contract). For an iOS app with a GPU world, a custom Canvas drawer or a collection session, keep the requested move in root state and apply it on **Discard**. Use the same approach on other platforms.
+On a Mac and on the web, Escape chooses **Keep Editing**. A [Mac workspace](platforms/macos.md) with a `saveButton` also offers **Save**. If the write fails, the window shows an error and keeps the editor open. Once the write succeeds and the unsaved indicator clears, the router checks `-exact-confirm-leave` again. If another field still has edits, the window asks again before leaving.
+
+See the [two-note editor](../../@main/apple/tool/tests/navigation/departure/app.contract). For an iOS app with a GPU world, a custom Canvas drawer or a collection session, keep the requested move in root state and apply it on **Discard**. Use the same approach on Android, Linux and Windows.
 
 ### Hide the list
 

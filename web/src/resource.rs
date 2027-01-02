@@ -126,6 +126,7 @@ impl Runtime {
 fn transactional_fact(plan: &Plan) -> bool {
     // Components, mutations and page requests need turns without scanning command roots.
     independent_turns(plan)
+        || crate::leave::selected(plan)
         || crate::height_drag::releases(plan)
         || plan.facts.local_turn()
         || crate::window_mode::repaints(plan)
@@ -996,7 +997,7 @@ impl<'a> NodeContext<'a> {
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {
-                mounted_action = Some(shapes.action(&h, &body, mode_arg));
+                mounted_action = Some(shapes.action(plan, &h, &body, mode_arg));
                 "shapeDoor".into()
             } else {
                 body = census
