@@ -16,6 +16,40 @@ fn exact_bin() -> &'static str {
     env!("CARGO_BIN_EXE_exact")
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_setup_distinguishes_the_sdk_from_app_ts_tools() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    fs::create_dir_all(dir.join("Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk"))
+        .unwrap();
+    let setup = || {
+        let output = Command::new(exact_bin())
+            .current_dir(dir)
+            .env("DEVELOPER_DIR", dir)
+            .env("EXACT_TS_TOOLS_DIR", dir)
+            .env_remove("EXACT_TS_BUNDLER")
+            .env_remove("EXACT_TS_CHECKER")
+            .args(["setup", "--json"])
+            .output()
+            .unwrap();
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let ios = &response["result"]["targets"]["ios"];
+        assert_eq!(ios["ready"], true, "{response}");
+        ios["note"].as_str().unwrap_or_default().to_owned()
+    };
+    let note = setup();
+    assert!(
+        note.contains("app.ts") && note.contains("#typescript-tools"),
+        "{note}"
+    );
+    fs::create_dir(dir.join("bin")).unwrap();
+    for tool in ["esbuild", "tsc"] {
+        fs::write(dir.join("bin").join(tool), "").unwrap();
+    }
+    assert!(!setup().contains("#typescript-tools"));
+}
+
 fn make_app(dir: &Path) {
     make_app_with_domains(dir, &["applinks:example.org"]);
 }
@@ -183,6 +217,59 @@ fn build_ios_plan_classifies_in_process_without_download_or_checkout() {
 }
 
 #[test]
+fn seeded_default_simulator_plan_asks_for_a_host_pack() {
+    let app = TempDir::new().unwrap();
+    make_app_with_domains(app.path(), &[]);
+    let (env, text) = mobile_with_text(app.path(), "build ios --sdk simulator --plan", false);
+    assert_eq!(env["verdict"], "pass", "{env}");
+    let result = &env["result"];
+    assert_eq!(result["stampable"], true, "{env}");
+    let plan: exact_apple_stamp::classify::PlanClassification =
+        serde_json::from_value(result.clone()).unwrap();
+    assert_eq!(plan.host.unwrap().host_id, "dev-sim");
+    assert_eq!(result["host"]["basis"], "default", "{env}");
+    assert!(
+        text.contains("No host pack was checked") && text.contains("--host-pack"),
+        "{text}"
+    );
+}
+
+#[test]
+fn seeded_installed_plan_separates_defaults_from_toolchain_metadata() {
+    let app = TempDir::new().unwrap();
+    let core = TempDir::new().unwrap();
+    make_app_with_domains(app.path(), &[]);
+    let entry =
+        exact_toolchain::component_entry(exact_toolchain::Component::Core, exact_toolchain::TARGET);
+    let manifest = serde_json::json!({
+        "version": 2, "commit": COMMIT, "target": exact_toolchain::TARGET,
+        "component": "core", "parts": {"ios-sim-host": {"sha256": "e".repeat(64), "archive_bytes": 1}},
+        "files": { (entry): { "sha256": "d".repeat(64), "bytes": 1, "executable": true } }
+    });
+    fs::write(core.path().join("manifest.json"), manifest.to_string()).unwrap();
+    let basis = || {
+        let output = Command::new(exact_bin())
+            .current_dir(app.path())
+            .env("EXACT_TOOLCHAIN_ROOT", core.path())
+            .env("EXACT_TOOLCHAIN_ORIGIN", "http://127.0.0.1:1")
+            .args(["build", "ios", "--sdk", "simulator", "--plan", "--json"])
+            .output()
+            .unwrap();
+        let env: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(env["result"]["stampable"], true, "{env}");
+        assert_eq!(env["result"]["host"]["part_sha256"], "e".repeat(64));
+        env["result"]["host"]["basis"].clone()
+    };
+    assert_eq!(basis(), "default");
+    let hosts = core.path().join("share/host-manifests");
+    fs::create_dir_all(&hosts).unwrap();
+    let sdk = SdkTarget::Simulator;
+    let metadata = serde_json::to_vec(&HostPackManifest::default_for(sdk)).unwrap();
+    fs::write(hosts.join(format!("{}.json", sdk.part_name())), metadata).unwrap();
+    assert_eq!(basis(), "toolchain");
+}
+
+#[test]
 fn seeded_local_plan_requires_a_usable_host_template() {
     let app = TempDir::new().unwrap();
     let pack = TempDir::new().unwrap();
@@ -218,7 +305,9 @@ fn seeded_local_plan_requires_a_usable_host_template() {
     .unwrap();
     manifest.hosts.push(plain);
     fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    assert_eq!(plan()["result"]["host"]["host_id"], "clean");
+    let usable = plan();
+    assert_eq!(usable["result"]["host"]["host_id"], "clean");
+    assert_eq!(usable["result"]["host"]["basis"], "explicit", "{usable}");
     fs::write(bundle.join("hidden"), &bytes).unwrap();
     assert!(plan()["findings"][0]["message"]
         .as_str()
@@ -249,7 +338,6 @@ fn build_ios_plan_identifies_an_invalid_toolchain_root() {
 #[test]
 fn a_simulator_build_without_a_host_pack_names_dev_ios() {
     let app = tempfile::tempdir().unwrap();
-    make_app(app.path());
     let refusal = |args: &[&str]| {
         let output = Command::new(exact_bin())
             .current_dir(app.path())
@@ -264,18 +352,24 @@ fn a_simulator_build_without_a_host_pack_names_dev_ios() {
         finding
     };
     let dev = serde_json::json!(["exact", "dev", "ios"]);
-    let simulator = refusal(&["--sdk", "simulator"]);
-    assert_eq!(simulator["fixes"][0]["action"]["argv"], dev);
-    assert!(simulator["message"]
-        .as_str()
-        .unwrap()
-        .contains("exact dev ios"));
+    let guide = "docs/site/pages/platforms/ios.md#build-the-app";
+    for domains in [&[][..], &["applinks:example.org"]] {
+        make_app_with_domains(app.path(), domains);
+        let simulator = refusal(&["--sdk", "simulator"]);
+        assert_eq!(simulator["fixes"][0]["action"]["argv"], dev);
+        let message = simulator["message"].as_str().unwrap();
+        for said in ["exact dev ios", "`core`", guide] {
+            assert!(message.contains(said), "{message}");
+        }
+    }
     // `exact dev ios` neither builds for a device nor repairs a pack that was named.
     for args in [
         ["--unsigned", "--sdk", "device"].as_slice(),
         &["--sdk", "simulator", "--host-pack", "missing"],
     ] {
-        assert_ne!(refusal(args)["fixes"][0]["action"]["argv"], dev);
+        let other = refusal(args);
+        assert_ne!(other["fixes"][0]["action"]["argv"], dev);
+        assert!(!other.to_string().contains(guide), "{other}");
     }
 }
 
@@ -436,6 +530,7 @@ fn seeded_clipboard_link_requires_the_grant_and_a_supported_plan() {
         let result = plan(sdk);
         assert_eq!(result["stampable"], false);
         assert_eq!(result["module_link"], true, "{result}");
+        assert_eq!(result["host"]["basis"], "default", "{result}");
         assert_eq!(result["grants"], serde_json::json!(["clipboard.write"]));
     }
     let modules = app.path().join("modules");
@@ -449,6 +544,7 @@ fn seeded_clipboard_link_requires_the_grant_and_a_supported_plan() {
     fs::write(manifest, settings.to_string()).unwrap();
     let refused = plan("simulator");
     assert_eq!(refused["module_link"], false);
+    assert!(refused["host"].get("basis").is_none());
     assert!(refused["native_reasons"]
         .as_array()
         .unwrap()
@@ -677,10 +773,9 @@ fn mobile_plans_admit_the_source_without_running_a_builder() {
                 serde_json::json!(argv)
             );
             if host == "ios" {
-                assert!(finding["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("prepared device archive"));
+                let message = finding["message"].as_str().unwrap();
+                assert!(message.contains("prepared device archive"));
+                assert!(message.contains("toolchain/guides/store.md#prepare-an-app-store-input"));
             }
         }
     }
@@ -1301,5 +1396,87 @@ component App:
             run("build ios --release --plan --profile app-store"),
             checked
         );
+    }
+}
+
+#[test]
+fn watch_secrets_need_typescript_tools_to_verify_grants() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.codes","name":"Codes"},
+        "watch":{"source":"watch.contract","component":"Codes","sync":{"secrets":["totp.entries"]}}}"#,
+    ).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component Codes:
+  mutation reply as shape string
+  action add:
+    send reply = keep()
+  view:
+    button("Add", press=add)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        r#"export const grants = "secret.keep totp.entries"
+export function keep(): string { return "" }"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("watch.contract"),
+        "component Codes\n  view\n    text \"Codes\"\n",
+    )
+    .unwrap();
+    let tools = TempDir::new().unwrap();
+    let out = Command::new(exact_bin())
+        .current_dir(dir)
+        .env("EXACT_TS_TOOLS_DIR", tools.path())
+        .args(["check", "ios", "--json"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{report}");
+    assert!(
+        findings[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Skipped compiling app.ts"),
+        "{report}"
+    );
+    let error = findings[1]["message"].as_str().unwrap();
+    assert!(
+        error.contains("watch.sync.secrets")
+            && error.contains("TypeScript tools")
+            && !error.contains("does not keep"),
+        "{error}"
+    );
+    let dev = mobile(dir, "dev ios --once", false);
+    assert_eq!(
+        dev["findings"][0]["message"],
+        contract::Manifest::WATCH_SECRETS_UNAVAILABLE,
+        "{dev}"
+    );
+}
+
+#[test]
+fn unknown_watch_sync_key_lists_the_supported_keys() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    make_app(dir);
+    let file = dir.join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest["watch"] = serde_json::json!({
+        "source":"watch.contract", "component":"Hello", "sync":{"other":["a"]}
+    });
+    fs::write(file, manifest.to_string()).unwrap();
+    let report = mobile(dir, "check ios", false);
+    let message = report["findings"][0]["message"].as_str().unwrap();
+    for key in ["other", "state", "watchState", "secrets"] {
+        assert!(message.contains(key), "{message}");
     }
 }

@@ -945,11 +945,118 @@ fn tiles() -> [BoxStyle; 2] {
     [fitting_tile(), flex_tile(FlexDirection::Row, |_| {})]
 }
 
+/// Three columns that take no size from their items: `minmax(0, 1fr)`, or a length.
+fn firm_grids() -> [BoxStyle; 3] {
+    let length = |width| GridTrackSize::Length(px(width));
+    let share = GridTrackSize::MinMax(Box::new((length(0.), GridTrackSize::Fr(1.))));
+    [
+        vec![share; 3],
+        vec![length(100.); 3],
+        vec![length(100.), length(60.), length(140.)],
+    ]
+    .map(|columns| {
+        let mut firm = grid(3, 2.);
+        firm.grid.columns = columns;
+        firm
+    })
+}
+
+/// Content makes a tile higher, and leaves the others as they are, unless the row stretches them:
+/// then the height of the row gives them a width. Firefox lays them out likewise.
+#[test]
+fn a_higher_tile_leaves_the_others_as_they_are_in_columns_that_take_no_size_from_it() {
+    // The last column takes the part of a unit that the others leave. In Firefox none does.
+    let shares = [6741. / 64., 6741. / 64., 6742. / 64.];
+    let widths = [shares, [100.; 3], [100., 60., 140.]];
+    for (grid, widths) in firm_grids().into_iter().zip(widths) {
+        for (mut tile, ratio) in tiles().into_iter().flat_map(|t| [(t.clone(), 1.), (t, 2.)]) {
+            tile.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+            (tile.justify_content, tile.align_items) = Default::default();
+            let page = |align: AlignSelf, sizes: &[[f32; 2]]| {
+                let mut around = grid.clone();
+                around.grid_container.align_items = GridAlignment::Standard(align);
+                let row = sizes.iter().map(|size| size[1]).fold(0., f32::max);
+                let (mut boxes, mut left) = (vec![[0., 0., 320., row]], 0.);
+                let mut tiles = vec![];
+                for (i, [width, height]) in sizes.iter().enumerate() {
+                    let content = if i == 0 { 130. } else { 30. };
+                    tiles.push(node(tile.clone(), vec![given(20., content)]));
+                    boxes.extend([[left, 0., *width, *height], [0., 0., 20., content]]);
+                    left += widths[i] + 2.;
+                }
+                assert_boxes(node(around, tiles), &boxes);
+            };
+            let by_ratio = |width: f32| [width, (width * 64. / ratio).floor() / 64.];
+            let [first, second, third] = widths;
+            let sizes = [[first, 130.], by_ratio(second), by_ratio(third)];
+            page(AlignSelf::Normal, &sizes);
+            page(AlignSelf::Stretch, &[[130. * ratio, 130.]; 2]);
+        }
+    }
+}
+
+/// In flexible columns the height of the row widens them, as it does those of squares. Firefox
+/// leaves the columns as they are.
+#[test]
+fn content_of_a_wide_tile_widens_flexible_columns() {
+    for mut tile in tiles() {
+        tile.aspect_ratio = Some(AspectRatio::new(2., 1.));
+        (tile.justify_content, tile.align_items) = Default::default();
+        let tiles = [130., 30.].map(|height| node(tile.clone(), vec![given(20., height)]));
+        let boxes = [
+            [0., 0., 320., 130.],
+            [0., 0., 260., 130.],
+            [0., 0., 20., 130.],
+            [262., 0., 260., 130.],
+            [0., 0., 20., 30.],
+        ];
+        assert_boxes(node(grid(3, 2.), tiles.into()), &boxes);
+    }
+}
+
+/// A ratio of zero is none (CSS Sizing 4 §5.1): the row gives the box its height, and percentages in
+/// it are of that. Firefox lays them out likewise.
+#[test]
+fn a_ratio_of_zero_makes_no_tile() {
+    let [_, length, _] = firm_grids();
+    let mut item = fitting_tile();
+    item.aspect_ratio = Some(AspectRatio::new(0., 1.));
+    let half = sized(LengthValue::Percent(0.5), LengthValue::Percent(0.5));
+    let kids = vec![node(half, vec![]), given(20., 30.)];
+    let boxes = [
+        [0., 0., 320., 30.],
+        [0., 0., 100., 30.],
+        [0., 0., 50., 15.],
+        [0., 15., 20., 30.],
+    ];
+    assert_boxes(node(length.clone(), vec![node(item, kids)]), &boxes);
+    // Between automatic margins it is as wide as its content.
+    for (w, h) in [(0., 1.), (1., 0.), (0., 0.)] {
+        let mut item = style(Display::Block);
+        item.aspect_ratio = Some(AspectRatio::new(w, h));
+        (item.margin[1], item.margin[3]) = (LengthValue::Auto, LengthValue::Auto);
+        let boxes = [[0., 0., 320., 30.], [40., 0., 20., 30.], [0., 0., 20., 30.]];
+        let item = node(item, vec![given(20., 30.)]);
+        assert_boxes(node(length.clone(), vec![item]), &boxes);
+    }
+}
+
 /// Tiles of automatic width cost what boxes of a given height cost around the same content.
 #[test]
 fn tiles_of_automatic_width_are_laid_out_once() {
     let contents: [fn() -> Node; 2] = [|| given(20., 20.), || part(1., 1.)];
     for (content, tile) in contents.iter().flat_map(|c| tiles().map(|tile| (c, tile))) {
+        for firm in firm_grids() {
+            let work = |item: &BoxStyle| {
+                let tiles = (0..24).map(|_| node(item.clone(), vec![content()]));
+                solve_and_charge(&node(firm.clone(), tiles.collect()), u32::MAX).1
+            };
+            let (mut wide, mut of_height) = (tile.clone(), tile.clone());
+            wide.aspect_ratio = Some(AspectRatio::new(2., 1.));
+            (of_height.aspect_ratio, of_height.size[1]) = (None, px(50.));
+            let (tiles, boxes) = (work(&wide), work(&of_height));
+            assert!(tiles <= boxes + 24, "{tiles} instead of {boxes}");
+        }
         for width in [320., 320.1] {
             let work = |item: BoxStyle| {
                 let mut around = style(Display::Block);
@@ -969,28 +1076,173 @@ fn tiles_of_automatic_width_are_laid_out_once() {
 #[test]
 fn edits_and_resizes_of_tiles_with_content_give_a_fresh_layout() {
     let contents: [fn() -> Node; 2] = [|| given(20., 20.), || part(1., 1.)];
-    for (content, around) in contents.iter().flat_map(|c| tiles().map(|tile| (c, tile))) {
-        let page = || {
-            let tiles = (0..6).map(|_| node(around.clone(), vec![content()]));
-            node(
-                style(Display::Block),
-                vec![node(grid(3, 2.), tiles.collect())],
-            )
-        };
-        for edited in [
-            sized(px(20.), px(130.)),
-            sized(px(150.), px(20.)),
-            of_height(9.),
-        ] {
-            if content().1 == Source::None {
-                assert_edit(page(), &[0, 1, 0], edited);
+    let [share, length, _] = firm_grids();
+    let grids = [(grid(3, 2.), 1.), (share, 1.5), (length, 1.5)];
+    let around = (grids.iter()).flat_map(|grid| tiles().map(|tile| (grid, tile)));
+    for ((grid, ratio), mut around) in around {
+        around.aspect_ratio = Some(AspectRatio::new(*ratio, 1.));
+        for content in contents {
+            let page = || {
+                let tiles = (0..6).map(|_| node(around.clone(), vec![content()]));
+                node(
+                    style(Display::Block),
+                    vec![node(grid.clone(), tiles.collect())],
+                )
+            };
+            for edited in [
+                sized(px(20.), px(130.)),
+                sized(px(150.), px(20.)),
+                of_height(9.),
+            ] {
+                if content().1 == Source::None {
+                    assert_edit(page(), &[0, 1, 0], edited);
+                }
+            }
+            for edited in [tile(1., 1.), of_height(20.), tile(4., 3.)] {
+                assert_edit(page(), &[0, 1], edited);
+            }
+            for width in [200., 267., 390.] {
+                assert_edit(page(), &[], sized(px(width), LengthValue::Auto));
             }
         }
-        for edited in [tile(1., 1.), of_height(20.), tile(4., 3.)] {
-            assert_edit(page(), &[0, 1], edited);
-        }
-        for width in [200., 267., 390.] {
-            assert_edit(page(), &[], sized(px(width), LengthValue::Auto));
+    }
+}
+
+/// A tile of automatic width with a padding (top, right, bottom, left) and a border.
+fn edged(sizing: BoxSizing, padding: [LengthValue; 4], border: i32) -> BoxStyle {
+    let border = units(border);
+    BoxStyle {
+        box_sizing: sizing,
+        padding,
+        border: LayoutSides {
+            top: border,
+            right: border,
+            bottom: border,
+            left: border,
+        },
+        ..fitting_tile()
+    }
+}
+
+/// The boxes are also Firefox's.
+#[test]
+fn a_tile_is_a_square_of_its_column_with_its_padding_and_border() {
+    let part_of_column = (SHARE * 64. * 0.05).floor() / 64.;
+    for (sizing, [down, across], border, inset) in [
+        (BoxSizing::BorderBox, [px(8.); 2], 0, [8., 8.]),
+        (BoxSizing::BorderBox, [px(8.); 2], 1, [9., 9.]),
+        (BoxSizing::BorderBox, [px(16.), px(12.)], 0, [16., 12.]),
+        (
+            BoxSizing::BorderBox,
+            [LengthValue::Percent(0.05); 2],
+            0,
+            [part_of_column; 2],
+        ),
+        (BoxSizing::ContentBox, [px(8.); 2], 0, [8., 8.]),
+    ] {
+        let tile = edged(sizing, [down, across, down, across], border);
+        let [top, left] = inset;
+        let inside = [left, top, SHARE - 2. * left, SHARE - 2. * top];
+        assert_tiles(node(tile, vec![part(1., 1.)]), SHARE, &[inside]);
+    }
+}
+
+/// The ratio is that of the content, so a padding that is not the same in both directions makes the
+/// tile no square. A width of 100% makes it wider than its column.
+#[test]
+fn a_tile_whose_ratio_is_that_of_its_content_can_leave_its_column() {
+    let page = |padding: [f32; 2], width, last: &[[f32; 4]]| {
+        let [down, across] = padding.map(px);
+        let mut edged = edged(BoxSizing::ContentBox, [down, across, down, across], 0);
+        edged.size[0] = width;
+        let tiles = vec![
+            node(edged, vec![part(1., 1.)]),
+            tile_around(vec![]),
+            tile_around(vec![]),
+        ];
+        assert_boxes(node(grid(3, 2.), tiles), last);
+    };
+    let inside = 5206. / 64.;
+    page(
+        [12., 16.],
+        LengthValue::Auto,
+        &[
+            [0., 0., 320., SHARE],
+            [0., 0., SHARE + 8., SHARE],
+            [16., 12., inside, inside],
+            [SHARE + 10., 0., SHARE, SHARE],
+            [2. * SHARE + 12., 0., SHARE, SHARE],
+        ],
+    );
+    let share = 7765. / 64.;
+    page(
+        [8., 8.],
+        LengthValue::Percent(1.),
+        &[
+            [0., 0., 320., share],
+            [0., 0., share + 16., share + 16.],
+            [8., 8., share, share],
+            [share + 2., 0., share, share],
+            [2. * share + 4., 0., share, share],
+        ],
+    );
+}
+
+/// As above, where nothing in the tiles takes up their width.
+#[test]
+fn empty_tiles_whose_content_is_as_wide_as_their_column_overlap() {
+    let mut wide = edged(BoxSizing::ContentBox, [px(8.); 4], 0);
+    wide.size[0] = LengthValue::Percent(1.);
+    let [share, edge] = [7766. / 64., 8790. / 64.];
+    let square = |i: f32| [i * (share + 128. / 64.), 0., edge, edge];
+    assert_boxes(
+        node(grid(3, 2.), empty(vec![wide; 3])),
+        &[[0., 0., 320., share], square(0.), square(1.), square(2.)],
+    );
+}
+
+/// A padding that is the same in both directions only without its percentage makes no square either.
+#[test]
+fn a_percentage_in_the_padding_of_a_tile_counts() {
+    let padding = [px(6.), px(12.), px(6.), LengthValue::Percent(0.05)];
+    let low = edged(BoxSizing::ContentBox, padding, 0);
+    let tile = |x: f32, width: f32, height: f32| [x, 0., width, height].map(|v| v / 64.);
+    assert_boxes(
+        node(grid(3, 2.), empty(vec![low; 3])),
+        &[
+            tile(0., 20480., 6405.),
+            tile(0., 6741., 6404.),
+            tile(6869., 6741., 6404.),
+            tile(13738., 6742., 6405.),
+        ],
+    );
+}
+
+/// An empty tile is at least as high as its padding, and so as wide.
+#[test]
+fn the_padding_of_an_empty_tile_widens_its_column() {
+    let high = edged(BoxSizing::BorderBox, [px(120.), px(0.), px(0.), px(0.)], 0);
+    let square = |i: f32| [i * 122., 0., 120., 120.];
+    assert_boxes(
+        node(grid(3, 2.), empty(vec![high; 3])),
+        &[[0., 0., 320., 120.], square(0.), square(1.), square(2.)],
+    );
+}
+
+/// Columns that start at nothing are as wide as the padding of the tiles and the text in them.
+#[test]
+fn the_padding_of_squares_is_part_of_the_width_of_their_grid() {
+    for (padding, without, around_text) in [([8., 8.], 16., 216.), ([60., 0.], 120., 200.)] {
+        let [down, across] = padding.map(px);
+        let tile = edged(BoxSizing::BorderBox, [down, across, down, across], 0);
+        for (tile, edge) in [
+            (node(tile.clone(), vec![]), without),
+            (text(tile), around_text),
+        ] {
+            let mut boxes = around_tiles(3. * edge, edge);
+            boxes.extend([0., 1., 2.].map(|i| [i * edge, 0., edge, edge]));
+            let tiles = (0..3).map(|_| Node(tile.0.clone(), tile.1, vec![]));
+            assert_boxes(board(3, 0., tiles.collect()), &boxes);
         }
     }
 }

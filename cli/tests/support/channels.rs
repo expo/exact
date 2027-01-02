@@ -4,7 +4,8 @@ use super::{
 };
 use exact_apple_tool::build::delivery::{record, NO_VECTORS};
 use exact_delivery::{
-    host::SignedUpdateMetadata, prepare::IOS_PICTURES, BundleManifest, ANDROID_HOST, FEATURE_HOSTS,
+    host::SignedUpdateMetadata, prepare::IOS_PICTURES, BundleManifest, ANDROID_APK_PICTURES,
+    ANDROID_HOST, ANDROID_PICTURES, FEATURE_HOSTS,
 };
 use exact_op::{Envelope, Verdict};
 use serde_json::{json, Value};
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 enum Product<'a> {
     Android,
+    AndroidPictures,
     Ios,
     Pictures,
     Fixed,
@@ -140,15 +142,15 @@ fn build(
 ) -> (PathBuf, String) {
     let path = format!("apps/{name}");
     let home = dir.join(&path);
-    let target = if matches!(product, Product::Android) {
+    let target = if matches!(product, Product::Android | Product::AndroidPictures) {
         "android-arm64"
     } else {
         "ios-arm64"
     };
-    let readers = if matches!(product, Product::Pictures) {
-        vec![IOS_PICTURES]
-    } else {
-        vec![]
+    let readers = match product {
+        Product::Pictures => vec![IOS_PICTURES],
+        Product::AndroidPictures => vec![ANDROID_PICTURES],
+        _ => vec![],
     };
     let config = json!({
         "domain":format!("org.example.{name}"), "channel":channel,
@@ -576,6 +578,43 @@ fn a_build_waits_for_a_reader_that_only_a_new_binary_brings() {
     assert_eq!(result["requires_binary"], 2);
     let why = result["blocked"][0]["reason"].as_str().unwrap();
     assert!(why.contains("does not open origin.plan"), "{why}");
+}
+
+#[test]
+fn an_apk_without_the_picture_reader_waits_and_a_missing_name_stops_all() {
+    let scratch = Scratch::new(&[]);
+    let dir = &scratch.0;
+    for (name, product) in [
+        ("older", Product::Android),
+        ("newer", Product::AndroidPictures),
+    ] {
+        let (_, job) = build(dir, name, "production", 1, &plan(name), product);
+        pass(dir, &job);
+    }
+    let path = dir.join(CHANNEL).join("android-arm64");
+    let mut payload = manifest(&path, &plan("next"), 1, "android-arm64");
+    payload.linked_capabilities.extend([
+        ANDROID_PICTURES.into(),
+        format!("{ANDROID_APK_PICTURES}maps"),
+    ]);
+    approve(dir, "words", &[payload.clone()]);
+    assert_eq!(pass(dir, PUSH).result["changed"], 2);
+    let (name, data) = ("assets/mark.png", b"blue");
+    fs::write(path.join("blobs").join(digest(data)), data).unwrap();
+    payload.assets.insert(name.into(), blob(data));
+    approve(dir, "unnamed", &[payload.clone()]);
+    refused(dir, PUSH, "picture assets/mark.png requires");
+    let binding = format!("{ANDROID_HOST}.file:{name}#{}", &digest(data)[..16]);
+    payload.linked_capabilities.insert(binding);
+    approve(dir, "picture", &[payload]);
+    let result = pass(dir, PUSH).result;
+    assert_eq!(result["changed"], 1);
+    assert_eq!(result["blocked"][0]["route"], "older");
+    let why = result["blocked"][0]["reason"].as_str().unwrap();
+    assert!(
+        why.contains(name) && why.contains(ANDROID_PICTURES),
+        "{why}"
+    );
 }
 
 /// Sign the head of `name` again so that it expires at once, as if the channel had been idle.

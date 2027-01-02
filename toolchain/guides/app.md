@@ -677,10 +677,10 @@ every earlier one, and waits for a higher sequence.
 
 ### Update a picture
 
-An iOS app or a standalone Mac app can replace a picture without changing
+An Android, iOS or standalone Mac app can replace a picture without changing
 its name. Put a PNG in `assets/mark.png` and use the same file on the page
 and in a menu. Use the exact `assets/mark.png` spelling in native menus
-and tabs. Page images also accept `./assets/mark.png` or repeated slashes.
+and tabs. Page images also accept `./assets/mark.png`.
 
 ```contract
 component App:
@@ -703,6 +703,25 @@ length and `sha256` to its digest as an array of 32 bytes. Publish the
 file at `blobs/<sha256>` using the digest in lowercase hexadecimal. For an
 SVG, include the rasters the build produced, such as
 `ExactImages/assets/mark.svg.png` and `ExactImages/assets/mark.svg.3x.png`.
+For [Android](#sign-an-android-update), take the PNG from the candidate
+APK at `assets/app_assets/mark.png`. Add it as `assets/mark.png` with
+the length and digest as above. For a new menu picture, change the second
+image in the example to `image "assets/menu.png" alt=""` and publish that
+file too. For `assets/mark.svg`, publish the baked `ExactImages/mark.svg.png`.
+Copy the candidate APK’s `linked_capabilities` from `delivery.json`. Each
+picture you supply needs its matching file binding, such as
+`host.android.v1.file:assets/mark.png#` followed by the first 16 hexadecimal
+digits of the file’s SHA-256 digest.
+The installed APK must list `host.android.v1.pictures`. Playback controls
+use the same files for cover art. Map markers, clipboard image writes and
+compiled code using the files service still read pictures from the APK.
+If the APK includes any of these readers, ship a new APK to add or
+replace a raster picture under `assets/`. The refusal names the picture
+and all affected readers.
+
+For a text change on an older APK, omit unchanged pictures and use the manifest digest
+from `exact push --check` when signing. Windows has no signed update target.
+
 On [Mac](#sign-a-mac-update), `exact push macos` includes the pictures
 from the candidate app.
 
@@ -866,8 +885,8 @@ without signing or writing. To pin that selection, pass `--expect` with
 incompatible saved data stops publication for everyone. A failed signing
 job can consume sequence numbers. Retry with the same inputs, also after an
 interrupted first push. If `current` is missing from an origin that served
-a release, restore the last published snapshot first. To revert, approve the previous payload again. Its new head must
-still pass every recovery check.
+a release, restore the last published snapshot first. To revert, approve the
+previous payload again. Its new head must still pass every recovery check.
 
 A retry skips an unchanged head while its signatures are fresh. It does
 not extend their [lifetime](#sign-an-update). Push again to replace an

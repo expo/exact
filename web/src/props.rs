@@ -6,7 +6,7 @@ use crate::events::Template;
 use crate::expr::Scope;
 use crate::plan::Plan;
 use crate::sanitize::UrlSink;
-use exact_kernel_style::{NodeType, PropId, PropValue};
+use exact_kernel_style::{NodeType, PropId, PropValue, StyleId};
 use std::fmt::{Display, Write};
 
 #[path = "destructive.rs"]
@@ -414,8 +414,8 @@ pub(crate) use data_names::{data_name, ACTIVE_SITE_WORD};
 #[path = "paint_parts.rs"]
 mod paint_parts;
 pub(crate) use paint_parts::{
-    bar_action, fills_slider, install_rules, part_rule, pressable_reset, range_min, slider_paint,
-    stepped_range, surface_paint, SCRIPT_ROOT,
+    bar_action, fills_slider, install_rules, menu_row, part_rule, pressable_reset, range_min,
+    slider_paint, stepped_range, surface_paint, SCRIPT_ROOT,
 };
 
 pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool {
@@ -825,6 +825,19 @@ pub(crate) fn binding(
 /// Read direct string operands without lowering. Control admission runs before lowering.
 pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option<&str> {
     crate::plan::literal_string(plan, binding(plan, site, id)?.expr)
+}
+
+/// Whether the element is a checkbox that HTML's `switch` attribute makes a switch. The author draws
+/// one whose `appearance` is or can become `none`: a thumb of ours could not be removed.
+pub(crate) fn switches(plan: &Plan, site: usize) -> bool {
+    direct(plan, site, PropId::Type) == Some("checkbox")
+        && direct(plan, site, PropId::AccessibilityRole) == Some("switch")
+        && crate::mode::style(
+            plan,
+            &plan.node(exact_plan::NodesId(site as u32)),
+            StyleId::Appearance,
+        )
+        .is_none_or(|b| crate::plan::literal_string(plan, b.expr) == Some("auto"))
 }
 
 /// The attribute that a write to the property changes on this element.
@@ -1488,7 +1501,7 @@ mod viewport;
 pub(crate) use artwork::symbol;
 pub(crate) use viewport::{settle_fits, viewport_meta};
 
-pub(crate) const RASTER_TINT: &str = "style tint_color on browser images needs a template image mask; use a symbol or inline SVG with currentColor";
+pub(crate) const RASTER_TINT: &str = "style tint_color on browser images needs a template image mask; name a PNG or a sized SVG under assets/ in the image itself, or use a symbol or inline SVG with currentColor";
 
 #[cfg(test)]
 #[path = "image_hint_tests.rs"]

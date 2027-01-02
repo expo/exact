@@ -483,7 +483,6 @@ fi
 if [ "$force_tier2" = 1 ] || [ "$has_uniform" = 1 ]; then
     has_tier2="1"
 fi
-delivery_assets
 exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
 [ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
@@ -552,6 +551,7 @@ if [ "$has_video_poster" = 1 ]; then
     has_images=1
     rustflags="--cfg exact_video_poster $rustflags"
 fi
+delivery_assets
 if [ "$has_field_decorations" = 1 ]; then
     rustflags="--cfg exact_field_decorations $rustflags"
 fi
@@ -1341,6 +1341,7 @@ if [ "$has_routes" = "1" ]; then
     set -- "$@" "$host_dir"/predictiveback/*.kt
 fi
 [ "$has_delivery" = 0 ] || set -- "$@" "$host_dir"/delivery/*.kt "$host_dir/delivery/refusals/$refusals_source"
+if [ "$has_delivery" = 1 ] && delivery_pictures; then set -- "$@" "$host_dir/delivery/pictures/ReleasePictures.kt"; fi
 if [ "$has_local_calls" = 1 ]; then
     set -- "$@" "$host_dir"/localcalls/*.kt
     if [ "$has_native_views" = 0 ]; then

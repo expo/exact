@@ -150,15 +150,17 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
         || sources::failures(plan).message
-        || plan
-            .resources
-            .iter()
-            .any(|r| sources::graphql(plan).any(|name| name == plan.str(r.source)))
+        || {
+            let posts: std::collections::BTreeSet<_> = sources::graphql(plan).collect();
+            (plan.resources.iter()).any(|r| posts.contains(plan.str(r.source)))
+        }
         || plan
             .slots
             .iter()
             .enumerate()
-            .any(|(id, s)| s.owner.is_some() && plan.delayed_slot(id))
+            .filter(|(_, slot)| slot.owner.is_some())
+            // The resource script has one variable for a slot, not one for each row.
+            .any(|(id, _)| plan.delayed_slot(id) || !crate::bindings::only_starts(plan, id as u32))
         || plan.view_handlers().any(|h| {
             use exact_plan::EventKind::{Navigate, Reachend};
             matches!(h.event, Reachend | Navigate)
@@ -403,7 +405,7 @@ impl<'a> NodeContext<'a> {
         if pressable {
             attrs.push("type:\"button\"".into());
             let reset = props::pressable_reset(plan, id);
-            base.push_str(if implied {
+            base.push_str(if implied && !reset.is_empty() {
                 reset.strip_suffix("color:inherit;").unwrap()
             } else {
                 &reset
@@ -774,6 +776,9 @@ impl<'a> NodeContext<'a> {
         if crate::control::readonly(plan, id, &node) {
             attrs.push("readonly:''".into());
         }
+        if props::switches(plan, id) {
+            attrs.push("switch:''".into());
+        }
         let crate::bindings::styles::Parts {
             static_css: styles,
             live_css,
@@ -1101,8 +1106,8 @@ impl<'a> NodeContext<'a> {
                         children
                     };
                     // The port can read state that none of its rows read. A supplied loop
-                    // already keeps its rows at the call.
-                    let own_rows = window.is_some_and(|w| w.measured)
+                    // already keeps its rows at the call. A role that changes needs a new array.
+                    let own_rows = window.is_some_and(|w| w.measured && !w.project_sections)
                         && plan.slots_at(Some(node_id), node.arm).next().is_none()
                         && crate::plan::bindings(plan, &node)
                             .any(|b| active::depends(plan, b.expr));

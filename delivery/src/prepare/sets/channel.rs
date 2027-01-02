@@ -106,6 +106,24 @@ impl Candidate {
                 ));
             }
         }
+        // A build that has all the listed names must take the update. Otherwise the manifest
+        // leaves out a name or contradicts itself, and no member may be held for that.
+        let mut own = manifest.clone();
+        own.linked_capabilities
+            .retain(|cap| !cap.starts_with(crate::ANDROID_APK_PICTURES));
+        let mut installed = own.linked_capabilities.clone();
+        installed.insert(crate::ANDROID_PICTURES.into());
+        let build = crate::BinaryEnvelope {
+            target: target.into(),
+            runtime_abi: manifest.runtime_abi,
+            plan_format: manifest.plan_format,
+            grants: manifest.grants.clone(),
+            linked_capabilities: installed,
+            min_schema_version: 0,
+            embedded_bundle_id: String::new(),
+            plan_format_contract: None,
+        };
+        check_envelope(&own, &build)?;
         let src = blobs(path)?;
         content(&src, &manifest, None)?;
         evolution(&src, &manifest)?;

@@ -235,7 +235,7 @@ pub(crate) fn alert_inherits_scheme(plan: &crate::plan::Plan, site: usize) -> Op
 }
 
 impl super::Page {
-    /// Records which rules hide a closed popover or dialog that has a display of its own.
+    /// Collect the defaults and visibility rules for popovers and dialogs this page can show.
     pub(super) fn note_popover(&mut self, plan: &crate::plan::Plan, site: usize) {
         use super::props;
         use exact_kernel_style::PropId::*;
@@ -260,12 +260,54 @@ impl super::Page {
         if !props::has_prop(plan, site, Popover) {
             return;
         }
+        if crate::tab_keys::values(plan, site, AccessibilityRole).contains("menu") {
+            self.sides.system = true;
+            menu_rules(plan, exact_plan::NodesId(site as u32), node.arm);
+        }
         self.dialog_popover |= dialog;
         // Clamped text, windowed rows and preview frames can supply their own display.
         self.popover_display |= display(false)
             || crate::preview::managed(plan, &node)
             || super::nodes::plan_element(plan, &node)
                 .is_ok_and(|(tag, _)| crate::list_window::block_row(plan, site, &tag));
+    }
+}
+
+fn menu_rules(
+    plan: &crate::plan::Plan,
+    menu: exact_plan::NodesId,
+    arm: Option<exact_plan::ArmsId>,
+) {
+    use super::props;
+    use exact_kernel_style::{NodeType, PropId};
+
+    let mut rules = plan.facts.part_rules.borrow_mut();
+    rules.insert("@layer exact-host{[popover][role=menu]{padding:4px;border:1px solid #8885;border-radius:12px;box-shadow:0 4px 16px #0003}}".into());
+
+    // A section, component or conditional arm can supply its own checkable rows.
+    let checkable = match plan.sole_children(Some(menu), arm) {
+        Some((rows, [])) => {
+            if rows.iter().all(|&id| {
+                plan.node(exact_plan::NodesId(id as u32)).node_type == NodeType::Text as u8
+            }) {
+                return;
+            }
+            rows.iter().any(|&id| {
+                props::has_prop(plan, id, PropId::AccessibilityChecked)
+                    || crate::tab_keys::values(plan, id, PropId::AccessibilityRole)
+                        .contains("group")
+            })
+        }
+        _ => true,
+    };
+    rules.insert(include_str!("menu.css").lines().map(str::trim).collect());
+    if checkable {
+        rules.insert(
+            include_str!("menu-check.css")
+                .lines()
+                .map(str::trim)
+                .collect(),
+        );
     }
 }
 
@@ -331,6 +373,7 @@ pub(crate) struct LayoutDefaults {
     summary: bool,
     disabled: bool,
     area: bool,
+    switch: bool,
 }
 
 // A browser draws a `textarea` in a monospaced font of its own.
@@ -339,6 +382,40 @@ const AREA: &str = "textarea{font-family:inherit}";
 const DESCRIPTION: &str = "[data-exact-layout=d]{margin-block:1em}";
 // A block would start below the marker of a `summary`, and so would the box of a line clamp.
 const SUMMARY: &str = "[data-exact-layout=s]{display:inline}[data-exact-layout=c]{display:-webkit-inline-box!important;margin-block:0;max-width:calc(100% - 1.5em);vertical-align:top}";
+
+/// A switch for the browsers that draw `input switch` as a checkbox, 38 by 22 pixels as in layout.
+///
+/// The negated condition is true only in the engine of Apple's systems from Safari 17.5, which has the
+/// native switch: only WebKit has `hanging-punctuation`, only on those systems the font, and only
+/// from that version `light-dark()`.
+///
+/// The thumb is as wide as the track is high, and the columns beside it move it, so a size or a
+/// direction of the author needs no other rule. Where the author's `display` is no grid, the margin
+/// moves it. The grey of the track has a contrast of 3:1 with a light page, a dark page and the
+/// white thumb. A browser that does not know the system's accent takes the light side of Exact's own,
+/// because an unknown keyword would leave the track clear. In forced colours the person's palette
+/// replaces the author's track too, or the thumb could vanish in it. Layout containment keeps the
+/// larger target of a finger out of the scrollable area around the switch. The author's `appearance:auto`
+/// asks for the drawn switch too, and would otherwise put the checkbox behind the thumb.
+const SWITCH: &str = "input[switch]{margin:0;flex-shrink:0}\
+@supports not ((hanging-punctuation:first) and (font:-apple-system-body) and (color:light-dark(red,red))){\
+input[switch]{appearance:none!important;box-sizing:border-box;position:relative;contain:layout;\
+display:inline-grid;grid-template:100%/0fr auto 1fr;padding:3px;width:38px;height:22px;border-radius:99px;background:#86868b;print-color-adjust:exact}\
+input[switch]:checked{grid-template-columns:1fr auto 0fr;background:var(--exact-accent,AccentColor)}\
+input[switch]:disabled{opacity:.5}\
+input[switch]:focus-visible{outline-offset:2px}\
+input[switch]::before{content:'';display:block;grid-column:2;height:100%;aspect-ratio:1;border-radius:99px;background:#fff}\
+input[switch]:checked::before{margin-inline-start:auto;background:var(--exact-accent-text,AccentColorText)}\
+@supports not (color:AccentColor){input[switch]:checked{background:var(--exact-accent,#0b66d6)}\
+input[switch]:checked::before{background:var(--exact-accent-text,#fff)}}\
+@media(pointer:coarse){input[switch]::after{content:'';position:absolute;inset:min(0px,50% - 22px)}}\
+@media(prefers-reduced-motion:no-preference){input[switch]{transition:.15s;transition-property:background-color,grid-template-columns}}\
+@media(forced-colors:active){input[switch]{forced-color-adjust:none;background:Canvas!important;border:1px solid ButtonText;padding:2px}\
+input[switch]::before{background:ButtonText}\
+input[switch]:checked{background:Highlight!important;border-color:Highlight}\
+input[switch]:checked::before{background:HighlightText}\
+input[switch]:disabled{opacity:1;background:Canvas!important;border-color:GrayText}\
+input[switch]:disabled::before{background:GrayText}}}";
 
 impl crate::census::Census {
     pub(crate) fn layout_marker(
@@ -363,6 +440,10 @@ impl crate::census::Census {
             self.layout_defaults.area |= !shared;
             shared.then(|| share(AREA));
         }
+        if super::props::switches(plan, site.0 as usize) {
+            self.layout_defaults.switch |= !shared;
+            shared.then(|| share(SWITCH));
+        }
         let node = plan.node(site);
         if crate::disclosure::label(plan, &node) {
             if shared {
@@ -381,7 +462,10 @@ impl crate::census::Census {
         {
             self.layout_defaults.heading = true;
             Some("h")
-        } else if button && !declared.has(BoxSizing) {
+        } else if button
+            && !declared.has(BoxSizing)
+            && !crate::projection::props::menu_row(plan, site.0 as usize)
+        {
             self.layout_defaults.button = true;
             Some("b")
         } else if tag == "hr" && !declared.has(Width) {
@@ -425,6 +509,7 @@ impl LayoutDefaults {
         self.summary |= other.summary;
         self.disabled |= other.disabled;
         self.area |= other.area;
+        self.switch |= other.switch;
     }
 
     pub fn css(&self) -> String {
@@ -432,6 +517,7 @@ impl LayoutDefaults {
         css.push_if(self.heading, "[data-exact-layout=h]{margin-block:0}");
         css.push_if(self.button, "[data-exact-layout=b]{box-sizing:content-box}");
         css.push_if(self.area, AREA);
+        css.push_if(self.switch, SWITCH);
         css.push_if(self.disabled, "button:disabled{opacity:.45}");
         css.push_if(self.rule, "[data-exact-layout=r]{width:100%}");
         css.push_if(self.description, DESCRIPTION);
