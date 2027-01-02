@@ -11464,7 +11464,7 @@ component A:
 ```
 
 ```text
-5:3 [bake-page-field] exactPage() has no field `focused`. Choose from platform, visibilityState, frozen, onLine, canShare, canShareFiles, canSharePictures, canOpenFiles, pictureInPictureEnabled, screenCaptured, hasFocus, navigationType, persisted, restores, iframePartition, name.
+5:3 [bake-page-field] exactPage() has no field `focused`. Choose from platform, liquidGlass, visibilityState, frozen, onLine, canShare, canShareFiles, canSharePictures, canOpenFiles, pictureInPictureEnabled, screenCaptured, hasFocus, navigationType, persisted, restores, iframePartition, name.
 ```
 
 ### `bake-picker-id`
