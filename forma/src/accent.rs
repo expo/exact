@@ -29,6 +29,26 @@ impl PlatformAccent {
         )
     }
 
+    /// Expressions must also fold where the accent is a runtime role.
+    pub fn check_system(
+        &self,
+        design: &Design,
+        vocab: &crate::Vocab,
+    ) -> Result<(), Vec<Diagnostic>> {
+        if design.tokens.len() > 1 {
+            if let Some(index) = design
+                .tokens
+                .iter()
+                .position(|t| t.name.value.eq_ignore_ascii_case("AccentColor"))
+            {
+                let mut system = design.clone();
+                without_override(&mut system, index);
+                crate::check_design(system, vocab)?;
+            }
+        }
+        Ok(())
+    }
+
     /// None leaves the platform in charge of the accent.
     pub fn colour(&self, host: &str) -> Option<&Value> {
         self.branches
@@ -55,7 +75,9 @@ pub fn select_accent(
     let token = &design.tokens[index];
     let text = token.value.value.trim();
     let Some(mut args) = text
-        .strip_prefix("-exact-platform-color(")
+        .split_once('(')
+        .filter(|(name, _)| name.eq_ignore_ascii_case("-exact-platform-color"))
+        .map(|(_, args)| args)
         .and_then(|s| s.strip_suffix(')'))
     else {
         return Ok(None);
@@ -73,7 +95,11 @@ pub fn select_accent(
         args = tail;
     }
     // Ordinary platform paints still take SDK names and a fixed fallback.
-    if args.trim() != "AccentColor" && !parts.iter().any(|(_, v)| v.trim() == "AccentColor") {
+    if !args.trim().eq_ignore_ascii_case("AccentColor")
+        && !parts
+            .iter()
+            .any(|(_, v)| v.trim().eq_ignore_ascii_case("AccentColor"))
+    {
         return Ok(None);
     }
     let line = token.name.line;
@@ -110,16 +136,36 @@ pub fn select_accent(
             .branches
             .push((platform.into(), literal(value.trim()).ok_or_else(invalid)?));
     }
+    let mut schemes = token.meta.iter().filter(|(key, _)| key == "scheme");
+    if let Some((_, word)) = schemes.next() {
+        let changes = accent
+            .branches
+            .iter()
+            .filter_map(|(_, v)| v.as_ref())
+            .chain(&accent.fallback)
+            .any(|v| crate::check::scheme_differs(std::slice::from_ref(v)));
+        if word != "fixed" || schemes.next().is_some() || changes {
+            return Err(Diagnostic::new("forma-scheme-fixed",
+                "Use `scheme=fixed` once and only when each custom accent stays the same in light and dark. Otherwise remove the mark.",line,col));
+        }
+    }
     if let Some(colour) = accent.colour(host) {
         design.tokens[index].value.value = colour.css();
     } else {
-        design.tokens.remove(index);
+        without_override(design, index);
     }
     Ok(Some(accent))
 }
 
+fn without_override(design: &mut Design, index: usize) {
+    design.tokens.remove(index);
+    if let Some(exports) = &mut design.exports {
+        exports.retain(|e| !e.value.eq_ignore_ascii_case("AccentColor"));
+    }
+}
+
 fn literal(text: &str) -> Option<Option<Value>> {
-    if text == "AccentColor" {
+    if text.eq_ignore_ascii_case("AccentColor") {
         return Some(None);
     }
     struct Literal;
@@ -129,10 +175,11 @@ fn literal(text: &str) -> Option<Option<Value>> {
         }
     }
     let colour = fold::color(&css::parse(text).ok()?, &mut Literal).ok()?;
-    match colour {
-        Folded::One(Half::Legacy(..)) | Folded::Pair(Half::Legacy(..), Half::Legacy(..)) => {
-            Some(Some(Value::Color(colour)))
-        }
-        _ => None,
-    }
+    // Window tints and contrast checks consume the same eight-bit sRGB pair.
+    let clip = |h: Half| Half::legacy(h.clipped());
+    Some(Some(Value::Color(match colour {
+        Folded::One(h) => Folded::One(clip(h)),
+        Folded::Pair(l, d) => Folded::Pair(clip(l), clip(d)),
+        Folded::Host(_) => return None,
+    })))
 }

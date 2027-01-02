@@ -320,3 +320,14 @@ fn platform_accent_validates_even_the_branches_a_portable_plan_omits() {
         assert_eq!(errors[0].id, "forma-syntax", "{args}");
     }
 }
+
+#[test]
+fn platform_accent_spelling() {
+    for branch in ["color(srgb 0.9 0.5 0.2)", "oklch(0.7 0.1 200)"] {
+        let source = format!(
+            "forma t\n\ntheme\n  AccentColor = -EXACT-PLATFORM-COLOR(ios accentcolor, {branch})\n"
+        );
+        let f = check(&source, &common::vocab()).unwrap();
+        assert_eq!(f.value("AccentColor", 0).unwrap().css(), fold(branch).1);
+    }
+}

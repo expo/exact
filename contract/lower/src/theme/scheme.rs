@@ -13,8 +13,11 @@ use std::collections::{HashMap, HashSet};
 /// at a token's declaration. Folded by the crate, so a `light-dark()` over a
 /// one-colour token is two colours and an expression is its result. A
 /// profile's colour (`color(--…)`) is the plan's, not judged here.
-pub(crate) fn one_scheme_tokens(file: &File) -> Vec<(String, String, bool)> {
-    let design = match (&file.design, &file.theme) {
+pub(crate) fn one_scheme_tokens(
+    file: &File,
+    cx: &crate::cx::LowerCx,
+) -> Vec<(String, String, bool)> {
+    let mut design = match (&file.design, &file.theme) {
         (None, Some(theme)) => inline_design(theme),
         (Some(source), _) => match forma::parse(&source.text) {
             Ok(d) => d,
@@ -22,8 +25,19 @@ pub(crate) fn one_scheme_tokens(file: &File) -> Vec<(String, String, bool)> {
         },
         (None, None) => return Vec::new(),
     };
-    // Folded with its packages' tokens, which an app token may name (D11);
-    // only the app's own are judged.
+    let host = match (
+        cx.named_host.or(cx.shortcut_platform),
+        cx.targets.as_slice(),
+    ) {
+        (Some(host), _) => host,
+        (None, []) => "ios",
+        (None, [one]) => one.name.as_str(),
+        _ => "",
+    };
+    let Ok(scoped) = forma::select_accent(&mut design, host) else {
+        return Vec::new();
+    };
+    // Fold with the packages' tokens but judge only the app's own.
     let app = design.tokens.len();
     let Some(mut design) = packages::merge(Some(design), &file.package_designs).0 else {
         return Vec::new();
@@ -81,7 +95,8 @@ pub(crate) fn one_scheme_tokens(file: &File) -> Vec<(String, String, bool)> {
             let one = t.values.iter().find(|v| {
                 matches!(v, forma::Value::Color(forma::Folded::One(h)) if h.wide().alpha >= 1.0 - 1e-9)
             })?;
-            let every = t
+            let platform = scoped.is_some() && declared.name.value.eq_ignore_ascii_case("AccentColor");
+            let every = !platform && t
                 .values
                 .iter()
                 .all(|v| matches!(v, forma::Value::Color(forma::Folded::One(_))));

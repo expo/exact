@@ -162,7 +162,11 @@ To brand the iOS window and keep the user's macOS accent, use `AccentColor` insi
 
 iOS gets an orange tint. macOS follows the accent in System Settings. The web gets a dark blue in light mode and pale grey in dark mode. Omit the `web` branch to keep the browser default. The last value applies to every unlisted host, including Android, Linux and Windows. To set only the iOS tint, write `AccentColor = -exact-platform-color(ios #e8833a, AccentColor)`.
 
-In this form, use `AccentColor` for at least one branch or the fallback. Give each other branch a fixed sRGB colour or a `light-dark()` pair. `exact check` checks each target's colour separately. The orange above gives 2.71:1 against white, so a prominent button with a white label warns on iOS. An accent left to the system has no fixed colour to check.
+In this form, use `AccentColor` for at least one branch or the fallback. Give each other branch a fixed colour or a `light-dark()` pair. Forma clips each colour to eight-bit sRGB for the tint and the contrast check. `exact check` checks each target's colour separately. The orange above gives 2.71:1 against white, so a prominent button with a white label warns on iOS. An accent left to the system has no fixed colour to check.
+
+Use `AccentColor` directly or through an alias. A mix that needs its value at build time cannot use a system accent. An `exports` entry keeps the override where one exists. Use `scheme=fixed` only if every custom colour stays the same in light and dark.
+
+A portable plan, Forma’s design preview and DTCG export use the fallback. A system fallback leaves the override out of the export. Editing a platform accent rebuilds the app so each target gets its own tint.
 
 For `box-shadow` on the web, use a plain colour or a `light-dark()` pair. The web publisher refuses colour roles such as `AccentColor` in a `box-shadow`.
 

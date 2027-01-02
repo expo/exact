@@ -300,10 +300,6 @@ impl Lowerer<'_> {
             .cx
             .named_host
             .or(self.cx.shortcut_platform)
-            .or_else(|| match self.cx.targets.as_slice() {
-                [one] => Some(one.name.as_str()),
-                _ => None,
-            })
             .unwrap_or("");
         let scoped = match forma::select_accent(&mut design, host) {
             Ok(value) => value.map(|accent| {
@@ -438,6 +434,14 @@ impl Lowerer<'_> {
         }
         let roots = retention.retain_native_params(&design);
         let profiled = profiles(self, &mut design, &origin);
+        if let Some((accent, _)) = &scoped {
+            if let Err(errors) = accent.check_system(&design, vocab_ref()) {
+                for error in errors {
+                    self.design_refusal(&error, &origin, &[]);
+                }
+                return declared_colours(file.theme.as_ref());
+            }
+        }
         // An expression over a profile's colour is not the build's to fold.
         said.synthetic.retain(|s| {
             let named = scan::words(&s.expr).any(|w| profiled.iter().any(|p| same_name(&p.name, w)));

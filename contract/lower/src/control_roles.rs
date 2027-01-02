@@ -49,12 +49,19 @@ pub(crate) fn note_accent(
                 hosts.push(host);
             }
         }
+        if hosts.is_empty() {
+            hosts.extend(["ios", "macos", "web"]);
+        }
         for host in hosts {
             let (ink, text) = accent.contrast(folding, host);
             if accent.colour(host).is_some() {
                 cx.accents.push(Accent {
                     platform: Some((host.into(), span)),
-                    ink: if host == "ios" { ink } else { None },
+                    ink: if matches!(host, "web" | "terminal") {
+                        None
+                    } else {
+                        ink
+                    },
                     text,
                 });
             }
@@ -166,11 +173,16 @@ pub(crate) fn unreachable(
             .iter()
             .find(|u| u.control.starts_with("button-prominent") && u.accent.is_none());
         if let (Some(low), Some(u), Some(set)) = (low, filled, set) {
+            let reason = if host.is_none() || host == Some("ios") {
+                "UIKit keeps the label white on any tint, so "
+            } else {
+                ""
+            };
             let scheme = if low.dark { "dark" } else { "light" };
             out.push(LowerError {
                 id: "forma-contrast",
                 message: format!(
-                    "`AccentColor`{location} is {:.2}:1 under a prominent button's white label in {}: below {LABEL_CONTRAST}:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its {scheme} side (the first at line {})",
+                    "`AccentColor`{location} is {:.2}:1 under a prominent button's white label in {}: below {LABEL_CONTRAST}:1, a control label's ratio; {reason}leave the accent unsaid (the platform's blue) or deepen its {scheme} side (the first at line {})",
                     low.ratio,
                     low.place(),
                     u.at.line
@@ -253,11 +265,16 @@ pub(crate) fn unreachable(
                 "accent-color" => "AccentColor",
                 field => field,
             };
+            let from_role = if token == "AccentColor" {
+                app_accent
+            } else {
+                role(token)
+            } == Some(set);
             let host = host_name(&target.name);
             if fidelity != Fidelity::None {
                 let named = plural(&control);
                 match kept.iter_mut().find(|k| k.0 == token && k.1 == named) {
-                    _ if role(token) != Some(set) => {}
+                    _ if !from_role => {}
                     Some(k) => k.2.push(host),
                     None => kept.push((token, named, vec![host])),
                 }
@@ -279,7 +296,7 @@ pub(crate) fn unreachable(
                 None => {
                     found.push(Found {
                         parameter: row.parameter,
-                        token: (role(token) == Some(set)).then_some(token),
+                        token: from_role.then_some(token),
                         span: set,
                         line: first.line,
                         parts: Vec::new(),
