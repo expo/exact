@@ -989,6 +989,10 @@ fixed during a workout. A snapshot over 65,536 bytes including its encoding stay
 the system log gives its size. Keep secrets out of synced state. An app with its own Canvas drawer or a
 [collection](../../docs/site/pages/sign-in.md#keep-records-per-account) cannot sync state.
 
+`watch.sync.secrets` lists `secret.keep` names of `app.ts` that the phone will share with the
+watch (LLP 1126.002 D8). `exact check ios` refuses a name that `app.ts` does not keep, or keeps
+with a presence policy. The phone cannot send them yet, so builds refuse the list.
+
 An iPhone app cannot use both `watch.sync` and [`background_tasks`](#background-tasks-on-ios).
 `exact check ios` refuses the pair. Remove one of them from `app.json`. A `watch` entry without
 `sync` can stay beside background tasks.
