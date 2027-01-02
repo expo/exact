@@ -107,7 +107,8 @@ component App
 #[test]
 fn a_page_that_reads_pictures_by_address_may_connect_to_blobs() {
     let temp = tempfile::tempdir().unwrap();
-    let (vision, clipboard) = ("@exact/vision", "@exact/clipboard");
+    use exact_module_schema::local::{clipboard, vision};
+    let (vision, clipboard) = (vision::PACKAGE_ID, clipboard::PACKAGE_ID);
     let crop = "cropImage(image=photo, crop=VisionBox(x=0, y=0, width=1, height=1))";
     let resize = "resizeImage(image=photo)";
     for (package, names, shape, call, reads) in [
