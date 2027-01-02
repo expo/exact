@@ -781,9 +781,6 @@ fn lower_body<'a>(
         let slot = l.b.slot(&m.name, ot, init);
         let id = l.b.mutation(&m.name, slot, t);
         if ex.instance_mutations.contains(&m.name) {
-            if let (Owner::Arm { tag, .. }, _) = ex.requests[&m.name] {
-                l.sharing.mutation_arms.insert(tag);
-            }
             // A keyed owner holds the keys of its outstanding sends, any other a flag.
             let (pending, idle) = match root_types.send_keys.get(&i) {
                 Some(key) => (
@@ -1351,7 +1348,7 @@ impl<'a> Lowerer<'a> {
             Err(e) => return Err(e),
         };
         self.swap_inside(&mut inside);
-        let mut next = 0;
+        let mut next = step.first_child;
         let depth = self.inherited_styles.len();
         if !step.carried.is_empty() {
             self.inherited_styles.push(step.carried);
