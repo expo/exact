@@ -785,7 +785,7 @@ const __LIGHT_CSS={light_css_json};\n\
 const __INITIAL_HTML={initial_html_json};\n\
 const __APP_HASH={app_hash_json};\n\
 {faces}\
-const __IDREF_ATTRS=new Set(['aria-actions','aria-details','aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for','data-transformdragfor'{form_ref}]);\n\
+const __ID_ATTRS=['id','aria-actions','aria-details','aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for','data-transformdragfor'{form_ref}];\n\
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
   if(signal?.aborted)return {{url:{unopened},navigate(){{}},destroy(){{}}}};\n\
@@ -823,15 +823,12 @@ export function mount(host,opts={{}}){{\n\
   r.innerHTML=__INITIAL_HTML;\n\
   {drawing}const __prefixTree=root=>{{\n\
     if(shadow||!root||!root.querySelectorAll)return;\n\
-    for(const el of root.querySelectorAll('[id]')){{\n\
-      const cur=el.getAttribute('id');\n\
-      if(cur&&!cur.startsWith(instId+'-'))el.setAttribute('id',instPrefix(cur));\n\
-    }}\n\
-    for(const attr of __IDREF_ATTRS){{\n\
+    const scoped=id=>id.startsWith(instId+'-')?id:instPrefix(id);\n\
+    for(const attr of __ID_ATTRS){{\n\
       for(const el of root.querySelectorAll('['+attr+']')){{\n\
         const cur=el.getAttribute(attr);\n\
         if(!cur)continue;\n\
-        const next=cur.split(/\\s+/).map(tok=>tok&&!tok.startsWith(instId+'-')?instPrefix(tok):tok).join(' ');\n\
+        const next=attr==='id'?scoped(cur):cur.replace(/[^\\t\\n\\f\\r ]+/g,scoped);\n\
         if(next!==cur)el.setAttribute(attr,next);\n\
       }}\n\
     }}\n\
@@ -860,7 +857,7 @@ export function mount(host,opts={{}}){{\n\
   {adapter}\
   if(!shadow){{\n\
     const __idMo=new __MO({changes});\n\
-    __idMo.observe(r,{{childList:true,subtree:true,attributes:true,attributeFilter:['id',...__IDREF_ATTRS{watched}]}});\n\
+    __idMo.observe(r,{{childList:true,subtree:true,attributes:true,attributeFilter:[...__ID_ATTRS{watched}]}});\n\
   }}\n\
   const __baseDestroy=r.exactDestroy;\n\
   routeEmbedAc.signal.addEventListener('abort',()=>{{for(const o of __obs)try{{o.disconnect();}}catch{{}}for(const c of __chans)try{{c.close();}}catch{{}}for(const id of __timers)try{{globalThis.clearTimeout(id);globalThis.clearInterval(id);}}catch{{}}__timers.clear();{retire}}},{{once:true}});\n\

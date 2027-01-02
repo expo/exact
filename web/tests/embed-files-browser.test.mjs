@@ -133,13 +133,13 @@ component App:
       text "Chosen" animation=(fades ? "fade 100s linear both" : "none") testId="chosen"
       text "Pointed" animation=(device.pointer == "fine" ? "fade 100s linear both" : "none") testId="pointed"
 ${pulls ? PULLED : ''}      text "MMMMMM" font-size=30 width=120 testId="marked" decorations=TextDecorations(value="MMMMMM", spans=[TextDecorationSpan(name="mention", start=0, end=6)])
-      text "${label}" id="name"
-      input id="field" value="" aria-labelledby="name" testId="field"
+      text "${label}" id="field\u00a0name"
+      input id="field" value="" aria-labelledby="field\u00a0name" testId="field"
       button "Start" press=start
       button "Open" press=open
       text said testId="said"
-      button "Menu" popovertarget="menu" anchor-name="--menu" testId="anchor"
-      column id="menu" popover="auto" position-anchor="--menu" position-area="bottom" testId="menu":
+      button "Menu" popovertarget="row\u00a0menu" anchor-name="--menu" testId="anchor"
+      column id="row\u00a0menu" popover="auto" position-anchor="--menu" position-area="bottom" testId="menu":
         text "Menu of ${label}"
       dialog id="panel" aria-label="Panel" testId="panel" -exact-exit-animation="gone 100s linear both":
         button "Close" press=finish
@@ -685,7 +685,7 @@ async function works(place, [, label, opacity, colour, pulls]) {
   await at('fixed').hover();
   const inks = {red: 'rgb(255, 0, 0)', blue: 'rgb(0, 0, 255)', lime: 'rgb(0, 255, 0)'};
   expect(await style(at('fixed'), 'color')).toBe(inks[colour]);
-  expect(await at('field').evaluate(node => {
+  expect(await at('field').and(place.getByRole('textbox', {name: label, exact: true})).evaluate(node => {
     const tree = node.getRootNode(), found = tree.getElementById(node.getAttribute('aria-labelledby'));
     return [found.textContent, tree.querySelectorAll(`[id="${node.id}"]`).length];
   })).toEqual([label, 1]);
