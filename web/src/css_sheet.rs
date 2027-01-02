@@ -908,18 +908,26 @@ impl Sheet {
             let script = detached
                 .as_deref_mut()
                 .and_then(|modules| modules.get_mut(file));
-            if script.is_none() && !bytes.contains(control) {
-                continue;
-            }
-            let html = std::str::from_utf8(bytes).expect("generated document");
-            let mut used = BTreeSet::new();
-            let allowed = if let Some(script) = script {
+            let script = script.map(|script| {
                 let styles = scripts.entry(Arc::as_ptr(script)).or_insert_with(|| {
                     let mut styles = ScriptStyles::default();
                     self.count_styles(script, &mut styles.counts, &mut styles.live);
                     styles
                 });
-                let allowed = self.doc_allowed(html, Some(styles));
+                (script, styles)
+            });
+            let marked = bytes.contains(control);
+            if !marked
+                && script
+                    .as_ref()
+                    .is_none_or(|(_, styles)| styles.counts.is_empty())
+            {
+                continue;
+            }
+            let html = std::str::from_utf8(bytes).expect("generated document");
+            let mut used = BTreeSet::new();
+            let allowed = self.doc_allowed(html, script.as_ref().map(|(_, styles)| &**styles));
+            if let Some((script, styles)) = script {
                 if !styles.counts.is_empty() {
                     let classes: BTreeSet<_> = allowed
                         .iter()
@@ -933,10 +941,10 @@ impl Sheet {
                         .or_insert_with(|| Arc::new(self.resolve(script, &allowed, &mut used)));
                     *script = resolved.clone();
                 }
-                allowed
-            } else {
-                self.doc_allowed(html, None)
-            };
+            }
+            if !marked {
+                continue;
+            }
             let resolved = if let Some(doc) = region_scripts.get_mut(file) {
                 let act_start = doc.activation.start.min(html.len());
                 let act_end = doc.activation.end.min(html.len());
