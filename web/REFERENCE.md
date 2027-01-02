@@ -1837,6 +1837,31 @@ style has too many, `web.static-required` names the derived value that holds
 them: `` `label` has more combinations of alternatives than the build can
 check``. Read fewer conditions in it, or choose between fewer literals.
 
+A state that nothing writes keeps the value it starts with. A component can
+therefore choose a string style once, from an argument, and keep it while it
+stays on the page:
+
+```
+component App:
+  state size = 3
+  action less:
+    size = size - 1
+  view:
+    column:
+      button "Less" press=less
+      svg viewBox="0 0 24 24" width=24 height=24:
+        Dot(size=size)
+component Dot(size: number):
+  state ink = size > 2 ? "red" : "blue"
+  view:
+    circle cx=12 cy=12 r=8 fill=ink
+```
+
+The dot stays red when `size` falls to 2. It is blue if it leaves the page and
+comes back after that. To change the colour with `size`, use `derive ink` in
+place of `state ink`. Every string the state can start with must be a literal.
+If an action writes the state, `web.static-required` refuses the style.
+
 A string field of a live record has no finite alternatives. The publisher
 follows it through a derive, an option, nested list rows and list
 operations such as `filter`, `slice`, `map`, `concat`, `flat`, `sortBy`,

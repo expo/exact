@@ -20,6 +20,8 @@ pub(crate) struct StyleFacts {
     subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
     /// The strings that the calls of a shared component pass for each prop.
     passed: RefCell<HashMap<u32, Option<Value>>>,
+    /// The strings that an unwritten state can start with.
+    started: RefCell<HashMap<u32, Option<Value>>>,
 }
 
 /// A colour that can read a string from a row or state.
@@ -145,11 +147,30 @@ impl Entry {
             _ => return,
         };
         // An inlined alias already carries the choices of the prop it reads.
-        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) && !self.from_prop {
-            self.among = passed(plan, id as u32);
+        if self.style_type == Some(StyleType::Text) && !self.from_prop {
+            self.among = match op.op {
+                O::LoadDerive => passed(plan, id as u32),
+                O::LoadSlot => started(plan, id as u32),
+                _ => return,
+            };
             self.from_prop = self.among.is_some();
         }
     }
+}
+
+/// Adds the values that `code` can give to `found`. Returns false if the build cannot name them all.
+fn collect_literals(probe: &Plan, code: Code, mut scope: Scope, found: &mut Vec<Value>) -> bool {
+    scope.string_choices = true;
+    scope.validate_only = true;
+    // Any style makes lowering keep the types of the values.
+    scope.numeric_style = Some(exact_kernel_style::StyleId::Height);
+    let mut add = |value: &Value| {
+        if !found.contains(value) {
+            found.push(value.clone());
+        }
+        Ok(String::new())
+    };
+    finite_lower(probe, code, &scope, &mut add, None).is_ok()
 }
 
 /// The strings that the calls of a shared component pass for the prop `id`, where the build knows
@@ -163,29 +184,39 @@ fn passed(plan: &Plan, id: u32) -> Option<Value> {
     let mut found = Vec::new();
     let mut calls = plan.component_uses.iter().filter(|call| call.def == def);
     let closed = calls.all(|call| {
-        let mut scope = Scope::at_use(&probe, call);
-        scope.string_choices = true;
-        scope.validate_only = true;
-        // Any style makes lowering keep the types of the values.
-        scope.numeric_style = Some(exact_kernel_style::StyleId::Height);
         let arg = plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr;
-        finite_lower(
-            &probe,
-            arg,
-            &scope,
-            &mut |value| {
-                if !found.contains(value) {
-                    found.push(value.clone());
-                }
-                Ok(String::new())
-            },
-            None,
-        )
-        .is_ok()
+        collect_literals(&probe, arg, Scope::at_use(&probe, call), &mut found)
     });
     let known = closed.then(|| Value::list(found));
     (plan.facts.styles.passed.borrow_mut()).insert(id, known.clone());
     known
+}
+
+/// The strings that a state can start with, where nothing writes it later and the build knows
+/// them all. What the start value reads can change afterwards without changing the state.
+fn started(plan: &Plan, id: u32) -> Option<Value> {
+    if !crate::bindings::only_starts(plan, id) {
+        return None;
+    }
+    if let Some(known) = plan.facts.styles.started.borrow().get(&id) {
+        return known.clone();
+    }
+    let probe = plan.style_probe();
+    let slot = &plan.slots[id as usize];
+    let scope = Scope::at_arm(&probe, slot.owner);
+    let mut found = Vec::new();
+    let known = collect_literals(&probe, slot.init, scope, &mut found).then(|| Value::list(found));
+    (plan.facts.styles.started.borrow_mut()).insert(id, known.clone());
+    known
+}
+
+/// The same strings as a script array.
+pub(crate) fn start_strings(plan: &Plan, id: u32) -> Option<String> {
+    let Some(Value::List(items)) = started(plan, id) else {
+        return None;
+    };
+    let items: Option<Vec<_>> = items.iter().map(super::literal).collect();
+    Some(format!("[{}]", items?.join(",")))
 }
 
 fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
