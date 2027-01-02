@@ -30,17 +30,22 @@ fn value(plan: &Plan) -> Option<StrId> {
 }
 
 pub(crate) fn mentions_accent(text: &str) -> bool {
-    text.contains("AccentColor")
+    text.contains("AccentColor") || text == contract_lower::dataset::BAR_ACTION_KEY
 }
 
-/// Whether an `accent-color` colours text and fills too: the design has an accent, or the app sets
-/// one and reads the role or has a switch, whose track is a fill. Other apps pay no bytes for the
-/// variables.
+fn local(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.kind == BindingKind::Style && b.id == StyleId::AccentColor as u16)
+}
+
+/// Publish the accent variables for a design accent, or when a role, a preferred alert button or the
+/// track of a switch reads a local `accent-color`.
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    let sets = |b: BindingsRow| b.kind == BindingKind::Style && b.id == StyleId::AccentColor as u16;
     value(plan).is_some()
-        || plan.bindings.iter().any(sets)
+        || local(plan)
             && (plan.strings.iter().any(mentions_accent)
+                || crate::press_keys::ALERT_DEFAULT.emitted(plan)
                 || (0..plan.nodes.len()).any(|site| props::switches(plan, site)))
 }
 
@@ -48,7 +53,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 /// A link keeps the page's accent where an `accent-color` replaces it for the controls.
 pub(crate) fn sheet(plan: &Plan, census: &Census) -> Result<Accent, String> {
     let Some(accent) = value(plan) else {
-        if !enabled(plan) {
+        if !local(plan) || !plan.strings.iter().any(mentions_accent) {
             return Ok(Accent::default());
         }
         let root = match &census.fragment {
