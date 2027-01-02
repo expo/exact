@@ -52,7 +52,7 @@ export class KeptAdapter {
     };
     this.left = ({key, newValue}) => { if (newValue && key?.startsWith(this.name + ':') && this.keeper?.ready) this.keeper.take(); };
     this.unload = event => {
-      // A closing tab can end its scripts before `pagehide` has run. If localStorage refuses, the browser asks the person.
+      // A closing tab can end its scripts before `pagehide` has run. If localStorage refuses, the page requests the browser's confirmation.
       for (const k of this.keepers) if (!k.leave()) event.preventDefault();
     };
     this.events = [
