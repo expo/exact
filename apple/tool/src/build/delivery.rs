@@ -966,6 +966,10 @@ fn archive_variant(
         (account.is_some_and(|a| a.native_measure), "-native-measure"),
         (account.is_some_and(|a| a.uniform), "-uniform"),
         (account.is_some_and(|a| a.app_code), "-app-code"),
+        (
+            account.is_some_and(|a| a.origin.account_direct),
+            "-app-direct",
+        ),
         (http, "-app-http"),
     ])
     .collect();
@@ -1110,6 +1114,7 @@ fn archive_variant(
             (account.native_measure, "exact_native_measure"),
             (account.uniform, origin_product::TEXT),
             (account.app_code, "exact_app_library"),
+            (app.account_direct, "exact_app_direct"),
             (http, "exact_app_http"),
         ]));
         if account.app_code {

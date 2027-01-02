@@ -139,7 +139,10 @@ pub fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             "exact_app_http",
         ),
         (
-            plan.app_direct && plan.app_code && plan.ibex_carrier,
+            plan.app_direct
+                && plan.app_code
+                && (plan.ibex_carrier
+                    || plan.piece == "account-origin" && !plan.data_actor.is_empty()),
             "exact_app_direct",
         ),
         (

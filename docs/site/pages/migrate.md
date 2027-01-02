@@ -277,7 +277,7 @@ impl Rooms {
 
 Use `EveryStream<T>` if the reader needs every update in order. The [Mac collection example](../../@main/host/macos/tests/app_code_combine.rs) pairs this Rust source with an ordered counter in `app.swift`.
 
-In an iOS or Mac account app, export compiled sources and call them from Contract instead of importing `exact:app` or `exact:table` in `app.ts`. On macOS, the check and build refuse either import. On iOS, `exact check ios` accepts them, but calls through `app.ts` fail in the built app.
+In an iOS or Mac account app, [call compiled functions from `app.ts`](rust.md#call-rust-from-typescript) with `exact:app` and build tables with `exact:table`. On macOS, declare `dataActor` in `app.json`. Each window starts a fresh actor when the login changes.
 
 The same library can also answer a request once. For example, to request a caption only while the draft has text, export a compiled `caption` function that returns a string and bind it in the room view.
 

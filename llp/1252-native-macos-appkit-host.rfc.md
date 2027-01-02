@@ -2617,10 +2617,11 @@ Retire its requests and subscriptions on navigation reset or window close.
 Check the issuing epoch before delivering a reply. The app manages its
 own credentials with `exact:secrets` and sends requests with `exact:http`.
 
-In an account window the account
-door owns the actor. It dispatches compiled sources separately and
-does not install their libraries in the actor. Refuse direct imports
-from `exact:app` and `exact:table` there before linking.
+On macOS and iOS the account door gives each window a worker for the
+current login. Bind `exact:app` and `exact:table` to the compiled exports
+and table schemas when the worker starts. Compiled sources still run on
+the library thread. A login change retires every worker and the door
+refuses its outstanding replies before they can write to the collection.
 
 A local collection sends compiled calls to its window's worker once
 the initial read finishes. The first sample can then write a row.

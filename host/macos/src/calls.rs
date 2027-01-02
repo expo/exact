@@ -308,8 +308,6 @@ pub(crate) fn compile_mapped(
     let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
     if matches!(session, Session::Account) && !actor.is_empty() {
         exact_apple_tool::build::admit_account_actor(&bytes)?;
-        reject_if!(uses_direct =>
-            "A macOS account dataActor cannot use `exact:app` or `exact:table`. Export a compiled source and call it from Contract.");
     }
     Ok(Provider {
         ibc: (!sources.is_empty()).then_some(bytes),

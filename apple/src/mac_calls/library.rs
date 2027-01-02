@@ -147,7 +147,7 @@ impl Libraries {
         self.inner.is_empty()
     }
 
-    #[cfg(exact_app_direct)]
+    #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
     pub fn libraries(&self) -> Vec<exact_library_session::Library> {
         self.inner.libraries()
     }

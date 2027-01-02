@@ -1319,3 +1319,128 @@ fn check_idle_image_reports(app: &mut App, view: *mut c_void) {
     assert_eq!(app.engine(A).next_turn_index(), turn);
     assert_eq!(app.signal.count(), before);
 }
+
+#[cfg(all(exact_app_direct, exact_app_library, feature = "account-actor"))]
+#[test]
+fn direct_calls_follow_their_window_and_login() {
+    use crate::carrier::Completion;
+    use exact_app::{__private as sdk, abi};
+    use exact_js_api::direct::*;
+
+    fn score() -> DirectFunction {
+        DirectFunction {
+            name: "score".into(),
+            params: vec![],
+            ret: DirectReturn::Number,
+        }
+    }
+    unsafe extern "C" fn answer(_: *const abi::DirectArg, out: *mut c_void) -> i32 {
+        out.cast::<f64>().write(42.);
+        0
+    }
+    #[derive(Default)]
+    struct Scores;
+    impl sdk::App for Scores {
+        fn call(
+            self: std::rc::Rc<Self>,
+            _: &str,
+            _: Vec<sdk::Value>,
+            _: Vec<sdk::RawTable>,
+        ) -> sdk::Answering {
+            unreachable!()
+        }
+    }
+    extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
+        Box::leak(Box::new(sdk::library::<Scores>(
+            sdk::exports_with_functions(&[], &[("score", &score().digest())]),
+            &[sdk::Function(answer as *const c_void)],
+        )))
+    }
+    let world = World::local().with(true, &[
+        ("  action typeDraft", "  resource caption = label(draftText) when draftText != \"\" as shape string else empty()\n"),
+        ("        button \"Sign out\"", "        text caption\n"),
+    ]);
+    let source = r#"import {score} from "exact:app";
+import {table} from "exact:table";
+let count = 0;
+function label(text) {
+  const rows = table.Score([{points: score()}]);
+  return text + "/" + rows.get(0).points + "/" + (++count);
+}
+export { label };"#;
+    let range = source.find("export {").unwrap()..source.len();
+    let names = [("label".into(), "label".into())];
+    let input = exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &names)
+        .unwrap()
+        .with_direct_app()
+        .with_tables();
+    let bytes = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_direct_trailer(&DirectTrailer {
+            functions: vec![score()],
+            tables: vec![TableSchema {
+                name: "Score".into(),
+                columns: vec![TableColumn {
+                    name: "points".into(),
+                    kind: TableScalar::F64,
+                    nullable: false,
+                    variants: vec![],
+                }],
+            }],
+        })
+        .bytes;
+    let mut app = App::launch(&world);
+    app.origin.app =
+        Some(crate::app::App::new(&world.app.envelope, bytes, vec!["label".into()]).unwrap());
+    let libraries = crate::app_code::AppLibraries::linked(&[entry], "");
+    unsafe { app.origin.libraries.install(&libraries).unwrap() };
+    let mut late = Vec::new();
+    for account in support::ACCOUNTS {
+        app.carrier.pick(account);
+        app.press(A, "sign-in");
+        for id in [A, B] {
+            post(app.engine(id), "draft", Some(&format!("{account}-{id}")));
+        }
+        app.settle();
+        for id in [A, B] {
+            assert_eq!(
+                app.engine(id).resource("caption"),
+                Some(&exact_plan::Value::str(&format!("{account}-{id}/42/1")))
+            );
+        }
+        post(app.engine(A), "draft", Some("again"));
+        app.settle();
+        assert_eq!(
+            app.engine(A).resource("caption"),
+            Some(&exact_plan::Value::str("again/42/2"))
+        );
+        if account == support::ACCOUNTS[0] {
+            for id in [A, B] {
+                post(app.engine(id), "draft", Some("late"));
+            }
+            app.turn();
+            let deadline = Instant::now() + BOUND;
+            while late.len() < 2 {
+                let seen = app.signal.count();
+                for inbox in app.origin.app.as_ref().unwrap().inboxes() {
+                    late.extend(inbox.take());
+                }
+                if late.len() < 2 {
+                    assert!(Instant::now() < deadline);
+                    app.signal.after(seen, deadline);
+                }
+            }
+            app.press(B, "sign-out");
+        } else {
+            for reply in late.drain(..) {
+                let Completion::Called(cap, reply) = reply else {
+                    panic!()
+                };
+                assert_eq!(
+                    app.origin.door.as_mut().unwrap().deliver(&cap, reply),
+                    Verdict::StaleGeneration
+                );
+            }
+        }
+    }
+}
