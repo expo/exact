@@ -84,6 +84,17 @@ impl Quad {
             [self.colour, mask.to_le_bytes(), self.group.to_le_bytes()];
         out
     }
+    /// The same of a box that is not rounded and has no hole.
+    #[inline(always)]
+    fn square(edges: [f32; 4], colour: [u8; 4], mask: u32, group: u32) -> [u8; STRIDE as usize] {
+        let mut out = [0; STRIDE as usize];
+        let words = out.as_chunks_mut::<4>().0;
+        for (word, value) in words.iter_mut().zip(edges) {
+            *word = value.to_le_bytes();
+        }
+        [words[24], words[25], words[26]] = [colour, mask.to_le_bytes(), group.to_le_bytes()];
+        out
+    }
 }
 
 impl Image {

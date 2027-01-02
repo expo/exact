@@ -232,7 +232,7 @@ pub use sites::{
     hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes,
     markdown_field, mount_parents, names_shortcut, needs_checkbox, needs_clips, needs_date_picker,
     needs_popup, needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
-    outside_drop_filter, own_spinbutton, permanent_title, pinches, plain_line,
+    outside_drop_filter, own_spinbutton, pan_updates, permanent_title, pinches, plain_line,
     plan_reads_orientation, pointer_events, popup_button, pressed_look, pressed_row, pressed_rows,
     range_input, range_inputs, reads_orientation, reads_pointers, relative_paths, requests_leading,
     scales_font, scroll_drags, selection_events, shrinking_titles, shrinks_one_line, sizing_titles,
@@ -367,6 +367,7 @@ pub use exact_core_data::host_facts;
 pub use exact_core_data::kept;
 pub use exact_core_data::terminal_surface;
 pub use exact_core_data::viewport as viewport_data;
+pub use exact_core_data::RequestDeadline;
 pub use links::{
     bound_clips, keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan,
     KeptLinks, LaunchRoute, PlanInput, PlanRef, Product, RegionOccurrence, RegionOccurrences,
@@ -1152,6 +1153,7 @@ impl Links {
                 .or_else(|| metadata((uikit || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && key == "handlers.event.selectionchange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::Gtk) && key == "command.removeAllRanges"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
+                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.panupdate"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(apple && key == support::TAB_PRESENTATION))

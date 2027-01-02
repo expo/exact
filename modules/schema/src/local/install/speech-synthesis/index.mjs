@@ -3,6 +3,9 @@ export function implementation(context, host = globalThis) {
   const unavailable = "Speech requires a voice, text and language";
   const readers = new Set();
   const listeners = new Set();
+  const monitors = new Set();
+  // A page can read neither the output volume nor the sound of other apps.
+  const audio = {outputVolumeZero: false, secondaryAudioShouldBeSilencedHint: false};
   let voices;
   function refresh() {
     voices = voice.getVoices().map(v => ({
@@ -62,8 +65,9 @@ export function implementation(context, host = globalThis) {
   }
 
   function speak({text, lang, rate, queue, voice: uri, audioSession}) {
-    if (audioSession != null) {
-      throw Object.assign(Error("Omit audioSession outside iOS."), {code: "invalidArgument"});
+    // Only iOS applies it.
+    if (audioSession != null && !["ambient", "voicePrompt"].includes(audioSession)) {
+      throw Object.assign(Error("Choose ambient or voicePrompt for audioSession"), {code: "invalidArgument"});
     }
     if (!voice || !text || !lang) throw Error(unavailable);
     if (rate != null && !(rate >= 0.1 && rate <= 10)) throw Error("Choose a rate from 0.1 to 10");
@@ -146,6 +150,9 @@ export function implementation(context, host = globalThis) {
     speechSynthesisState() {
       return subscribe(readers, () => state);
     },
+    speechSynthesisAudioStatus() {
+      return subscribe(monitors, () => audio);
+    },
     speechSynthesisVoices() {
       if (!voice) throw Error(unavailable);
       if (!listeners.size) {
@@ -158,6 +165,7 @@ export function implementation(context, host = globalThis) {
       });
     },
     destroy() {
+      for (const monitor of monitors) monitor.return();
       for (const reader of readers) reader.return();
       for (const listener of listeners) listener.return();
       cancelSpeech();

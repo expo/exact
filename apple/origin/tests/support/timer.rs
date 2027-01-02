@@ -1254,3 +1254,196 @@ component Home:
     assert!(intent.is_none(), "{intent:?}");
     unsafe { exact_origin_view_free(raw) };
 }
+
+#[cfg(all(feature = "requests", not(feature = "windows")))]
+#[test]
+fn served_rows_survive_restart_refusal_and_timeout() {
+    use super::requests::{exact_carrier_deliver, exact_carrier_poll};
+    use exact_apple_session::CarrierRequest;
+    use exact_engine_api::{Reply, Work};
+    use exact_loader::Exchange;
+    type Request = CarrierRequest<Work<Exchange>>;
+    #[derive(Default)]
+    struct Carrier {
+        sent: Vec<Box<Request>>,
+        limits: Vec<u32>,
+        aborted: Vec<u64>,
+    }
+    extern "C" fn start(context: *mut c_void, request: *mut c_void, limit: u32) {
+        let carrier = unsafe { &mut *context.cast::<Carrier>() };
+        carrier.sent.push(unsafe { Box::from_raw(request.cast()) });
+        carrier.limits.push(limit);
+    }
+    extern "C" fn abort(context: *mut c_void, ticket: u64) {
+        unsafe { (*context.cast::<Carrier>()).aborted.push(ticket) }
+    }
+    let source = r#"type Product = { id: number, title: string }
+source products() -> Product[]:
+  url "https://products.example/items"
+  timeout 60000
+collection items: Product key id from products():
+  order (id)
+component App:
+  view:
+    column:
+      if failed(items):
+        text "Refresh failed"
+      list virtualized=true height=384 estimated-item-height=48:
+        for item in items:
+          row height=48:
+            text item.title
+"#;
+    let default = clock_fixture(&source.replace("  timeout 60000\n", ""));
+    let long = clock_fixture(source);
+    let short_source = source.replace("60000", "1500");
+    let short = clock_fixture(&short_source);
+    let with_timer = clock_fixture(&short_source.replace(
+        "  view:",
+        r#"  state fired = false
+  state early = false
+  action tick
+    fired = true
+    early = failed(items)
+  task wait when !fired key=fired
+    after(1490, tick)
+  view:"#,
+    ));
+    let directory = tempfile::tempdir().unwrap();
+    let tea = r#"[{"id":1,"title":"Tea"}]"#;
+    let coffee = r#"[{"id":2,"title":"Coffee"}]"#;
+    let moved = Some(54_000.);
+    type Wakes<'a> = &'a [(f64, Option<f64>)];
+    // Each wake names the deadline it leaves. A reply after the limit has no status.
+    let cases: [(_, u32, Wakes, f64, Option<u16>, &str); 11] = [
+        (&default, 0, &[], 50_000., Some(200), tea),
+        (&long, 60000, &[], 50_000., Some(200), "{}"),
+        // The limit, met a little late, and after an earlier timer of the same wake.
+        (
+            &with_timer,
+            1500,
+            &[(51_490., Some(51_500.)), (51_500., None)],
+            53_000.,
+            None,
+            coffee,
+        ),
+        (&with_timer, 1500, &[(51_510., None)], 51_520., None, coffee),
+        (&with_timer, 1500, &[], 51_510., None, coffee),
+        (
+            &short,
+            1500,
+            &[(51_499., Some(51_500.))],
+            51_550.,
+            None,
+            coffee,
+        ),
+        // A stopped app gets one more second, once.
+        (
+            &short,
+            1500,
+            &[(53_000., moved), (55_500., None)],
+            55_600.,
+            None,
+            coffee,
+        ),
+        (&short, 1500, &[(53_000., moved)], 53_900., Some(200), tea),
+        (&short, 1500, &[], 53_000., Some(200), tea),
+        (&short, 1500, &[], 50_000., Some(206), "[]"),
+        (&short, 1500, &[], 50_000., Some(200), "[]"),
+    ];
+    for (id, (app, limit, turns, arrives, status, body)) in cases.into_iter().enumerate() {
+        let mut carrier = Carrier::default();
+        let (raw, wakes) = mount_in(app, directory.path(), id as u64 + 1);
+        host_clock!(now, 50_000., 50_000.);
+        unsafe {
+            assert!(exact_origin_view_live_clock(raw, now));
+            open(raw, false);
+            let wait = || {
+                wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+                (*raw.cast::<Presentation>()).pump();
+            };
+            while (*raw.cast::<Presentation>())
+                .started
+                .engine
+                .0
+                .collection_opening()
+            {
+                wait();
+            }
+            let tea_saved = || {
+                matches!(slot(raw, "items"), Some(Value::List(rows))
+                if matches!(&rows[..], [Value::Record(fields)] if fields[1].as_str() == Some("Tea")))
+            };
+            if id != 0 {
+                assert!(tea_saved());
+            }
+            let context = ptr::from_mut(&mut carrier).cast();
+            for _ in 0..2 {
+                exact_carrier_poll(raw, context, start, abort);
+            }
+            assert_eq!(carrier.sent.len(), 1);
+            let request = carrier.sent.pop().unwrap();
+            assert_eq!(request.1.url, "https://products.example/items");
+            assert_eq!(carrier.limits, [limit]);
+            if ptr::eq(app, &with_timer) {
+                // Coalescing the earlier timer must not defer cancellation.
+                let (at, leeway) = deadline(raw, now()).unwrap();
+                assert_eq!(at, 51_490.);
+                assert!(at + leeway <= 51_500., "{at} + {leeway}");
+            } else {
+                let due = (limit != 0).then_some(50_000. + f64::from(limit));
+                assert_eq!(deadline(raw, now()).map(|d| d.0), due);
+            }
+            for &(at, next) in turns {
+                set_host!(at);
+                assert!(exact_origin_view_wake(raw, at));
+                assert_eq!(deadline(raw, at).map(|d| d.0), next, "case {id} at {at}");
+            }
+            set_host!(arrives);
+            let reply = Reply::Response {
+                status: status.unwrap_or(200),
+                headers: vec![],
+                body: body.as_bytes().to_vec(),
+            };
+            let mut len = 0;
+            let verdict = exact_carrier_deliver(
+                raw,
+                ptr::from_ref(&*request).cast(),
+                Box::into_raw(Box::new(reply)).cast(),
+                &mut len,
+            );
+            let cancelled = slice::from_raw_parts(verdict, len) == b"Cancelled";
+            assert_eq!(cancelled, status.is_none(), "case {id}");
+            assert_eq!(deadline(raw, now()), None);
+            exact_carrier_poll(raw, context, start, abort);
+            let ticket = request.1.capability.info().ticket;
+            assert_eq!(carrier.aborted, Vec::from_iter(cancelled.then_some(ticket)));
+            let failure = || slot(raw, "#collection:failure:items");
+            if cancelled || status == Some(206) || body == "{}" {
+                while !matches!(failure(), Some(Value::Option(Some(_)))) {
+                    wait();
+                }
+                let timed = matches!(failure(), Some(Value::Option(Some(record)))
+                    if matches!(&*record, Value::Record(fields) if fields[0].as_str() == Some("timeout")));
+                assert_eq!(timed, cancelled, "case {id}");
+                assert!(tea_saved());
+                assert!(
+                    !matches!(slot(raw, "early"), Some(Value::Bool(true))),
+                    "case {id}"
+                );
+            } else if body == tea {
+                while !tea_saved() {
+                    wait();
+                }
+                assert!(
+                    !matches!(failure(), Some(Value::Option(Some(_)))),
+                    "case {id}"
+                );
+            } else {
+                while !matches!(slot(raw,"items"), Some(Value::List(rows)) if rows.is_empty()) {
+                    wait();
+                }
+            }
+            exact_origin_view_free(raw);
+        }
+    }
+}

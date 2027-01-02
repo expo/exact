@@ -433,6 +433,7 @@ pub(crate) fn prepare_with_direct(
             &linked,
             maps.as_mut(),
             direct_surface.filter(|_| has_direct_imports),
+            cache,
         )?;
         modules.truncate(1);
         modules[0].0 = bundle;
@@ -450,7 +451,7 @@ pub(crate) fn prepare_with_direct(
             None => Factory::Login,
         };
         let bundle =
-            exact_js_ts_build::factory_esm(&tools, factory, "m0.mjs", graph, maps.as_mut())?;
+            exact_js_ts_build::factory_esm(&tools, factory, "m0.mjs", graph, maps.as_mut(), cache)?;
         modules.truncate(1);
         modules[0].0 = String::from_utf8(bundle).map_err(|e| e.to_string())?;
     }

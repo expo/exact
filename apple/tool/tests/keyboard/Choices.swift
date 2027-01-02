@@ -221,6 +221,7 @@ struct Check {
 }
 
 @MainActor func beginHatchDispose(_ host: SessionView) -> Bool { true }
+func disposeNativeDestination(_: SessionView) {}
 @MainActor func selectionObserver(_ field: UITextField) -> SessionView? {
   field.superview?.subviews.compactMap { $0 as? SessionView }.first
 }

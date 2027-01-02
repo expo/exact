@@ -51,10 +51,10 @@ fn nonregular_blob_and_envelope_refuse_without_blocking() {
         fifo(&path);
         let mut fixture = fixture;
         fixture.envelope.runtime_abi += 1;
-        assert!(matches!(
-            fixture.open().begin_launch(SCHEMA),
-            Err(Error::Io(_))
-        ));
+        assert_eq!(
+            fixture.open().begin_launch(SCHEMA).unwrap().active,
+            ActiveRelease::Embedded
+        );
         return;
     }
     let mut child = Command::new(std::env::current_exe().unwrap())

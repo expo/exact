@@ -580,3 +580,67 @@ fn a_collection_beside_a_use_line_keeps_its_port_refusal() {
         "{told}"
     );
 }
+
+#[test]
+fn fmt_stdin_uses_the_named_files_scope_without_writing() {
+    use super::unsaved::run;
+    let dir = store_app();
+    let unfinished = "component Reader:\n  view:\n";
+    let reader = dir.write("reader.contract", unfinished);
+    let fmt = |flags: &[&str], src| {
+        let args = [&["fmt", "--stdin", "reader.contract"][..], flags].concat();
+        run(&dir, &args, Some(src))
+    };
+    let formatted = spaced_once(READER);
+    for flags in [&[][..], &["--stdout", "--canonical"]] {
+        let out = fmt(flags, READER);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, formatted.as_bytes());
+        assert!(out.stderr.is_empty());
+    }
+    let diff = fmt(&["--check"], READER);
+    assert_eq!(diff.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&diff.stdout).contains("+    button \"Add\""));
+    let clean = fmt(&["--check"], &formatted);
+    assert!(
+        clean.status.success() && clean.stdout.is_empty(),
+        "{clean:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&reader).unwrap(), unfinished);
+
+    dir.write("reader.contract", READER);
+    let bad = READER.replace("counter.add()", "counter.nope()");
+    let refused = fmt(&[], &bad);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty());
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        error.contains("reader.contract") && error.contains("syntax-store-access"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(reader).unwrap(), READER);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("counter.contract")).unwrap(),
+        COUNTER
+    );
+
+    dir.write("more.contract", "members App:\n");
+    let part = run(&dir, &["fmt", "--stdin", "more.contract"], Some(MORE));
+    assert_eq!(part.stdout, spaced_once(MORE).as_bytes(), "{part:?}");
+}
+
+#[test]
+fn fmt_stdin_requires_one_file_path() {
+    for paths in [&[][..], &["."], &["one.contract", "two.contract"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(["fmt", "--stdin"])
+            .args(paths)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(
+            out.stderr,
+            b"contract fmt --stdin requires exactly one file path.\n"
+        );
+    }
+}

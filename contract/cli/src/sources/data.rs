@@ -952,7 +952,7 @@ fn imported(
         }
         if let Some(host) = target {
             let mut options = (script.options.iter()).filter_map(|(rule, present, at)| {
-                Some((rule, (rule.refusal)(host, *present)?, *at))
+                Some((rule, (rule.refusal)(app, host, *present)?, *at))
             });
             if selects_scripts(target) {
                 refused.extend(options.map(|(rule, message, at)| Refused {

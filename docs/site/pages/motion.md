@@ -1230,7 +1230,7 @@ component Welcome:
 
 Inside a `style` block, put the overrides under `when env.reducedMotion:` to read the same preference without declaring a resource.
 
-- **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource or the style rule.
+- **Web** reports the preference. An element's `transition` and `animation` keep their timing, so switch them with the resource or the style rule. Layout, exit and [page animations](#choose-how-a-screen-opens-and-closes) are skipped, and [smooth scrolling](interactions.md#scrolling) moves at once.
 - **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant.
 - **macOS** reports Reduce motion, before the first frame and after each change. With it on, transitions jump to their end, the host skips keyframe and exit playback, and press feedback is instant. A finite animation with `forwards` or `both` fill keeps its final value.
 - **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end, a finite animation goes straight to its end, an endless one waits until the setting is off again, an exit animation is skipped, and press feedback is instant. Before Android 13 it then starts when the app shows again or its scene changes.
@@ -1461,6 +1461,18 @@ simultaneous(0, 2); simultaneous(1, 2); simultaneous(2, 3); exclusive(3, 0); exc
 A one-finger drag then runs `panrelease` before `transformrelease`. A pinch runs only `transformrelease`, even if it ends at the original scale.
 
 A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linux accepts it with `long-press(...); pan; sequence(0, 1)` and with a `pan(x)` beside a `pan(y)`, as in both examples. On macOS a mouse drag reports the winning pan and its travel. Windows refuses the record.
+
+On iOS and Android, add `panupdate=track` beside `panrelease` to follow the winning pan while the finger is down. Use the same literal `gesture` and leave off `pan`. The first sample has zero travel. Each later sample measures from that same point. For a sheet that starts closed below a photo, bind its height to `panel` and let the photo fill the space above it.
+
+```text
+action track(dx: number, dy: number, clause: number, cancelled: bool):
+  if clause == 1:
+    panel = cancelled ? 0 : min(240, max(0, -dy))
+```
+
+If the system interrupts the drag or a pinch takes over, the action runs once with `cancelled` true and the pan gets no release. On an ordinary lift, choose the final height in `panrelease`.
+
+Only a mounted element can hear cancellation. If an action removes the photo, clear the preview in that action too. When the photo also handles `pinch` or `pinchrelease`, those actions still receive the midpoint in viewport coordinates.
 
 ### Pinch a grid or a map
 

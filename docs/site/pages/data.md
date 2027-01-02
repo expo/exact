@@ -334,7 +334,7 @@ On iOS (except with an account collection) and Android, the stack of screens ret
 
 ## Keep records in a collection
 
-A collection holds records of one type, each with a unique string key. Actions add, change and remove records with `write`, and the host keeps them in a store on the device. A collection stays on the device: Exact does not sync it with a server.
+An `origin` collection holds records of one type, each with a unique string key. Actions add, change and remove records with `write`, and the host keeps them in a store on the device. These writes stay on the device.
 
 In this reading list, type a title and select **Add book**. To rename a book, type its new title in the same field and select **Rename** on its row.
 
@@ -406,6 +406,27 @@ component Books:
 - The key field is a `string`. The other fields each hold a `string`, a `number`, a `bool` or a string enum such as `enum<"low", "high">`. A named enum with cases, an option, a list or a record field gets `type-collection-field`.
 - `order (addedAt desc)` sorts the records by one `string` or `number` field, `asc` or `desc`. Without `order`, the records are sorted by key.
 - An app declares at most one collection. A second one is refused with `type-collection-count`.
+
+In a standalone iOS or macOS app with one window, use `from` for a read-only copy of a public list. Give the app an `app.id` in `app.json`. This example expects a JSON array such as `[{"id":1,"title":"Tea"}]`. Replace the URL with your endpoint.
+
+```contract
+type Product = { id: number, title: string }
+source products() -> Product[]:
+  url "https://products.example/items"
+  timeout 1500
+collection items: Product key id from products():
+  order (id)
+component App:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for item in items:
+        row height=48:
+          text item.title
+```
+
+The app reads saved rows and asks for a fresh list each time it opens. A valid reply replaces the whole list, including when the array is empty. Here `timeout 1500` cancels the request after 1.5 seconds and the app ignores a late reply. Omit that line to use the host’s default. The saved rows stay in place if the request times out, the device is offline, the server returns HTTP 204, 205 or 206, or the reply fails validation. Use `failed(items)` to show that the refresh failed.
+
+Use one key, order by that key and return all rows in one reply with fields named as declared. Leave out sign-in, kept mutations and field mappings. On iOS and macOS, use a device-local `origin` collection if your app needs signed updates through `delivery.json`.
 
 ### Change records
 
@@ -526,7 +547,7 @@ On hosts that show the app sooner, `pending(books)` is true while the store open
   - A button can open or close a `dialog` with `commandfor` and `command`. The `dialog` accepts `cancel` and `close`.
   - The app accepts `press`, `input`, `change`, `scroll`, `hover` and `contextmenu`, plus `focusin` and `focusout` on containers. Text fields accept `focus` and `blur`, and single-line fields accept `submit`. Elements accept [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](interactions.md#track-one-hold), and a file input accepts `cancel` and `error`.
   - An app that uses `@exact/notifications`, for reminders or a badge, has the [limits of Linux reminders](../../@main/modules/PACKAGES.md#exactnotifications) too.
-- **iOS** keeps an `origin` collection on the device without sign-in. Leave out `partition` and build a standalone app with `exact build ios --sdk simulator`. For an app that signs in, add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
+- **iOS** requires an `app.id` in `app.json` and keeps an `origin` collection on the device without sign-in. Leave out `partition` and build a standalone app with `exact build ios --sdk simulator`. For an app that signs in, add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
   - To open the reading list twice on iPad, declare `routes nav:` with an indented `library "/"` before `component Books:`. Put `link "New" href="/" target="_blank"` in the column. Both windows see each saved book. Keep the selected key in `state selection = "" restore` on `Books` so it returns with its window.
   - A local collection can use HTTP sources declared in Contract, [pictures from a source](contract.md#show-a-picture-that-needs-a-header) and [kept mutations](orders.md). Saving those pictures between launches with `host.ios.pictureCache` requires an account partition.
   - A local collection can use [module streams in `app.ts`](typescript.md#wait-for-a-promise) or [compiled streams](migrate.md#move-app-logic-and-data). Leave out `dataActor`. The app cannot use SVG, dialogs, alerts or `exactPage()`.

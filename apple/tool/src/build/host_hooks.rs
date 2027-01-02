@@ -693,9 +693,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("extension SearchEvents { @inline(__always) func syncSearchScopes(_: SessionView, _: UISearchBar, _: Snapshot, _: ExactSceneChromeItem?) {} }\n");
         }
         window_hooks::emit_owner_hooks(out, self);
-        if self.local_collection && self.app_modules {
+        if collection && self.app_modules {
             crate::build::native_views::calls::collection_aliases(out);
             out.push_str("let exact_app_modules_retire = exact_origin_modules_retire\n");
+            out.when(self.account_view, "@MainActor func pumpAccountModules(_ view: SessionView?) { view?.pumpAppModules() }\n");
         }
         let (worker, queries) = self.worker_links();
         let ibex_http = self.ibex_http();
@@ -1166,4 +1167,132 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         resident: true,
         ..view()
     }));
+}
+
+#[test]
+fn account_streams_bind_the_collection_provider_without_incoming_calls() {
+    for app_modules in [false, true] {
+        let mut links = String::new();
+        SwiftHooks {
+            account_view: true,
+            app_modules,
+            ..Default::default()
+        }
+        .emit_host_hooks(&mut links);
+        for op in ["take", "live", "issuer", "publish", "reply", "retire"] {
+            let alias = format!("let exact_app_modules_{op} = exact_origin_modules_{op}");
+            assert_eq!(
+                links.matches(&alias).count(),
+                usize::from(app_modules),
+                "{op}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn account_pulls_resume_while_the_view_defers_its_revision() {
+    let mut links = String::new();
+    SwiftHooks {
+        account_view: true,
+        app_modules: true,
+        ..Default::default()
+    }
+    .emit_host_hooks(&mut links);
+    let pump = links
+        .lines()
+        .find(|line| line.contains("func pumpAccountModules("))
+        .unwrap_or("");
+    let single = include_str!("../../../account-origin/swift/AccountOriginStartup.swift");
+    let windows = include_str!("../../../account-origin/swift/AccountWindows.swift");
+    let update = single
+        .split_once("self.host?.onUpdate = { [weak self] in")
+        .unwrap()
+        .1
+        .split_once("scheduleAccountStreamFrame")
+        .unwrap()
+        .0;
+    let show = windows
+        .split_once("} else if mount != 0 {")
+        .unwrap()
+        .1
+        .split_once('}')
+        .unwrap()
+        .0;
+    let source = format!(
+        r#"
+@MainActor final class SessionView {{
+  var deferForSheetLayout = false
+  var acknowledgement = false
+  var leaseHeld = true
+  var pending = 1
+  var received = 0
+  func take() {{
+    if deferForSheetLayout || acknowledgement {{ return }}
+    pumpAppModules()
+  }}
+  func pumpAppModules() {{
+    if !leaseHeld && pending == 1 {{
+      pending = 0
+      received += 1
+    }}
+  }}
+}}
+@MainActor private func pumpAccountModules<T>(_: T?) {{}}
+{pump}
+@MainActor final class Window {{
+  var page: SessionView?
+  var mounted: SessionView? {{ page }}
+  func update(_ multiple: Bool) {{
+    if multiple {{
+      let window = self
+      {show}
+    }} else {{
+      let update = {{ [weak self] in
+        {update}
+      }}
+      update()
+    }}
+  }}
+}}
+@main struct Test {{
+  @MainActor static func main() {{
+    for multiple in [false, true] {{
+      for sheet in [false, true] {{
+        let window = Window()
+        let view = SessionView()
+        window.page = view
+        window.update(multiple)
+        precondition(view.received == 0)
+        view.deferForSheetLayout = sheet
+        view.acknowledgement = !sheet
+        view.leaseHeld = false
+        window.update(multiple)
+        print(multiple, sheet, view.received)
+      }}
+    }}
+  }}
+}}
+"#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Update.swift");
+    let bin = dir.path().join("update");
+    std::fs::write(&file, source).unwrap();
+    crate::run(
+        "xcrun",
+        &crate::strings(&[
+            "swiftc",
+            "-parse-as-library",
+            file.to_str().unwrap(),
+            "-o",
+            bin.to_str().unwrap(),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::run(bin.to_str().unwrap(), &[]).unwrap(),
+        "false false 1\nfalse true 1\ntrue false 1\ntrue true 1"
+    );
 }

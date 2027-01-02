@@ -1032,8 +1032,13 @@ fn a_desktop_refuses_a_typescript_call_only_where_its_contract_reaches_it() {
 #[test]
 fn a_desktop_refuses_an_option_only_in_a_call_that_its_contract_reaches() {
     let app = scripted("ios", json!(["local/speech-synthesis"]), json!([]));
-    // The app's own library speaks on both desktops.
-    std::fs::create_dir_all(app.0.join("modules/speech-synthesis")).unwrap();
+    // An earlier copy, which takes the option only on iOS. The app's own library speaks on both
+    // desktops.
+    std::fs::create_dir_all(app.0.join("modules/speech-synthesis/web")).unwrap();
+    app.write(
+        "modules/speech-synthesis/web/index.mjs",
+        "throw Error('Omit audioSession outside iOS.');\n",
+    );
     app.write("modules/speech-synthesis/app.rs", "");
     app.write(
         "modules/speech-synthesis/module.contract",

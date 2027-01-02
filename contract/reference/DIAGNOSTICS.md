@@ -5646,6 +5646,7 @@ component A:
 ### `analyze-handler-type`
 
 ```text
+`panupdate` supplies dx, dy and clause as numbers, then cancelled as a bool
 `reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` supplies only numeric payload parameters
 ```
@@ -8151,6 +8152,7 @@ A list press with a `ListActionEvent` needs `bind` and string row keys. Bind a v
 Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
 Two lists name this menu in `contextPopover`. Give each list with `bind` its own menu for a `ListActionEvent`.
 Use a `ListActionEvent` on a button in a keyed list row, or in the `role="menu"` that a `list` with `bind` names in `contextPopover`. Elsewhere, pass the key explicitly to an action taking a string.
+`panupdate` supplies dx, dy and clause as numbers, then cancelled as a bool
 `reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`.
 `…` moves one row at a time, so `reorderdrop=…` cannot take `string[]`. Take the key of the row, `action …(key: string, before: string?)`, or target iOS or macOS.
@@ -12126,8 +12128,8 @@ Read the full message for this ID in the compiler output for your program.
 ### `forma-contrast`
 
 ```text
-`AccentColor` is …:1 as a link's text on the page in …: below …:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so … its … side or give the link a `color` (the first at line …)
-`AccentColor` is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
+`AccentColor`… is …:1 as a link's text on the page in …: below …:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so … its … side or give the link a `color` (the first at line …)
+`AccentColor`… is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; …leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
 `…` on `…` is …:1 in… ……: below …:1, WCAG's ratio for text……
 ```
 
@@ -12620,6 +12622,7 @@ forma-resolve-batch: one resolve names at most … tokens, not …
 ### `forma-scheme-fixed`
 
 ```text
+Use `scheme=fixed` once. It requires at least one custom accent and every custom colour must stay the same in light and dark. Otherwise remove the mark.
 `scheme=…`: the one mark is `scheme=fixed`, a token one colour in every scheme
 `…` is a …: `scheme=fixed` marks a colour
 `…` is marked `scheme=fixed` but its value differs between light and dark: drop the mark, or give it one colour
@@ -12645,6 +12648,7 @@ forma-resolve-batch: one resolve names at most … tokens, not …
 `…`: a relative colour has no commas
 `…`: an export is a token's name
 `…`: an operand is missing
+`…`: give AccentColor one fixed colour, light-dark() pair or AccentColor per platform (ios, macos, web), then a fallback, without when lines
 `…`: percentages are 0–100%
 `…`: two operands need an operator between them
 `…`: … takes at least one colour
