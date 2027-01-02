@@ -16,8 +16,9 @@ const PAN: &str = r#"component App:
       text rest testId="rest"
       box width=40 height=40 pan=move panrelease=lift testId="corner"
       scroll height=100 width=100:
-        box width=40 height=400 pan=move testId="in-scroll"
+        box width=40 height=40 pan=move testId="in-scroll"
         box width=40 height=40 pan=move touch-action="none" testId="held"
+        box width=40 height=400 flex-shrink=0
 "#;
 
 #[test]
@@ -35,22 +36,87 @@ fn a_drag_pans_an_element_and_lifts_at_rest() {
     assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
 }
 
+fn needs_host(source: &str, step: &str) {
+    let outcome = run_fixture(source, &format!("test \"host\":\n  {step}\n"));
+    let unknown = &outcome.result["tests"][0]["unknown"];
+    let said = unknown.as_str().unwrap_or_default();
+    assert!(
+        said.contains("needs a host"),
+        "{step}\n{source}\n{:#}\n{:?}",
+        outcome.result["tests"][0],
+        outcome.findings
+    );
+}
+
 /// What only a gesture recognizer can tell stays unknown.
 #[test]
 fn a_pan_that_a_host_must_judge_needs_one() {
     for step in [
         "tap \"in-scroll\" drag 0 9",
+        "tap \"in-scroll\" drag 9 9",
+        "tap \"corner\" drag 0 0",
         "tap \"corner\" drag 12 0 from 1 1",
         "tap \"corner\" drag 12 0 hold 200",
     ] {
-        let outcome = run_fixture(PAN, &format!("test \"host\":\n  {step}\n"));
-        let unknown = &outcome.result["tests"][0]["unknown"];
-        assert!(
-            unknown
-                .as_str()
-                .is_some_and(|why| why.contains("needs a host")),
-            "{step}: {unknown}"
+        needs_host(PAN, step);
+    }
+}
+
+/// The app of [`PAN`] with a box that pans, with these attributes and these lines after it.
+fn panel(attributes: &str, lines: &str) -> String {
+    let (top, _) = PAN.split_once("      box").unwrap();
+    format!("{top}      box width=80 height=80 position=\"relative\" pan=move testId=\"panel\"{attributes}{lines}\n")
+}
+
+#[test]
+fn a_pan_leaves_the_directions_of_touch_action_to_the_page() {
+    let suite = |by| {
+        format!("test \"pans\":\n  tap \"panel\" drag {by}\n  expect text \"at\" == \"{by}\"\n")
+    };
+    for (touch, pans, scrolls) in [
+        ("pan-y", "9 0", "0 9"),
+        ("pan-x", "0 9", "9 0"),
+        ("pan-left pan-y", "-9 0", "9 0"),
+    ] {
+        let source = panel(&format!(" touch-action=\"{touch}\""), "");
+        let outcome = run_fixture(&source, &suite(pans));
+        assert_eq!(outcome.text, "1 tests, 0 failed", "{touch} {pans}");
+        needs_host(&source, &format!("tap \"panel\" drag {scrolls}"));
+    }
+    let scrolled = |touch: &str| {
+        let source = PAN.replace(
+            "touch-action=\"none\"",
+            &format!("touch-action=\"{touch}\""),
         );
+        needs_host(&source, "tap \"held\" drag 0 9");
+    };
+    ["auto", "manipulation"].map(scrolled);
+}
+
+#[test]
+fn a_pan_whose_middle_something_else_takes_needs_a_host() {
+    let cover = "box position=\"absolute\" top=0 left=0 width=80 height=80";
+    for child in [
+        "pan=move",
+        "-exact-pan-start=\"none\"",
+        "touch-action=\"none\"",
+    ] {
+        let source = panel("", &format!(":\n        {cover} {child}"));
+        needs_host(&source, "tap \"panel\" drag 9 0");
+    }
+    let (top, _) = PAN.split_once("      box").unwrap();
+    for view in [
+        format!("box width=80 height=80 position=\"relative\":\n        box width=80 height=80 pan=move testId=\"panel\"\n        {cover}"),
+        "box pan=move:\n        box width=80 height=80 pan=move testId=\"panel\"".into(),
+        "box width=80 height=20 overflow=\"hidden\":\n        box width=80 height=80 flex-shrink=0 pan=move testId=\"panel\"".into(),
+    ] {
+        needs_host(&format!("{top}      {view}\n"), "tap \"panel\" drag 9 0");
+    }
+    // A plain child and one that the finger passes through leave the drag to the element.
+    for child in ["", " pointer-events=\"none\" touch-action=\"none\""] {
+        let source = panel("", &format!(":\n        {cover}{child}"));
+        let suite = "test \"pans\":\n  tap \"panel\" drag 9 0\n  expect text \"at\" == \"9 0\"\n";
+        assert_eq!(run_fixture(&source, suite).text, "1 tests, 0 failed");
     }
 }
 
@@ -130,10 +196,6 @@ fn a_drop_that_moves_no_row_fails_the_step() {
             "tap \"grip-d\" drag to \"row-a\"",
             "must be an enabled handle",
         ),
-        (
-            "tap \"row-b\" drag to \"row-a\"",
-            "must be an enabled handle",
-        ),
         ("tap \"grip-b\" drag to \"row-b\"", "moved no row"),
         ("tap \"grip-b\" drag to \"order\"", "moved no row"),
         ("tap \"grip-b\" drag to \"row-z\"", "no place \"row-z\""),
@@ -143,6 +205,87 @@ fn a_drop_that_moves_no_row_fails_the_step() {
         assert!(
             found[0].1.first().is_some_and(|f| f.contains(why)),
             "{step}: {found:?}"
+        );
+    }
+}
+
+/// Another drag, such as one of a link with `draggable`, can end on an element as well.
+#[test]
+fn a_drag_to_an_element_from_no_grip_needs_a_host() {
+    let source = r#"component App:
+  state taken = false
+  action take(e: DragEvent):
+    taken = true
+  view:
+    column:
+      link href="/a" draggable=true dataTransfer=DataTransfer(text="A") testId="card":
+        text "Card"
+      box width=40 height=40 drop=take dropAccept="text/plain" testId="bin"
+"#;
+    needs_host(source, "tap \"card\" drag to \"bin\"");
+}
+
+#[test]
+fn a_row_dropped_on_the_last_mounted_row_lands_before_the_one_after_it() {
+    let app = list("virtualized=true height=88 estimated-item-height=44", PLAIN);
+    let rows: Vec<_> = (0..60).map(|row| format!("\"r{row}\"")).collect();
+    let app = app.replace(r#"["a", "b", "c", "d"]"#, &format!("[{}]", rows.join(", ")));
+    let there = |row| format!("test \"{row}\":\n  expect tree has \"row-r{row}\"\n");
+    let suite: String = (0..60).map(there).collect();
+    let tests = run_fixture(&app, &suite).result["tests"].clone();
+    let shown = |test: &&serde_json::Value| test["failures"].as_array().is_some_and(Vec::is_empty);
+    let last = tests.as_array().unwrap().iter().take_while(shown).count() - 1;
+    assert!(last < 59);
+    let suite = format!(
+        "test \"down\":\n  tap \"grip-r0\" drag to \"row-r{last}\"\n  expect text \"moved\" == \"r0 before r{}\"\n",
+        last + 1
+    );
+    let outcome = run_fixture(&app, &suite);
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
+}
+
+#[test]
+fn the_times_of_a_drag_to_a_row_pass() {
+    let app = list("virtualized=true height=300 estimated-item-height=44", PLAIN)
+        .replace("  view:\n", "  state ticks = 0\n  action tick:\n    ticks = ticks + 1\n  task ticking mount:\n    every(100ms, tick)\n  view:\n");
+    let suite = "test \"held\":\n  tap \"grip-c\" drag to \"row-a\" press 100 over 200 hold 100\n  expect state ticks == 4\n  expect text \"order\" == \"cabd\"\n";
+    let outcome = run_fixture(&app, suite);
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
+}
+
+#[test]
+fn a_drag_whose_action_is_refused_says_why() {
+    let rows = list(
+        "virtualized=true height=300 estimated-item-height=44",
+        PLAIN,
+    );
+    // `range` takes a whole number.
+    let refuse = "range(part).join(\"\")\n";
+    let app = |source: &str, line: &str, name: &str| {
+        let refused = format!("{line}    {name} = {refuse}");
+        source
+            .replace("component App:\n", "component App:\n  state part = 0.5\n")
+            .replace(line, &refused)
+    };
+    for (source, step) in [
+        (
+            app(PAN, "    x = x + dx\n", "rest"),
+            "tap \"corner\" drag 9 0",
+        ),
+        (
+            app(
+                &rows,
+                "  action move(item: string, before: string?):\n",
+                "moved",
+            ),
+            "tap \"grip-c\" drag to \"row-a\"",
+        ),
+    ] {
+        let outcome = run_fixture(&source, &format!("test \"refused\":\n  {step}\n"));
+        let said = format!("{:?}", outcome.findings);
+        assert!(
+            said.contains("was refused (") && said.contains("range"),
+            "{said}"
         );
     }
 }

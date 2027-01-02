@@ -685,7 +685,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::TestPointerMount { node, by } => {
                 let engine = self.engine.read_engine();
                 return Ok(match engine.pointer_mount(node) {
-                    Ok(None) if engine.test_pans(node, by) => Answer::TestPans,
+                    Ok(None) if engine.test_pans(node, by) => self
+                        .pan_drag(node, by)
+                        .unwrap_or(Answer::TestPointerMount(None)),
                     Ok(None) => self
                         .scroll_drag(node, by)
                         .unwrap_or(Answer::TestPointerMount(None)),

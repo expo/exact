@@ -32,21 +32,14 @@ pub(super) fn run(
         Err(unknown) => return Ok(Some(unknown)),
     };
     let (x, y) = from.unwrap_or((width / 2., height / 2.));
-    for &ms in [press, over, hold].into_iter().flatten() {
-        if ms < 0. || !ms.is_finite() {
-            return Err("drag durations must be finite and nonnegative".into());
-        }
-    }
+    check_times(&[*press, *over, *hold])?;
     let end = (x + dx, y + dy);
     for (phase, (x, y), delays) in [
         (TouchPhase::Down, (x, y), [None, None]),
         (TouchPhase::Move, end, [*press, *over]),
         (TouchPhase::Up, release.unwrap_or(end), [*hold, None]),
     ] {
-        for ms in delays.into_iter().flatten() {
-            advance(client, TestClock::Advance(ms))?;
-            settle(client)?;
-        }
+        wait(client, &delays)?;
         let event = Event::Touch(Touch {
             node,
             mount,
@@ -64,6 +57,22 @@ pub(super) fn run(
         }
     }
     Ok(None)
+}
+
+fn check_times(times: &[Option<f64>]) -> Result<(), String> {
+    let valid = |ms: &f64| *ms >= 0. && ms.is_finite();
+    match times.iter().flatten().all(valid) {
+        true => Ok(()),
+        false => Err("drag durations must be finite and nonnegative".into()),
+    }
+}
+
+fn wait(client: &Client, times: &[Option<f64>]) -> Result<(), String> {
+    for &ms in times.iter().flatten() {
+        advance(client, TestClock::Advance(ms))?;
+        settle(client)?;
+    }
+    Ok(())
 }
 
 /// A plain drag moves content with the finger. A timed gesture or a particular
@@ -117,25 +126,47 @@ pub(super) fn pan(client: &Client, step: &Step, node: u32) -> Result<Answer, Str
     }
 }
 
-/// Moves the row of a grip to the place of another row, or says why it cannot.
+/// Moves the row of a grip to the place of another row, or says why it cannot. A drag of anything
+/// else to an element needs a host. The row lands once the times of the step have passed.
 pub(super) fn onto(
     client: &Client,
-    target: &str,
+    step: &Step,
     grip: u32,
-    to: &str,
     known_ids: &[String],
-) -> Result<Option<String>, String> {
+) -> Result<Option<Unmeasured>, String> {
+    let Step::Drag {
+        target,
+        to: Some((to, _)),
+        press,
+        over,
+        hold,
+        ..
+    } = step
+    else {
+        unreachable!()
+    };
+    let absent = |why| Ok(Some(Unmeasured::Absent(why)));
+    let times = [*press, *over, *hold];
+    check_times(&times)?;
+    wait(client, &times)?;
     let Some(onto) = find(client, to)? else {
         let hint = missing_hint(to, known_ids);
-        return Ok(Some(format!(
+        return absent(format!(
             "the Contract test found no place {to:?} to drop {target:?} on{hint}"
-        )));
+        ));
     };
     match call(client, Op::Input(Event::Drop { grip, onto }))? {
         Answer::Verdict(Verdict::Accepted) => settle(client).map(|()| None),
-        Answer::Verdict(Verdict::Dropped) => Ok(Some(format!(
+        Answer::Verdict(Verdict::AppRefused) => Ok(Some(Unmeasured::Unknown(format!(
+            "drag of {target:?} to {to:?} needs a host, because {target:?} is no handle with `reorderFor`"
+        )))),
+        Answer::Verdict(Verdict::Dropped) => absent(format!(
             "dragging {target:?} to {to:?} moved no row: {target:?} must be an enabled handle with `reorderFor`, and {to:?} in another row of a list with `reorderdrop`"
-        ))),
+        )),
+        Answer::Verdict(Verdict::CommitRefused) => {
+            let refused = format!("the drop of {target:?} on {to:?} was refused");
+            Err(input::with_cause(client, refused)?)
+        }
         _ => Err(format!("could not drop {target:?} on {to:?}")),
     }
 }
