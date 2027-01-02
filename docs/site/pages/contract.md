@@ -654,7 +654,7 @@ For a scrolling list above a footer, set `display="grid" grid-template-rows="min
 - `for x in xs key=k` repeats its block for each item. The key names each item, so a row keeps its own state when the list changes order. An `empty:` block after the loop shows when the list has no items.
 - `let` in a view names a value for the lines after it in the same block. A component there can take it as a prop and read it in its requests, its tasks and the actions that its replies run, as in `let total = price * count` before `Order(total=total)`.
 - `match` shows the block for one case.
-- A component under `if` or `match` keeps its `state` while its arm stays shown, even when its props change to another item. To start it again for each item, give the call a key: `Card(id=selected) key=selected`. A component with a `resource` of its own [needs a row instead](#start-a-component-again-for-each-record).
+- A component under `if` or `match` keeps its `state` while its arm stays shown, even when its props change to another item. To start it again for each item, give the call a key: `Card(id=selected) key=selected`. The [note editor](#start-a-component-again-for-each-record) uses one key for its draft, read and hint timer.
 
 ```contract
 type Task = {
@@ -730,9 +730,9 @@ component App:
 
 `list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. In a [`scroll document`](navigation.md#going-back) the window is the limit: write `display="block" max-height="none"`, and the list keeps the rows near the window. Give it one direct `for` (`lower-collection-template`). Include a header or a loading row in the collection. Before a row is drawn, the list takes its height from the numeric `height`, `min-height` and `max-height` of the element under the `for`. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. A list that reads a declared collection always needs it written.
 
-On the web a vertical list with `height` and `listStyle="none"` can also hold one empty `view` before the loop, one after it, or both. For example, `view height=1 intersect=edgeSeen` calls `edgeSeen` when the mark enters or leaves the viewport. Give the view a positive numeric height. It also accepts `testId` and `background-color`. Keep it outside any `if`. Leave `class`, `display`, `role`, snapping, selection, refresh and reordering off the list.
+On the web, iOS, macOS, Android, Linux and Windows, a vertical list with `height` and `listStyle="none"` can also hold one empty `view` before the loop, one after it, or both. On hosts that [send intersection events](interactions.md), `view height=1 intersect=edgeSeen` calls `edgeSeen` when the mark enters or leaves the viewport. Give the view a positive numeric height. It also accepts `testId` and `background-color`. On native hosts use literal values for both attributes. Keep the view outside any `if`. Leave `class`, `display`, `role`, snapping, selection, refresh and reordering off the list.
 
-These views scroll with the rows and count toward the content height. Only rows get item numbers and keys. A jump to the first row passes the leading view. The ends for `reachstart`, `reachend`, `scroll-start="end"` and `scrollFollowEnd` include both views. On other hosts that support lists, leave the views out and use `reachstart` or `reachend` on the list to load rows.
+These views scroll with the rows and count toward the content height. Only rows get item numbers and keys. A jump to the first row passes the leading view. The ends for `reachstart`, `reachend`, `scroll-start="end"` and `scrollFollowEnd` include both views. On the terminal, leave the views out and use `reachstart` or `reachend` on the list to load rows.
 
 `max-height="none"` makes a list scroll with the window, which only the web does. A build for another host refuses it, so write a height for the list there.
 
@@ -919,6 +919,39 @@ component Label(text: string):
 ```
 
 A bare name, as `dense` here, provides the value of that name. `name = expr` provides a computed value, and an action can be provided too.
+
+To keep a feature’s bindings beside its state and actions, put a `provide:` section in a [members file](contract-grammar.md#components-and-actions). Here `App` supplies the label and lists the file that supplies the counter.
+
+```text app.contract
+component App:
+  members "./counter.contract"
+  provide:
+    label = "Orders"
+  view:
+    Counter()
+
+component Counter:
+  inject:
+    label: string
+    count: number
+    add: action
+  view:
+    button `${label} ${count}` press=add
+```
+
+```text counter.contract
+members App:
+  state count = 0
+  action add:
+    count = count + 1
+  provide:
+    count
+    add
+```
+
+Pressing **Orders 0** changes it to **Orders 1**. `App` owns the state and action. Moving a binding between files leaves the owner and any resource it refreshes unchanged.
+
+Each file can have one `provide:` section for the component. Give each binding a unique name across those sections. A binding can read members from any of the component’s files. Import any other names it uses in the file where you write the binding.
 
 To provide several related values under one name, put them in a record. Each component reads the fields it needs:
 
@@ -1209,7 +1242,7 @@ component Feed(title: string):
         children
 ```
 
-Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put `children` inside the list. On the web the same [fixed views](#long-lists) can go beside `children` as beside a loop, in one arm or both. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put `children` inside the list. The same [fixed views](#long-lists) can go beside `children` as beside a loop, in one arm or both. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
 
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
@@ -1648,17 +1681,18 @@ The mark applies to an answer from HTTP or from `app.ts`. Data files, tool input
 
 A request that follows a form field, such as a search, can live in the root together with the field's `state`. Pass the state and the answer to the form as props.
 
-A component can also ask with its own state in three places:
+A component can also ask with its own state in these places:
 
+- In a [keyed call](#start-a-component-again-for-each-record) at a fixed place or under `if` or view `match` arms. A read can follow a local field with or without a timer.
 - On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can also [wait for the status of `item`](#read-a-resource), as in `when !pending(item) && !failed(item)`.
 - At a fixed place outside every route's screen. No `for`, `if` or `match` surrounds the component, and neither the component nor one around it has a `key=`. One tab panel can surround it, but not a panel inside another panel. In a tab panel, the request does not wait for its tab to be selected and continues while another tab is selected.
 - Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
 
-A component in a `for` row, or under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
+A component in a `for` row, or an unkeyed child under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
 
 #### Start a component again for each record
 
-A component that shows one record at a time keeps its `state` when the record changes, so a draft for the first note would still be there for the second. The call of a component that owns a `resource` cannot have a `key=`. Give it a keyed row of its own, outside any `if`. An empty list shows nothing.
+Give the editor a key so that switching notes clears the unsent reply, starts a new read and restarts the hint timer. Write `key=` after the call. There is no need for a one-item loop.
 
 ```contract
 type Note = { title: string }
@@ -1674,17 +1708,32 @@ component App:
     column(gap=8):
       button("First", press=select("1"))
       button("Second", press=select("2"))
-      for id in (selected == "" ? [] : [selected]) key=id:
-        NoteCard(id=id)
+      button("Close", press=select(""))
+      if selected != "":
+        Editor(id=selected) key=selected
 
-component NoteCard(id: string):
+component Editor(id: string):
   resource note = loadNote(id)
   state reply = ""
+  state showHint = false
+  task hint mount:
+    after(3000, reveal)
+  action reveal:
+    showHint = true
   view:
     column:
-      text(note.title)
+      if current(note):
+        text(note.title)
+      if failed(note):
+        text("Couldn’t load note")
       input(bind=reply, aria-label="Reply")
+      if showHint:
+        text("You can reply later")
 ```
+
+Press **First** again to keep the draft, read and original deadline. Press **Second** and then **First**, or close and reopen the editor, to start fresh. A late answer or failure from the previous editor cannot change the new one. Removing the hint and its task leaves the draft and read on the same key.
+
+An accepted save can finish after the editor closes. Its result and handlers belong to the editor that sent it. Put the mutation in the parent if its handler must run after dismissal.
 
 A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. It can also live [on a screen with local state](#pause-while-a-page-is-covered).
 
@@ -2060,6 +2109,7 @@ component App:
 
 - `Image` is a built-in record with `src`, `width` and `height`. The two numbers are the picture's own size in pixels, and 0 until it arrives. A `type Image` of your own takes its place, and its source answers JSON.
 - `src` is good only while the resource holds the picture. The memory is freed when the item leaves the list, the `when` turns false or another picture replaces it. Read `src` from the resource in the view, and do not copy it to a `state` or save it.
+- Each picture keeps its position in the list. Until the first successful reply for `shown.at(i)`, even if the request fails, `pictures.at(i)` holds an empty `Image` with `src` set to `""` and both dimensions set to 0. To show only pictures that have arrived, put `if (pictures.at(i)?.src ?? "") != "":` around the `image` line.
 - For a list, give the resource only the items on screen. By default each one makes a request, even when it comes back into the list.
 - The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder. On [Linux](platforms/linux.md#show-heic-and-avif-photos), [Windows](platforms/windows.md#use-a-rust-crate) and [the web](../../@main/modules/AUTHORING.md#decode-pictures-on-the-web), a decoder in one of the app's modules reads the formats that the host cannot. Such a picture can have 8 MiB.
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
@@ -2712,7 +2762,7 @@ component Note:
       text(draft == saved ? "Saved" : "Not saved yet", role="status")
 ```
 
-A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation or a data resource. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
+A [keyed child](#start-a-component-again-for-each-record) owns its state, reads, mutation results and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change` without scheduling options.
 
 A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and call the child directly in the loop. If that list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`.
 
