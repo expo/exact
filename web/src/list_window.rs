@@ -1185,7 +1185,7 @@ pub(crate) fn widgets(plan: &Plan) -> bool {
 }
 
 /// `scroll-behavior` can make a scroll without a `behavior` smooth.
-fn scrolls_smoothly(plan: &Plan) -> bool {
+pub(crate) fn scrolls_smoothly(plan: &Plan) -> bool {
     plan.view_bindings().any(|b| {
         b.kind == BindingKind::Style
             && b.id == StyleId::ScrollBehavior as u16
