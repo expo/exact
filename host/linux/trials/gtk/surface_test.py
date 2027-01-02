@@ -564,17 +564,9 @@ def panes(cli):
         (folder / "app.json").write_text(json.dumps({
             "app": {"id": "org.exact3.panes", "name": "Panes"}, "host": {"linux": {}},
             "surfaces": {"terminal": "terminal_view::Terminal"}}))
-        (folder / "Cargo.toml").write_text(f"""[workspace]
-[package]
-name = "panes"
-version = "0.1.0"
-edition = "2024"
-[lib]
-path = "lib.rs"
-[dependencies]
+        (folder / "Cargo.toml").write_text(f"""[dependencies]
 terminal-view = {{ path = "{ROOT}/apps/surface-terminal" }}
 """)
-        (folder / "lib.rs").write_text("")
         (folder / "app.rs").write_text(QUERY)
         with Shown(built(cli, folder), "Panes", (1080, 860)) as shown:
             drive_panes(shown)
