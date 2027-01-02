@@ -216,22 +216,8 @@ enum ReplyFirst {
     Completion,
 }
 
-#[test]
-fn sibling_sample_dispatches_login_work_without_an_actor() {
-    without_actor(Some(ReplyFirst::Sample));
-}
-
-#[test]
-fn sibling_completion_dispatches_login_work_without_an_actor() {
-    without_actor(Some(ReplyFirst::Completion));
-}
-
-#[test]
-fn sibling_dispatch_after_take_delta_requests_another_frame() {
-    without_actor(None);
-}
-
-fn without_actor(reply: Option<ReplyFirst>) {
+/// A window without a data actor shows a guarded page, and its sibling signs out.
+fn fenced_window() -> (Session, u64) {
     let contract = guarded_page(&PLAN.replace(
         "component App:",
         "routes nav:\n  home \"/\"\ncomponent App:",
@@ -242,13 +228,73 @@ fn without_actor(reply: Option<ReplyFirst>) {
     session.engine.attach_app(app.clone(), true, || {});
     let old = reader(&mut session);
     app.broadcast_fence(2, "/login".into());
-    if let Some(reply) = reply {
-        observe_reply(&mut session, old, reply);
-    } else {
-        let calls = session.take_local_calls();
-        assert!(calls.len() > revoked(old).len());
-        assert!(session.has_pending_revision());
+    (session, old)
+}
+
+fn opens_samples(calls: &[u8]) -> bool {
+    calls.windows(7).any(|name| name == b"samples")
+}
+
+/// The wake comes last and still asks for the drain that shows the login screen and starts its work.
+fn wakes_to_the_login_screen(session: &mut Session, mut calls: Vec<u8>) {
+    assert!(session.wake_window(4), "the wake skipped the drain");
+    assert_eq!(session.engine.url(), "/login");
+    session.take_and_acknowledge_delta();
+    assert!(!session.has_pending_revision());
+    calls.extend(session.take_local_calls());
+    assert!(opens_samples(&calls), "login stream was not dispatched");
+    assert!(!session.wake_window(5), "the window owes nothing more");
+}
+
+#[test]
+fn a_sample_that_meets_the_fence_dispatches_login_work() {
+    let (mut session, old) = fenced_window();
+    observe_reply(&mut session, old, ReplyFirst::Sample);
+    wakes_to_the_login_screen(&mut session, vec![]);
+}
+
+#[test]
+fn a_completion_that_meets_the_fence_dispatches_login_work() {
+    let (mut session, old) = fenced_window();
+    observe_reply(&mut session, old, ReplyFirst::Completion);
+    wakes_to_the_login_screen(&mut session, vec![]);
+}
+
+#[test]
+fn local_calls_that_take_the_fence_leave_the_wake_a_drain() {
+    let (mut session, _) = fenced_window();
+    let calls = session.take_local_calls();
+    wakes_to_the_login_screen(&mut session, calls);
+}
+
+#[test]
+fn window_intents_that_take_the_fence_leave_the_wake_a_drain() {
+    // An acknowledgement can drain the window before the wake runs.
+    for acknowledged in [false, true] {
+        let (mut session, _) = fenced_window();
+        session.take_window_intents();
+        if acknowledged {
+            session.take_and_acknowledge_delta();
+        }
+        wakes_to_the_login_screen(&mut session, vec![]);
     }
+}
+
+#[test]
+fn a_pump_that_takes_the_fence_leaves_the_wake_a_drain() {
+    let (mut session, _) = fenced_window();
+    session.pump_loader(3);
+    wakes_to_the_login_screen(&mut session, vec![]);
+}
+
+#[test]
+fn a_wake_owes_the_drain_until_the_login_screen_is_shown() {
+    let (mut session, _) = fenced_window();
+    assert!(session.wake_window(3));
+    assert!(session.wake_window(3));
+    session.take_delta().unwrap();
+    assert!(session.rollback_failed_take());
+    wakes_to_the_login_screen(&mut session, vec![]);
 }
 
 fn observe_reply(session: &mut Session, old: u64, reply: ReplyFirst) {
@@ -402,6 +448,7 @@ mod actor_streams {
 
     enum Scenario {
         Collect,
+        Unguarded(u64),
         Window(u64),
         Keep(u64),
         Logout,
@@ -531,7 +578,7 @@ export { count, collect,"#,
         let mut session = Session::boot_with_inputs(
             &plan.encode(),
             match scenario {
-                Scenario::Window(id) | Scenario::Keep(id) => id,
+                Scenario::Unguarded(id) | Scenario::Window(id) | Scenario::Keep(id) => id,
                 _ => 1,
             },
             Viewport {
@@ -604,8 +651,44 @@ export { count, collect,"#,
     }
 
     #[test]
+    fn an_unguarded_reset_leaves_the_sibling_client_and_reads_again() {
+        let (mut first, wake) = open(Scenario::Unguarded(1));
+        let (mut second, _) = open(Scenario::Unguarded(2));
+        let app = exact_core_engine::ExactApp::new(first.engine.shared_plan());
+        first.engine.attach_app(app.clone(), true, || {});
+        second.engine.attach_app(app, false, || {});
+        let old = reader(&mut first);
+        press(&mut first);
+        wake(&mut first);
+        shown(&first, "Saved: call 1");
+
+        second_button(&mut second);
+        press(&mut first);
+        let mut calls = first.take_local_calls();
+        while !opens_samples(&calls) {
+            wake(&mut first);
+            calls.extend(first.take_local_calls());
+        }
+        assert!(calls.starts_with(&revoked(old)));
+        shown(&first, "Saved: call 2");
+    }
+
+    #[test]
     fn sibling_sign_out_ends_the_client_before_the_next_call() {
         sign_out(None);
+    }
+
+    #[test]
+    fn a_call_queued_as_the_sibling_signs_out_never_reaches_the_host() {
+        let (mut session, _) = open(Scenario::Window(1));
+        let app = exact_core_engine::ExactApp::new(session.engine.shared_plan());
+        session.engine.attach_app(app.clone(), true, || {});
+        app.broadcast_fence(2, "/login".into());
+        let actor = session.data_actor.as_mut().unwrap();
+        actor.starts_before_the_fence_is_applied(&session.engine);
+        assert!(!opens_samples(&session.take_local_calls()));
+        assert!(session.wake_window(3));
+        assert!(!session.data_actor.as_ref().unwrap().has_worker());
     }
 
     #[test]

@@ -750,7 +750,7 @@ action leave:
   nav = reset(nav, path("login"))
 ```
 
-The window that resets navigation retries pending reads for resources that stay active. Without a route guard, only that window resets. If the app has a route guard, every other window ends its client and discards late replies. Its next call to a source in `dataActor.sources` starts a fresh client. Calling `exactSignOut()` alone leaves the other windows running.
+The window that resets navigation retries pending reads for resources that stay active. If the app has a route guard, every other window ends its client and discards late replies. Its next call to a source in `dataActor.sources` starts a fresh client. Without a route guard, the reset affects navigation and the client in that window only. The other windows stay on their screens with their clients. At its next input, each one drops its kept answers and reads its resources again. Calling `exactSignOut()` alone leaves the other windows running.
 
 ### Keep a client on the web
 

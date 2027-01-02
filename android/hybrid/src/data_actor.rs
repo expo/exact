@@ -301,6 +301,11 @@ impl Worker {
         }
     }
 
+    /// The navigation epoch already counts a sign-out that the engine has not applied.
+    fn is_current(&self, engine: &CoreEngine) -> bool {
+        self.login == engine.seen_auth_epoch() && self.epoch == engine.navigation_epoch()
+    }
+
     fn restart(&mut self, epoch: u64) -> bool {
         self.epoch = epoch;
         self.scope.end();
@@ -494,16 +499,15 @@ impl Actor {
         let Some(worker) = self.worker.as_mut() else {
             return false;
         };
-        let login_changed = worker.login != engine.seen_auth_epoch();
-        let epoch = engine.navigation_epoch();
-        if !login_changed && worker.epoch == epoch {
+        if worker.is_current(engine) {
             return false;
         }
+        let login_changed = worker.login != engine.seen_auth_epoch();
         let pending = std::mem::take(&mut worker.pending);
         #[cfg(not(exact_no_actor_modules))]
         self.revoked
             .extend(std::mem::take(&mut worker.operations).into_keys());
-        if login_changed || !worker.restart(epoch) {
+        if login_changed || !worker.restart(engine.navigation_epoch()) {
             self.worker = None;
         }
         // A sibling fence rotates reply authority. Only the initiating window
@@ -655,7 +659,7 @@ impl Actor {
                         ActorRead::End => {
                             engine.finish_actor_read(cap);
                             worker.pending.remove(&id);
-                            if worker.epoch != engine.navigation_epoch() {
+                            if !worker.is_current(engine) {
                                 break;
                             }
                             continue;
@@ -668,7 +672,7 @@ impl Actor {
                     if cancel {
                         worker.pending.remove(&id);
                     }
-                    if worker.epoch == engine.navigation_epoch()
+                    if worker.is_current(engine)
                         && worker.jobs.send(Job::Pull(ticket, cancel)).is_err()
                     {
                         self.close(engine);
@@ -676,7 +680,7 @@ impl Actor {
                     }
                 }
             }
-            if worker.epoch != engine.navigation_epoch() {
+            if !worker.is_current(engine) {
                 break;
             }
         }
@@ -690,7 +694,7 @@ impl Actor {
     /// The worker can retire a realm before the window receives its Ended event.
     pub fn awaits(&self, engine: &CoreEngine, ticket: u64) -> bool {
         self.worker.as_ref().is_some_and(|w| {
-            w.epoch == engine.navigation_epoch()
+            w.is_current(engine)
                 && w.operations
                     .get(&ticket)
                     .is_some_and(|call| call.realm == w.realm.load(Ordering::Acquire))

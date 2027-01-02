@@ -67,6 +67,8 @@ pub(crate) struct AppLibraryState {
     packages_dirty: Arc<std::sync::atomic::AtomicBool>,
     epoch: u64,
     account: Option<String>,
+    #[cfg(test)]
+    pub(crate) account_copies: u32,
     state: State,
 }
 
@@ -108,6 +110,8 @@ impl Default for AppLibraryState {
             packages_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             epoch: 0,
             account: None,
+            #[cfg(test)]
+            account_copies: 0,
             state: State::Pending(Vec::new()),
         }
     }
@@ -444,12 +448,17 @@ impl Session {
         let changed = fenced
             || epoch != self.app_libraries.epoch
             || self.app_libraries.account.as_deref() != account;
+        if !changed {
+            return;
+        }
         self.app_libraries.epoch = epoch;
         self.app_libraries.account = account.map(str::to_owned);
-        if changed {
-            if let State::Ready(libraries) = &mut self.app_libraries.state {
-                libraries.reset("the account changed");
-            }
+        #[cfg(test)]
+        {
+            self.app_libraries.account_copies += 1;
+        }
+        if let State::Ready(libraries) = &mut self.app_libraries.state {
+            libraries.reset("the account changed");
         }
     }
 

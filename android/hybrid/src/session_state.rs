@@ -60,6 +60,11 @@ pub struct Session {
     pub(crate) flight: FlightState,
     pub(crate) next_flight_seq: u64,
     pub(crate) need_whole_delta: bool,
+    /// The screen of `pumped_login` has not been taken yet.
+    pub(crate) owes_drain: bool,
+    /// The login whose work the loader last released. The engine can already be at a later one,
+    /// because every entry into it applies the sign-out of another window.
+    pub(crate) pumped_login: u64,
     take_failed: bool,
     #[cfg(any(exact_back_fence, not(target_os = "android")))]
     pub(crate) snapshot_back_top: Option<u64>,
@@ -110,8 +115,6 @@ pub struct Session {
     pub(crate) decoration_schemes: schemed_rows::Schemes,
     #[cfg(all(exact_native, exact_backdrop_blur))]
     pub(crate) sent_backdrops: Vec<(u32, f32)>,
-    #[cfg(all(exact_native, exact_hrefs))]
-    pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
     #[cfg(any(

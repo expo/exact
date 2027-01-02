@@ -431,6 +431,11 @@ impl Actor {
         worker.jobs = mpsc::channel().0;
     }
 
+    /// The navigation epoch counts the sign-out before the engine applies it.
+    pub(crate) fn starts_before_the_fence_is_applied(&mut self, engine: &CoreEngine) {
+        self.worker.as_mut().unwrap().epoch = engine.navigation_epoch();
+    }
+
     pub(crate) fn has_worker(&self) -> bool {
         self.worker.is_some()
     }

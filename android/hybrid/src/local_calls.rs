@@ -604,10 +604,7 @@ impl Session {
 
     /// Pending local work, omitting calls whose owner retired before dispatch.
     pub fn take_local_calls(&mut self) -> Vec<u8> {
-        // Android already took the delta for this drain. Request the new screen too.
-        if self.sync_auth_fence() && self.in_flight_seq() == 0 {
-            self.need_whole_delta = true;
-        }
+        self.engine.sync_auth_fence();
         #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
         let compiled_reqs = self.take_compiled_package_requests();
         let plan = self.engine.plan();
@@ -1033,11 +1030,9 @@ fn android_frame_sidecars_always_enables_beside_mode_and_round_trips() {
 }
 
 #[cfg(all(test, exact_app_library, exact_app_packages))]
-#[test]
-fn android_compiled_package_call_sets_monotonic_activation_serial() {
+fn clipboard_window() -> Session {
     use exact_plan::builder::PlanBuilder;
     use exact_plan::TypeKind;
-    use std::sync::{atomic::AtomicBool, Arc};
 
     let mut b = PlanBuilder::from_plan(
         contract::compile("component App:\n  view:\n    text \"ok\"\n").unwrap(),
@@ -1055,7 +1050,7 @@ fn android_compiled_package_call_sets_monotonic_activation_serial() {
         "",
     );
     let plan = b.finish().unwrap().encode();
-    let mut session = Session::boot_with_kept_and_ibc(
+    Session::boot_with_kept_and_ibc(
         &plan,
         1,
         exact_engine_api::Viewport {
@@ -1068,21 +1063,61 @@ fn android_compiled_package_call_sets_monotonic_activation_serial() {
         None,
         None,
     )
-    .unwrap();
-    let push = |s: &mut Session| {
-        s.app_libraries.packages_mailbox.lock().unwrap().push(
-            crate::library_services::CompiledPackageRequest::Call {
-                package: "@exact/clipboard".into(),
-                operation: "readText".into(),
-                args_bytes: exact_plan::Value::list(vec![]).to_bytes(),
-                views: Vec::new(),
-                alive: Arc::new(AtomicBool::new(true)),
-                reply: Box::new(|_| {}),
-            },
-        );
-    };
-    push(&mut session);
-    push(&mut session);
+    .unwrap()
+}
+
+/// Compiled code asks for the clipboard. The answer is counted.
+#[cfg(all(test, exact_app_library, exact_app_packages))]
+fn ask_clipboard(session: &mut Session) -> std::sync::Arc<std::sync::atomic::AtomicU32> {
+    use std::sync::{atomic, Arc};
+    let answers = Arc::new(atomic::AtomicU32::new(0));
+    let counted = answers.clone();
+    session.app_libraries.packages_mailbox.lock().unwrap().push(
+        crate::library_services::CompiledPackageRequest::Call {
+            package: "@exact/clipboard".into(),
+            operation: "readText".into(),
+            args_bytes: exact_plan::Value::list(vec![]).to_bytes(),
+            views: Vec::new(),
+            alive: Arc::new(atomic::AtomicBool::new(true)),
+            reply: Box::new(move |_| {
+                counted.fetch_add(1, atomic::Ordering::Relaxed);
+            }),
+        },
+    );
+    answers
+}
+
+#[cfg(all(test, exact_app_library, exact_app_packages))]
+#[test]
+fn compiled_package_calls_read_the_account_only_after_a_sign_out() {
+    use std::sync::atomic::Ordering;
+    let mut session = clipboard_window();
+    session.install_no_app_libraries(0);
+    let app = exact_core_engine::ExactApp::new(session.engine.shared_plan());
+    session.engine.attach_app(app.clone(), true, || {});
+    let before = session.app_libraries.account_copies;
+    for turn in 1..=3 {
+        let answers = ask_clipboard(&mut session);
+        let calls = session.take_local_calls();
+        let id = u64::from_le_bytes(calls[4..12].try_into().unwrap());
+        assert!(session.complete_local_call(id, Some(vec![]), turn));
+        assert_eq!(answers.load(Ordering::Relaxed), 1);
+    }
+    assert_eq!(session.app_libraries.account_copies, before);
+
+    // Another call applies the sign-out, and the libraries still end before the next reply.
+    app.broadcast_fence(2, "/".into());
+    session.take_window_intents();
+    session.complete_local_call(u64::MAX, None, 4);
+    assert!(session.app_libraries.account_copies > before);
+}
+
+#[cfg(all(test, exact_app_library, exact_app_packages))]
+#[test]
+fn android_compiled_package_call_sets_monotonic_activation_serial() {
+    let mut session = clipboard_window();
+    ask_clipboard(&mut session);
+    ask_clipboard(&mut session);
     let bytes = session.take_local_calls();
     let mut at = 0usize;
     let mut activations = Vec::new();
