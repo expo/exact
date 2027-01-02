@@ -20,6 +20,14 @@ In a `style` block, try `border-r` for `border-radius`. At a property value, the
 
 In `app.test.contract`, try completion after `tap "` or `expect text "` for the app's literal `testId` values. After `expect state `, the list contains state, derive and resource names from the root component.
 
+The language server formats the unsaved buffer and resolves imports against other open buffers. For a pre-commit hook, pipe the staged file to `contract fmt` from the repository root.
+
+```sh
+git show :src/page.contract | contract fmt --stdin src/page.contract
+```
+
+The path tells the formatter where to resolve `use` and `members`. It reads other files from disk, prints the formatted source to stdout and sends diagnostics to stderr. It leaves the index and working files untouched. Add `--check` to print a diff and exit with status 1 if the staged text needs formatting.
+
 ## VS Code
 
 The [extension](https://github.com/expo/exact/tree/main/editors/vscode) colours Contract files and runs the language server. It needs VS Code 1.85 or later. Install it from your clone of Exact.

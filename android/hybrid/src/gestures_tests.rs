@@ -1356,3 +1356,52 @@ fn each_touch_action_sends_the_policy_that_the_canvas_test_reads() {
         rows.iter().map(|(_, policy)| *policy).collect::<Vec<u32>>()
     );
 }
+
+#[test]
+fn removing_an_observed_pan_cancels_once() {
+    for cancelled in [false, true] {
+        let mut s = HybridGestureSession::new(8.);
+        assert_ne!(s.register_dsl(5, "pan(x,slop=8);panupdate"), 0);
+        for (phase, x, t) in [(0, 0., 0.), (1, 20., 0.01), (1, 50., 0.02)] {
+            s.step_pointer(1, phase, x, 0., t, 100., 100., &[5]);
+        }
+        if cancelled {
+            s.step_pointer(1, 3, 50., 0., 0.03, 100., 100., &[]);
+        }
+        s.unregister(5, true);
+        let commits = s.take_commits();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].format_payload(), "30,0,0,1");
+    }
+}
+
+#[test]
+fn a_second_pointer_ends_the_pan_before_either_pointer_moves_again() {
+    let mut s = HybridGestureSession::new(8.);
+    let spec = "pan(x,slop=8,pointers=1..2); photo-transform(min-scale=1,max-scale=4);
+        pinch(min-delta=0); simultaneous(0,1); simultaneous(1,2); exclusive(2,0);panupdate";
+    assert_ne!(s.register_dsl(5, spec), 0);
+    let pans = |s: &mut HybridGestureSession| {
+        use exact_motion::gesture::{COMMIT_WIRE_PAN_RELEASE, COMMIT_WIRE_PAN_UPDATE};
+        s.take_commits()
+            .into_iter()
+            .filter(|c| {
+                matches!(
+                    c.wire_id(),
+                    COMMIT_WIRE_PAN_RELEASE | COMMIT_WIRE_PAN_UPDATE
+                )
+            })
+            .map(|c| c.format_payload())
+            .collect::<Vec<_>>()
+    };
+    for (phase, x, t) in [(0, 0., 0.), (1, 20., 0.01), (1, 50., 0.02)] {
+        s.step_pointer(1, phase, x, 0., t, 100., 100., &[5]);
+        assert_eq!(pans(&mut s).len(), phase as usize);
+    }
+    s.step_pointer(2, 0, 80., 0., 0.03, 100., 100., &[5]);
+    assert_eq!(pans(&mut s), ["30,0,0,1"]);
+    for id in [1, 2] {
+        s.step_pointer(id, 1, 100., 0., 0.04, 100., 100., &[]);
+    }
+    assert!(pans(&mut s).is_empty());
+}

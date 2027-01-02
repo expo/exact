@@ -29,6 +29,7 @@ pub(super) struct SessionArchive {
     pub motion_results: bool,
     pub motion_transaction: bool,
     pub layout_pan: bool,
+    pub pan_updates: bool,
     pub pinch: bool,
     pub ibex_carrier: bool,
     pub app_code: bool,
@@ -142,6 +143,7 @@ impl SessionArchive {
                         && plan.field_index(row.ty, PRODUCTION).is_some()
                 }) || contract::delivery_file(app).is_file()
             }),
+            pan_updates: development_app.is_some() || exact_core_plan::pan_updates(plan),
             pinch: development_app.is_some() || exact_core_plan::pinches(plan),
             layout_pan: development_app.is_some()
                 || exact_core_plan::presentation::conditional_pan(plan),
@@ -351,6 +353,7 @@ impl SessionArchive {
                 "-layout-pan",
                 "exact_layout_pan",
             ),
+            (self.pan_updates, "-pan-updates", "exact_pan_updates"),
             (self.pinch, "-pinch", "exact_pinch"),
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (

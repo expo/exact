@@ -7,7 +7,10 @@ use crate::{
 };
 use exact_core_eval::{lower as lower_eval, run};
 use exact_plan::{ArmsId, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId, Stdlib, Value};
-use std::collections::BTreeMap;
+use std::{
+    cell::{LazyCell, RefCell},
+    collections::BTreeMap,
+};
 
 #[derive(Default)]
 pub(super) struct Membership {
@@ -59,15 +62,12 @@ pub(super) fn visit_inputs(
     if resources.is_empty() {
         return Ok(deps);
     }
-    let mut excluded = BTreeMap::<String, Vec<String>>::new();
-    for (name, codes) in visit_codes(plan, node, visit) {
+    let mut excluded = BTreeMap::<&str, Vec<usize>>::new();
+    for (routes, codes) in visit_codes(plan, node, visit) {
         let active = version_inputs(plan, codes, scope, Version::Resource, false)?.values;
         for input in &resources {
             if active.binary_search(input).is_err() {
-                excluded
-                    .entry(input.clone())
-                    .or_default()
-                    .push(crate::resource::quote(name));
+                excluded.entry(input).or_default().extend(&routes);
             }
         }
     }
@@ -76,10 +76,12 @@ pub(super) fn visit_inputs(
         let input = dep
             .split_once("?.length")
             .map_or(dep.as_str(), |(list, _)| list);
-        if let Some(names) = excluded.get(input) {
+        if let Some(routes) = excluded.get_mut(input) {
+            routes.sort_unstable();
             // Replace can change the name while keeping the visit's key.
-            let guard = names
+            let guard = routes
                 .iter()
+                .map(|&route| crate::resource::quote(plan.str(plan.routes[route].name)))
                 .map(|name| format!("{item}[1]==={name}"))
                 .collect::<Vec<_>>()
                 .join("||");
@@ -99,7 +101,12 @@ pub(super) fn visit(plan: &Plan, node: &NodesRow, scope: &Scope) -> Option<(Regi
 
 // A guard over the enclosing visit name can eliminate an arm from that
 // visit's inputs. Other guards keep both arms and their original evaluation.
-fn name_guard(plan: &Plan, code: Code, scope: &Scope, visit: RegionsId) -> Option<usize> {
+fn name_guard(
+    plan: &Plan,
+    code: Code,
+    scope: &impl std::ops::Deref<Target = Scope>,
+    visit: RegionsId,
+) -> Option<usize> {
     use Opcode::{
         BindLocal, Bool, DropLocal, Eq, Field, Jump, JumpIfFalse, LoadItem, LoadLocal, Ne, Not,
         Pop, Return, Str,
@@ -125,30 +132,51 @@ fn name_guard(plan: &Plan, code: Code, scope: &Scope, visit: RegionsId) -> Optio
     depth
 }
 
-pub(super) fn visit_codes<'a>(
-    plan: &'a Plan,
-    node: NodesId,
-    visit: RegionsId,
-) -> impl Iterator<Item = (&'a str, Vec<Code>)> + 'a {
-    plan.routes.iter().map(move |route| {
-        let name = plan.str(route.name);
-        let selected = |arm| {
-            let region = plan.region(plan.arm(arm).region);
-            let answer = (|| {
-                if region.kind != RegionKind::When {
-                    return None;
-                }
-                let outer = Scope::at_arm(plan, region.arm?);
-                let depth = name_guard(plan, region.subject, &outer, visit)?;
-                visit_answer(plan, region.subject, depth, name)
-            })();
-            answer.is_none_or(|yes| yes == (region.arms.iter().next() == Some(arm)))
-        };
+/// What a visit reads beneath `node` on each route, or nothing if it reads the same on all of them.
+/// Routes that take the same arms share an entry, which names them by their place in the table.
+fn visit_codes(plan: &Plan, node: NodesId, visit: RegionsId) -> Vec<(Vec<usize>, Vec<Code>)> {
+    let collect = |selected: &dyn Fn(ArmsId) -> bool| {
         let (mut codes, _) =
-            super::Reads::View(&selected).collect(plan, Some(node), plan.node(node).arm);
+            super::Reads::View(selected).collect(plan, Some(node), plan.node(node).arm);
         codes.extend(super::node_inputs(plan, node));
-        (name, codes)
-    })
+        codes
+    };
+    let guards = RefCell::new(BTreeMap::new());
+    collect(&|arm| {
+        let id = plan.arm(arm).region;
+        let region = plan.region(id);
+        if let (RegionKind::When, Some(around)) = (region.kind, region.arm) {
+            guards.borrow_mut().entry(id).or_insert_with(|| {
+                let outer = LazyCell::new(|| Scope::at_arm(plan, around));
+                name_guard(plan, region.subject, &outer, visit)
+            });
+        }
+        true
+    });
+    let mut guards = guards.into_inner();
+    guards.retain(|_, depth| depth.is_some());
+    if guards.is_empty() {
+        return Vec::new();
+    }
+    let mut groups = BTreeMap::<Vec<Option<bool>>, Vec<usize>>::new();
+    for (index, route) in plan.routes.iter().enumerate() {
+        let name = plan.str(route.name);
+        let answer = |(&id, &depth): (&RegionsId, &Option<usize>)| {
+            visit_answer(plan, plan.region(id).subject, depth?, name)
+        };
+        let answers = guards.iter().map(answer).collect();
+        groups.entry(answers).or_default().push(index);
+    }
+    let codes = |answers: Vec<Option<bool>>| {
+        let answers: BTreeMap<_, _> = guards.keys().zip(answers).collect();
+        collect(&|arm| {
+            let id = plan.arm(arm).region;
+            let answer = answers.get(&id).copied().flatten();
+            answer.is_none_or(|yes| yes == (plan.region(id).arms.iter().next() == Some(arm)))
+        })
+    };
+    let codes_of = |(answers, routes)| (routes, codes(answers));
+    groups.into_iter().map(codes_of).collect()
 }
 
 fn visit_answer(plan: &Plan, code: Code, depth: usize, name: &str) -> Option<bool> {
@@ -371,3 +399,7 @@ pub(super) fn tree(
     }
     Ok(rows)
 }
+
+#[cfg(test)]
+#[path = "row_visits_tests.rs"]
+mod row_visits_tests;

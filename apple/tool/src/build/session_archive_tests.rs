@@ -323,6 +323,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             access_disabled: false,
             choice_keys: mask & 4_194_304 != 0,
             press_detail: mask & 2048 != 0,
+            pan_updates: false,
             pinch: false,
             layout_pan: mask & 4096 != 0,
             apple_backdrop: false,
