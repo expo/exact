@@ -75,6 +75,7 @@ pub struct SourceMap {
     line_scans: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     snapshot_input: Option<std::sync::Arc<(std::path::PathBuf, contract_syntax::File)>>,
     graph_base: std::sync::Arc<crate::sources::GraphBase>,
+    compiled_streams: Vec<String>,
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
     wrote_notfound: bool,
     language_routes: std::collections::BTreeSet<String>,
@@ -251,6 +252,11 @@ impl SourceMap {
         &self.sources.omitted_exports
     }
 
+    /// Whether only the functions that this target omits import `exact:secrets`.
+    pub fn omits_secrets(&self) -> bool {
+        self.sources.omits_secrets
+    }
+
     /// The last TypeScript source can disappear with its platform arm.
     pub fn omits_script(&self, plan: &Plan) -> bool {
         !self.omitted_exports().is_empty() && !exact_core_plan::has_app_sources(plan)
@@ -317,6 +323,14 @@ impl SourceMap {
             collection,
             unpruned: None,
             sites: sites.into(),
+            compiled_streams: file
+                .modules
+                .iter()
+                .filter(|m| {
+                    m.compiled_provider && m.live && m.kind == contract_syntax::ModuleKind::Source
+                })
+                .map(|m| m.name.clone())
+                .collect(),
             event_streams: sources.manifest.as_ref().map_or_else(
                 || Ok(Vec::new()),
                 |manifest| manifest.event_streams(file.components.first()),
