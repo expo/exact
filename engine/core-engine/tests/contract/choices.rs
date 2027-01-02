@@ -1,6 +1,67 @@
 use super::*;
 use exact_scene::{state, Authored};
 
+#[cfg(any(not(exact_core_product), exact_radio_segments))]
+#[test]
+fn only_live_radio_buttons_take_the_mounted_picker_height() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      row role="radiogroup" aria-label="View":
+        button "First" role="radio" aria-checked=true width=80
+        button "Second" role="radio" aria-checked=false width=80
+      button "First" width=80
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 7, host(VIEWPORT)).unwrap();
+    engine.set_native_button_sizing(true);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let buttons: Vec<_> = scene
+        .reading_order()
+        .into_iter()
+        .filter_map(|id| {
+            let node = scene.item(id)?.node;
+            (node.kind == exact_scene::Kind::Button as u32).then_some((id, node.generation))
+        })
+        .collect();
+    assert_eq!(buttons.len(), 3);
+    let frames = |scene: &Snapshot| {
+        buttons
+            .iter()
+            .map(|&(id, _)| {
+                let node = scene.item(id).unwrap().node;
+                (node.width, node.height)
+            })
+            .collect::<Vec<_>>()
+    };
+    let natural = frames(&scene);
+    let (id, generation) = buttons[0];
+    let rows = |height| {
+        buttons
+            .iter()
+            .map(move |&(id, generation)| (id, generation, height))
+    };
+    assert_eq!(engine.radio_heights(8, rows(53.)), Verdict::WrongSession);
+    assert_eq!(
+        engine.radio_heights(7, [(id, generation + 1, 53.)]),
+        Verdict::Dropped
+    );
+    assert_eq!(
+        engine.radio_heights(7, [(id, generation, 53.), (id, generation, f32::NAN)]),
+        Verdict::AppRefused
+    );
+    assert_eq!(engine.radio_heights(7, rows(53.)), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    assert_eq!(frames(&scene), [(80., 53.), (80., 53.), natural[2]]);
+    assert_eq!(engine.radio_heights(7, rows(0.)), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    assert_eq!(frames(&scene), natural);
+}
+
 #[cfg(not(exact_choice_keys))]
 #[test]
 fn unselected_choices_publish_no_keyboard_hints() {

@@ -34,8 +34,7 @@ pub(super) fn admit(
     })
 }
 
-/// The directory, under a product's own, that its session archive is built in, and the
-/// cfg that selects the core in it. The catalogue shares the cfg for fixed text.
+/// Product-relative session archive directories. Fixed text shares the catalogue's core cfg.
 pub(super) const DIRECTORY: &str = "rust-core";
 const DIRECTORY_TIER2: &str = "rust-core-tier2";
 const DYNAMIC_DIRECTORY: &str = "rust-core-dynamic";
@@ -235,6 +234,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
         (plan.uikit.sidebar_lists, "exact_sidebar_links"),
+        (plan.uikit.radio_segments, "exact_radio_segments"),
         (plan.uikit.grouped_labels, "exact_grouped_labels"),
         (plan.uikit.section_reorder, "exact_section_reorder"),
         (
@@ -428,6 +428,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_button_subtitles"),
         (true, "exact_date_input"),
         (true, "exact_button_metrics"),
+        (true, "exact_radio_segments"),
         (true, "exact_date_metrics"),
         (true, "exact_multiple_dates"),
         (true, "exact_color_input"),
@@ -611,8 +612,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
     Ok(archive_path(&path)?.to_owned())
 }
 
-/// Archive inputs outside the shared AppKit host. Move a field to
-/// `CoreArchivePlan` when AppKit needs to include it in host reuse.
+/// Move an input to `CoreArchivePlan` if AppKit needs it for shared host reuse.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
     pub(super) simulator_saves: bool,
@@ -676,6 +676,7 @@ pub struct UIKitFeatures {
     /// The plan reads the push-to-start token.
     pub(super) activities: bool,
     pub(super) button_metrics: bool,
+    pub(super) radio_segments: bool,
     pub(super) date_metrics: bool,
     pub(super) checkbox: bool,
     pub(super) slider_thumbless: bool,
@@ -1152,9 +1153,8 @@ pub fn core_archive_recipe(
     Ok(args)
 }
 
-/// Both archives use these flags. [`host_cfgs`] holds the ordinary archive's extra flags.
-/// The engine behind a collection already has those parts or the app's check refuses
-/// them beside a collection.
+/// Both archives use these flags. A collection already has the parts in [`host_cfgs`]
+/// or the app's check refuses them beside a collection.
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     let pan_updates = !mac && (plan.uikit.pan_updates || plan.development);

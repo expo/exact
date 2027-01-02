@@ -294,6 +294,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .turn(|turn| turn.set_native_measurement(id, size, baseline))
     }
 
+    #[cfg(any(not(exact_core_product), exact_radio_segments))]
+    pub fn set_segment_heights(
+        &mut self,
+        heights: impl IntoIterator<Item = (SlotId, Option<f32>)>,
+    ) -> Result<(), exact_core::CoreVerdict> {
+        self.core.turn(|turn| {
+            for (slot, height) in heights {
+                turn.set_segment_height(slot, height)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Apply the host's measurements together so layout sees one complete batch.
     pub fn set_intrinsic_sizes(
         &mut self,

@@ -8,6 +8,7 @@ typealias ButtonInkKeep = @MainActor (inout UIButton.Configuration) -> Void
 
 @inline(__always) private func buttonClipContains(_: some UIButton, _: CGPoint) -> Bool { true }
 @inline(__always) private func clearButtonClip(_: some UIButton) {}
+@inline(__always) private func radioHit(_: some UIButton, _: CGPoint) -> Bool { false }
 
 final class SceneButton: SceneButtonBase {
   weak var host: SessionView?
@@ -46,7 +47,8 @@ final class SceneButton: SceneButtonBase {
     }
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    bounds.inset(by: slop).contains(point) && buttonClipContains(self, point)
+    (bounds.inset(by: slop).contains(point) || radioHit(self, point))
+      && buttonClipContains(self, point)
   }
 }
 

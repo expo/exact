@@ -33,6 +33,9 @@ component App:
       row role="radiogroup" aria-label="Default" requires="segmented-control":
         button "One" role="radio" aria-checked=true press=resize flex-grow=1 flex-basis=0
         button "Two" role="radio" aria-checked=false press=resize flex-grow=1 flex-basis=0 -exact-control-size=(large ? "small" : "regular")
+      row role="radiogroup" aria-label="Uneven" align-items="center":
+        button "Ab cd" role="radio" aria-checked=true press=resize width=60
+        button "Ef gh" role="radio" aria-checked=false press=resize width=60 min-height=50
 
 component Choice(title: string, chosen: bool, pick: action):
   view:

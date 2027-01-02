@@ -127,6 +127,55 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 
+    #[cfg(any(not(exact_core_product), exact_radio_segments))]
+    pub fn radio_heights(
+        &mut self,
+        session_id: u64,
+        heights: impl IntoIterator<Item = (u32, u32, f32)>,
+    ) -> Verdict {
+        use exact_scene::{Kind, Role};
+        if session_id != self.view.scene.session() {
+            return Verdict::WrongSession;
+        }
+        let scene = self.view.scene.snapshot();
+        #[cfg(exact_native)]
+        let role = |id| scene.role(id);
+        #[cfg(not(exact_native))]
+        let role = |id: u32| {
+            use exact_scene::{Authored, Side};
+            let sides = &self.view.last.as_ref()?.tables.sides;
+            Role::of(Authored::of(sides).get(&u64::from(id))?.0.role)
+        };
+        let mut updates = Vec::new();
+        for (node, generation, height) in heights {
+            if !height.is_finite() || height < 0. {
+                return Verdict::AppRefused;
+            }
+            let Some((_, slot)) = self.shown_node(node, generation) else {
+                continue;
+            };
+            if !scene.item(node).is_some_and(|item| {
+                item.node.kind == Kind::Button as u32 && item.node.generation == generation
+            }) {
+                continue;
+            }
+            let joined = role(node) == Some(Role::Radio)
+                && scene.parent(node).and_then(role) == Some(Role::Radiogroup);
+            updates.push((slot, (joined && height > 0.).then_some(height)));
+        }
+        if updates.is_empty() {
+            return Verdict::Dropped;
+        }
+        let Some(session) = self.session.as_mut() else {
+            return Verdict::Ended;
+        };
+        if session.set_segment_heights(updates).is_err() {
+            return Verdict::CommitRefused;
+        }
+        self.view.status.changed(false);
+        Verdict::Accepted
+    }
+
     /// The display's pixels to a point, for the distances of `-exact-system`. Set it before
     /// the first open. An iPhone's display does not change.
     #[cfg(all(

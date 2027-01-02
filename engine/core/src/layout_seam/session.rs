@@ -895,6 +895,24 @@ impl Turn<'_> {
         self.change_kind(id, LayoutKind::Container, LayoutKind::Popover, present)?;
         self.change_kind(id, LayoutKind::Scroll, LayoutKind::ScrollPopover, present)
     }
+    #[cfg(any(not(exact_core_product), exact_radio_segments))]
+    pub fn set_segment_height(&mut self, id: SlotId, height: Option<f32>) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if !s
+                .layout
+                .rows
+                .get(id)
+                .is_some_and(|row| row.kind == LayoutKind::Button)
+            {
+                return Err(CoreFault::TypeMismatch);
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_segment_height(id, height)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
     pub fn set_intrinsic_size(
         &mut self,
         id: SlotId,

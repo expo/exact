@@ -1119,6 +1119,32 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
     assert!(!selects(HELLO, false));
 }
 
+#[test]
+fn radio_heights_reach_the_linked_session() {
+    for (linked, radio_segments, canvas) in [
+        (true, true, false),
+        (false, true, false),
+        (true, true, true),
+        (true, false, false),
+    ] {
+        let hooks = SwiftHooks {
+            radio_segments,
+            canvas,
+            ..Default::default()
+        };
+        for (worker, prefix) in [(false, "exact_session_"), (true, "exact_worker_")] {
+            let (mut header, mut swift) = (String::new(), String::new());
+            hooks.emit_radio_heights(linked, worker, &mut header, &mut swift);
+            let entry = format!("{prefix}radio_heights(");
+            for text in [header, swift] {
+                let sends = linked && radio_segments && !canvas;
+                assert_eq!(text.contains(&entry), sends);
+                assert_eq!(text.is_empty(), !sends);
+            }
+        }
+    }
+}
+
 fn shelf(files: bool) -> exact_plan::Plan {
     let target = if files {
         r#"dropAccept="image/*, .csv" drop=receive"#

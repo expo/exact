@@ -829,7 +829,7 @@ pub(super) fn link(
             || canvas_config.is_some_and(|canvas| canvas.activities);
         own.emit_activities(activities, app_dir, &manifest, (&mut header, &mut registry))?;
         own.link_measurements(
-            hooks.field,
+            &hooks,
             origin.as_ref(),
             selected_inputs,
             worker_engine,

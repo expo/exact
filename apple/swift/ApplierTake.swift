@@ -9,6 +9,7 @@ private func tapFrame(_: some UIView, _: UnsafeMutableRawPointer) -> Int { 0 }
 private func tapApplied(_: some UIView, _: Int) {}
 @inline(__always) private func finishRouteRowTurn(_: some UIView) {}
 private func finishSelectPicks(_: some UIView) {}
+@inline(__always) private func flushRadioHeights(_: some UIView) {}
 @inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
 private struct NoControlRecovery {
   @inline(__always) func restore(_: SessionView) -> Bool { false }
@@ -438,6 +439,9 @@ extension SessionView {
       #else
         let flushedButtonFaces = false
       #endif
+      if accepted && !tookOwnerLayout && !flushedButtonFaces {
+        flushRadioHeights(self)
+      }
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         #if CANVAS && IMAGES

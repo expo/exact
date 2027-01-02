@@ -378,7 +378,7 @@ component App:
             hooks.select_plan_readers(&plan, &own, false);
             let mut header = String::new();
             own.link_measurements(
-                false,
+                &super::swift_hooks::SwiftHooks::default(),
                 Some(&origin),
                 None,
                 false,

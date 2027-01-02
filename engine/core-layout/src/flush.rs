@@ -91,6 +91,31 @@ impl ButtonChrome {
     }
 }
 
+#[cfg(any(not(exact_core_product), exact_radio_segments))]
+struct SegmentLeaf {
+    button: Rc<dyn MeasureLeaf>,
+    height: LayoutUnit,
+}
+
+#[cfg(any(not(exact_core_product), exact_radio_segments))]
+impl MeasureLeaf for SegmentLeaf {
+    fn natural_block_is_final(&self) -> bool {
+        self.button.natural_block_is_final()
+    }
+
+    fn first_line(&self) -> i32 {
+        self.button.first_line()
+    }
+
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let mut face = self
+            .button
+            .measure([known[0], known[1].or(Some(self.height))])?;
+        face.contributions[1] = MinMaxSizes::fixed(self.height);
+        Ok(face)
+    }
+}
+
 impl CoreLayoutDriver {
     /// Take new distances beside the title of each button. Returns whether a button has them.
     #[cfg(any(target_os = "ios", test))]
@@ -291,6 +316,14 @@ impl CoreLayoutDriver {
 
     #[inline(always)]
     fn install_button_leaf(&mut self, id: SlotId, key: NodeKey, leaf: Rc<dyn MeasureLeaf>) {
+        #[cfg(any(not(exact_core_product), exact_radio_segments))]
+        let leaf: Rc<dyn MeasureLeaf> = match self.intrinsic.get(&id) {
+            Some(&(_, h)) => Rc::new(SegmentLeaf {
+                button: leaf,
+                height: LayoutUnit::from_raw(exact_core::layout_seam::point_units(h).unwrap()),
+            }),
+            None => leaf,
+        };
         self.save_meta(id);
         self.job.txn_set_leaf(key, Some(leaf));
         if let Some(meta) = self.nodes.find_mut(&slot_key(id)) {

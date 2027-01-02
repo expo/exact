@@ -194,7 +194,7 @@ pub fn build_observed_pair() -> Result<[Product; 2]> {
 impl Selected {
     pub(super) fn link_measurements(
         &self,
-        field: bool,
+        hooks: &super::swift_hooks::SwiftHooks,
         origin: Option<&origin::Origin>,
         inputs: Option<CapturedInputs>,
         worker: bool,
@@ -206,7 +206,9 @@ impl Selected {
         if self.config.native_measure {
             native_views::emit_destination(prefix, header, swift);
         }
-        if field && self.config.range_frames {
+        let radios = origin.is_none() && self.sizes_radios();
+        hooks.emit_radio_heights(radios, worker, header, swift);
+        if hooks.field && self.config.range_frames {
             let prefix = prefix.unwrap_or_else(|| CapturedInputs::session_prefix(inputs, worker));
             range_frames::emit(prefix, header, swift);
             sources.swift(true, "swift/RangeFrames");
@@ -262,6 +264,12 @@ impl Selected {
     /// Whether the product builds on the incremental core.
     pub(super) fn is_core(&self) -> bool {
         self.embedded || self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
+    }
+
+    /// Whether the archive takes the height of a segmented control over radio buttons. A fixture
+    /// can link the control without a radio group in its plan.
+    fn sizes_radios(&self) -> bool {
+        self.config.uikit.radio_segments || self.is_dynamic_core() || !self.is_core()
     }
 
     pub(super) fn supports_worker(&self) -> bool {
@@ -339,6 +347,7 @@ impl Selected {
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.date_metrics = per_app && exact_apple_stamp::kinds::date_button(plan);
         self.config.uikit.checkbox = exact_core_plan::needs_checkbox(plan);
+        self.config.uikit.radio_segments = selection::radio_segments(plan);
         self.config.uikit.button_metrics = per_app
             && (self.config.uikit.date_metrics
                 || self.config.uikit.checkbox

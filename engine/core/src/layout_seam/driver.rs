@@ -625,6 +625,10 @@ pub trait LayoutDriver: core::any::Any {
     fn button_symbol_missing(&self, _id: SlotId) -> bool {
         false
     }
+    #[cfg(any(not(exact_core_product), exact_radio_segments))]
+    fn set_segment_height(&mut self, _id: SlotId, _height: Option<f32>) -> Result<(), CoreFault> {
+        Ok(())
+    }
     /// Update or clear a replaced box's host-reported natural size in points.
     fn set_intrinsic_size(
         &mut self,
