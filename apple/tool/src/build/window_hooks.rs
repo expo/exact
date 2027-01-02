@@ -588,8 +588,8 @@ private struct WindowRelease {
         r#"@MainActor
 func ensureSharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {{
   #if LINKED_LIVE
-    // A shared app pins the bundled plan across HTTP revisions.
-    if argument("--live-revision") != nil {{ return nil }}
+    // A shared app pins the bundled plan across live revisions.
+    if followsLiveRevisions() {{ return nil }}
   #endif
   if let existing = slot {{ return existing }}
   guard let data = try? {selected}loadBundledPlan() else {{ return nil }}
@@ -1340,9 +1340,7 @@ pub(crate) fn attach_effect_hosts(
     if enabled(exact_core_plan::uses_text_selection) {
         attach_text_selection(hooks, plan, reloadable, sources);
     }
-    if !canvas {
-        attach_gradients(hooks, plan, reloadable, sources);
-    }
+    attach_gradients(hooks, plan, reloadable, sources);
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
     }
